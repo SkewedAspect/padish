@@ -2,10 +2,12 @@
 // Application
 //----------------------------------------------------------------------------------------------------------------------
 
-#include <algorithm>
 #include <clocale>
-#include <vector>
+#include <memory>
 #include <wx/app.h>
+#include <wx/fileconf.h>
+#include <wx/filename.h>
+#include <wx/stdpaths.h>
 
 // Clients
 #include "clients/editorFrame.h"
@@ -23,6 +25,14 @@ public:
         // wxFileName::ResolveLink() decodes symlink targets with the C library's character locale, which is ASCII until
         // set, and an app launched from Finder has no LANG to set it from. macOS file names are always UTF-8.
         std::setlocale(LC_CTYPE, "UTF-8");
+
+        // wxWidgets' default settings file on macOS is ~/Library/Preferences/padish Preferences, a Classic Mac OS name
+        // in a folder macOS keeps for preference lists named by bundle ID. wxWidgets creates the folder when it first
+        // saves, and takes ownership of the config, deleting it when the app exits.
+        const wxFileName settingsPath(wxStandardPaths::Get().GetUserDataDir(), "settings.ini");
+        auto config = std::make_unique<wxFileConfig>(wxEmptyString, wxEmptyString, settingsPath.GetFullPath(),
+                                                     wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
+        wxConfigBase::Set(config.release());
 
         // On macOS, wxWidgets' Quit menu item ends the app without closing any window, and quitting from the Dock or
         // logging out asks only the first window. Asking every window gives each one its unsaved-changes prompt.
@@ -51,12 +61,30 @@ private:
     // Stops at the first window the user keeps open. Returns false if any window stayed open.
     bool _closeAllWindows()
     {
-        // Closing a window changes wxTopLevelWindows, so this walks a copy.
-        const std::vector<wxWindow*> windows(wxTopLevelWindows.begin(), wxTopLevelWindows.end());
+        // An unsaved-changes prompt runs a modal event loop, which can delete windows closed before it, find dialogs
+        // included. So the list is searched again for each window instead of copied once.
+        for(EditorFrame* frame = _findOpenFrame(); frame != nullptr; frame = _findOpenFrame())
+        {
+            if(!frame->Close())
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 
-        // A window that already closed stays in the list until the next idle event.
-        return std::all_of(windows.begin(), windows.end(),
-                           [this](wxWindow* window) { return IsScheduledForDestruction(window) || window->Close(); });
+    // A frame that already closed stays in wxTopLevelWindows until the next idle event.
+    EditorFrame* _findOpenFrame() const
+    {
+        for(wxWindow* window : wxTopLevelWindows)
+        {
+            auto* frame = dynamic_cast<EditorFrame*>(window);
+            if(frame != nullptr && !IsScheduledForDestruction(frame))
+            {
+                return frame;
+            }
+        }
+        return nullptr;
     }
 };
 

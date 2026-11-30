@@ -152,9 +152,11 @@ less code.
 | Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion |
 | Resource Access | `src/resource-access/` | All I/O: `FileResourceAccess` |
 | Models | `src/models/` | Plain data passed between layers: `DocumentModel`, `SettingsModel` |
+| Utils | `src/utils/` | Helpers any layer may call, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone: `ColourUtil` |
 
 - Clients call managers. Managers call engines and resource access. Engines and resource access call neither each
-  other nor anything above them. Models pass between all layers.
+  other nor anything above them. Models pass between all layers, and any layer may call utils.
+- A util that needs wxWidgets' GUI library builds into the app, not `padishCore`, which the tests link without a GUI.
 - Managers never touch Scintilla or other UI.
 - Derive facts instead of storing copies. The modified flag comes from Scintilla's save point.
 
