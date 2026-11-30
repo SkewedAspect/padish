@@ -1,0 +1,11 @@
+---
+InheritParentConfig: true
+
+# doctest's REQUIRE ends a test before an empty optional is read, but clang-tidy can't see that.
+Checks: >
+  -bugprone-unchecked-optional-access
+
+# Each doctest CHECK expands to branches that would otherwise count toward the test's complexity.
+CheckOptions:
+  readability-function-cognitive-complexity.IgnoreMacros: true
+...

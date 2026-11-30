@@ -14,9 +14,9 @@ FixNamespaceComments: false
 
 BreakBeforeBraces: Allman
 InsertBraces: true
-AllowShortBlocksOnASingleLine: Always
-AllowShortIfStatementsOnASingleLine: WithoutElse
-AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
 AllowShortFunctionsOnASingleLine: Empty
 AllowShortLambdasOnASingleLine: Inline
 AllowShortCaseLabelsOnASingleLine: false
@@ -39,4 +39,5 @@ KeepEmptyLines:
   AtStartOfBlock: false
   AtStartOfFile: false
 ReflowComments: false
+BreakAdjacentStringLiterals: false
 ...

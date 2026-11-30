@@ -49,6 +49,17 @@ function(padish_configure_target TARGET)
 endfunction()
 
 #-----------------------------------------------------------------------------------------------------------------------
+# Core library
+#-----------------------------------------------------------------------------------------------------------------------
+
+# Everything below the clients, so the tests can link it without the GUI.
+add_library(padishCore STATIC
+    src/engines/encoding.cpp
+    src/engines/lineEnding.cpp
+)
+padish_configure_target(padishCore)
+
+#-----------------------------------------------------------------------------------------------------------------------
 # Application
 #-----------------------------------------------------------------------------------------------------------------------
 
@@ -75,9 +86,10 @@ if(PADISH_BUILD_TESTS)
     enable_testing()
 
     add_executable(padishTests
-        tests/toolchain.cpp
+        tests/engines/encoding.cpp
+        tests/engines/lineEnding.cpp
     )
-    target_link_libraries(padishTests PRIVATE doctest::doctest_with_main wx::base)
+    target_link_libraries(padishTests PRIVATE padishCore doctest::doctest_with_main)
     padish_configure_target(padishTests)
 
     add_test(NAME padishTests COMMAND padishTests)

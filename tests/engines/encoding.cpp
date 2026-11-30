@@ -1,0 +1,289 @@
+//----------------------------------------------------------------------------------------------------------------------
+// Encoding Engine Tests
+//----------------------------------------------------------------------------------------------------------------------
+
+#include <doctest/doctest.h>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Engines
+#include "engines/encoding.h"
+#include "engines/lineEnding.h"
+
+//----------------------------------------------------------------------------------------------------------------------
+
+// The s suffix makes a std::string that keeps embedded NUL bytes, which UTF-16 is full of; a plain literal stops at the
+// first one. Literals are also split after a \x escape ("\xE9" "abc") because \x takes every hex digit that follows it.
+using namespace std::string_literals;
+
+namespace
+{
+struct FileCase
+{
+    std::string name;
+    std::string bytes;
+    Encoding encoding;
+};
+
+std::string roundTrip(const std::string& bytes)
+{
+    DecodedText decoded = EncodingEngine::toUTF8(bytes);
+    return EncodingEngine::fromUTF8(std::move(decoded.text), decoded.encoding).bytes;
+}
+
+void checkRoundTrips(const std::vector<FileCase>& files)
+{
+    for(const FileCase& file : files)
+    {
+        INFO(file.name);
+        CHECK(EncodingEngine::toUTF8(file.bytes).encoding == file.encoding);
+        CHECK(roundTrip(file.bytes) == file.bytes);
+    }
+}
+
+// Every Latin-1 character is below U+0100, so in UTF-16 it is its own byte next to a zero byte.
+std::string widenLatin1(const std::string& latin1, Encoding encoding)
+{
+    const bool bigEndian = encoding == Encoding::UTF16BE_BOM;
+    std::string bytes = bigEndian ? "\xFE\xFF"s : "\xFF\xFE"s;
+    for(const char character : latin1)
+    {
+        bytes += bigEndian ? "\0"s + character : character + "\0"s;
+    }
+    return bytes;
+}
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Detection and conversion
+//----------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("toUTF8 detects each encoding and converts it to UTF-8, and fromUTF8 converts it back")
+{
+    struct Case
+    {
+        std::string name;
+        std::string bytes;
+        Encoding encoding;
+        std::string text;
+    };
+
+    const std::vector<Case> cases = {
+        { "UTF-8", "caf\xC3\xA9"s, Encoding::UTF8, "caf\xC3\xA9"s },
+        { "UTF-8 with BOM", "\xEF\xBB\xBF" "caf\xC3\xA9"s, Encoding::UTF8_BOM, "caf\xC3\xA9"s },
+        { "UTF-16 LE", "\xFF\xFE" "c\0a\0f\0\xE9\0"s, Encoding::UTF16LE_BOM, "caf\xC3\xA9"s },
+        { "UTF-16 BE", "\xFE\xFF" "\0c\0a\0f\0\xE9"s, Encoding::UTF16BE_BOM, "caf\xC3\xA9"s },
+        { "UTF-16 LE surrogate pair", "\xFF\xFE" "\x3D\xD8\x00\xDE"s, Encoding::UTF16LE_BOM, "\xF0\x9F\x98\x80"s },
+        { "UTF-16 BE surrogate pair", "\xFE\xFF" "\xD8\x3D\xDE\x00"s, Encoding::UTF16BE_BOM, "\xF0\x9F\x98\x80"s },
+        { "Windows-1252", "caf\xE9"s, Encoding::WINDOWS_1252, "caf\xC3\xA9"s },
+        { "Windows-1252 quotes", "\x93quoted\x94"s, Encoding::WINDOWS_1252, "\xE2\x80\x9Cquoted\xE2\x80\x9D"s },
+    };
+
+    for(const Case& testCase : cases)
+    {
+        INFO(testCase.name);
+        const DecodedText decoded = EncodingEngine::toUTF8(testCase.bytes);
+        CHECK(decoded.encoding == testCase.encoding);
+        CHECK(decoded.text == testCase.text);
+        CHECK(roundTrip(testCase.bytes) == testCase.bytes);
+    }
+}
+
+TEST_CASE("every encoding round-trips with every kind of line ending")
+{
+    struct LineEndingCase
+    {
+        std::string name;
+        std::string first;
+        std::string second;
+        LineEnding lineEnding;
+    };
+
+    const std::vector<LineEndingCase> lineEndingCases = {
+        { "LF", "\n", "\n", LineEnding::LF }, { "CRLF", "\r\n", "\r\n", LineEnding::CRLF },
+        { "CR", "\r", "\r", LineEnding::CR }, { "mixed", "\r\n", "\n", LineEnding::MIXED },
+        { "none", "", "", LineEnding::NONE },
+    };
+
+    for(const LineEndingCase& lineEndingCase : lineEndingCases)
+    {
+        const std::string latin1 = "one" + lineEndingCase.first + "caf\xE9" + lineEndingCase.second + "three";
+        const std::string utf8 = "one" + lineEndingCase.first + "caf\xC3\xA9" + lineEndingCase.second + "three";
+        const std::vector<FileCase> files = {
+            { "UTF-8", utf8, Encoding::UTF8 },
+            { "UTF-8 with BOM", "\xEF\xBB\xBF" + utf8, Encoding::UTF8_BOM },
+            { "UTF-16 LE", widenLatin1(latin1, Encoding::UTF16LE_BOM), Encoding::UTF16LE_BOM },
+            { "UTF-16 BE", widenLatin1(latin1, Encoding::UTF16BE_BOM), Encoding::UTF16BE_BOM },
+            { "Windows-1252", latin1, Encoding::WINDOWS_1252 },
+        };
+
+        for(const FileCase& file : files)
+        {
+            INFO(file.name, " with ", lineEndingCase.name, " line endings");
+            const DecodedText decoded = EncodingEngine::toUTF8(file.bytes);
+            CHECK(decoded.encoding == file.encoding);
+            CHECK(decoded.text == utf8);
+            CHECK(LineEndingEngine::detect(decoded.text) == lineEndingCase.lineEnding);
+            CHECK(roundTrip(file.bytes) == file.bytes);
+        }
+    }
+}
+
+TEST_CASE("an empty file is UTF-8 and round-trips")
+{
+    const DecodedText decoded = EncodingEngine::toUTF8("");
+    CHECK(decoded.encoding == Encoding::UTF8);
+    CHECK(decoded.text.empty());
+    CHECK(roundTrip("").empty());
+}
+
+TEST_CASE("a file holding only a BOM keeps its encoding and round-trips")
+{
+    const std::vector<FileCase> files = {
+        { "UTF-8 BOM", "\xEF\xBB\xBF"s, Encoding::UTF8_BOM },
+        { "UTF-16 LE BOM", "\xFF\xFE"s, Encoding::UTF16LE_BOM },
+        { "UTF-16 BE BOM", "\xFE\xFF"s, Encoding::UTF16BE_BOM },
+    };
+
+    checkRoundTrips(files);
+    for(const FileCase& file : files)
+    {
+        INFO(file.name);
+        CHECK(EncodingEngine::toUTF8(file.bytes).text.empty());
+    }
+}
+
+TEST_CASE("UTF-8 at the edges of its valid ranges is UTF-8")
+{
+    checkRoundTrips({
+        { "U+0080", "\xC2\x80"s, Encoding::UTF8 },
+        { "U+0800", "\xE0\xA0\x80"s, Encoding::UTF8 },
+        { "U+D7FF", "\xED\x9F\xBF"s, Encoding::UTF8 },
+        { "U+E000", "\xEE\x80\x80"s, Encoding::UTF8 },
+        { "U+10000", "\xF0\x90\x80\x80"s, Encoding::UTF8 },
+        { "U+10FFFF", "\xF4\x8F\xBF\xBF"s, Encoding::UTF8 },
+    });
+}
+
+TEST_CASE("UTF-16 without a BOM is read as UTF-8 when it can be, and round-trips either way")
+{
+    checkRoundTrips({
+        { "ASCII text", "c\0a\0f\0"s, Encoding::UTF8 },
+        { "non-ASCII text", "c\0a\0f\0\xE9\0"s, Encoding::WINDOWS_1252 },
+    });
+}
+
+TEST_CASE("NUL bytes survive the conversion")
+{
+    CHECK(EncodingEngine::toUTF8("one\0two"s).text == "one\0two"s);
+    CHECK(EncodingEngine::toUTF8("\xFF\xFE" "a\0\0\0b\0"s).text == "a\0b"s);
+    checkRoundTrips({
+        { "UTF-8", "one\0two"s, Encoding::UTF8 },
+        { "UTF-16 LE", "\xFF\xFE" "a\0\0\0b\0"s, Encoding::UTF16LE_BOM },
+    });
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Fallback to Windows-1252
+//----------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("invalid UTF-8 falls back to Windows-1252 and round-trips")
+{
+    checkRoundTrips({
+        { "lone continuation byte", "a\x80" "b"s, Encoding::WINDOWS_1252 },
+        { "overlong two-byte form", "\xC0\xAF"s, Encoding::WINDOWS_1252 },
+        { "overlong three-byte form", "\xE0\x80\xAF"s, Encoding::WINDOWS_1252 },
+        { "surrogate written as UTF-8", "\xED\xA0\x80"s, Encoding::WINDOWS_1252 },
+        { "past U+10FFFF", "\xF4\x90\x80\x80"s, Encoding::WINDOWS_1252 },
+        { "invalid lead byte", "\xF5\x80\x80\x80"s, Encoding::WINDOWS_1252 },
+        { "truncated sequence", "\xE2\x82"s, Encoding::WINDOWS_1252 },
+        { "UTF-8 BOM followed by invalid UTF-8", "\xEF\xBB\xBF" "\xC0\xAF"s, Encoding::WINDOWS_1252 },
+    });
+
+    // The BOM's three bytes stay in the text as the Windows-1252 characters they are.
+    CHECK(EncodingEngine::toUTF8("\xEF\xBB\xBF" "\xC0\xAF"s).text == "\xC3\xAF\xC2\xBB\xC2\xBF\xC3\x80\xC2\xAF"s);
+}
+
+TEST_CASE("malformed UTF-16 falls back to Windows-1252 and round-trips")
+{
+    checkRoundTrips({
+        { "odd byte count", "\xFF\xFE" "c\0a"s, Encoding::WINDOWS_1252 },
+        { "odd byte count, big-endian", "\xFE\xFF" "\0c\0"s, Encoding::WINDOWS_1252 },
+        { "high surrogate without its pair", "\xFF\xFE" "\x3D\xD8" "c\0"s, Encoding::WINDOWS_1252 },
+        { "low surrogate on its own", "\xFF\xFE" "\x00\xDE" "c\0"s, Encoding::WINDOWS_1252 },
+        { "high surrogate at the end", "\xFF\xFE" "c\0\x3D\xD8"s, Encoding::WINDOWS_1252 },
+    });
+}
+
+TEST_CASE("every byte converts through Windows-1252 and back")
+{
+    std::string allBytes;
+    for(int value = 0; value < 256; ++value)
+    {
+        allBytes += static_cast<char>(value);
+    }
+    CHECK(EncodingEngine::toUTF8(allBytes).encoding == Encoding::WINDOWS_1252);
+    CHECK(roundTrip(allBytes) == allBytes);
+
+    struct ByteCase
+    {
+        std::string byte;
+        std::string text;
+    };
+
+    // 0x81, 0x8D, 0x8F, 0x90 and 0x9D have no Windows-1252 character, so they read as the C1 control of the same value.
+    const std::vector<ByteCase> cases = {
+        { "\x80"s, "\xE2\x82\xAC"s }, { "\x81"s, "\xC2\x81"s }, { "\x8D"s, "\xC2\x8D"s },
+        { "\x8F"s, "\xC2\x8F"s },     { "\x90"s, "\xC2\x90"s }, { "\x9D"s, "\xC2\x9D"s },
+        { "\x9F"s, "\xC5\xB8"s },     { "\xA0"s, "\xC2\xA0"s }, { "\xFF"s, "\xC3\xBF"s },
+    };
+
+    for(const ByteCase& testCase : cases)
+    {
+        INFO(testCase.text);
+        CHECK(EncodingEngine::toUTF8(testCase.byte).text == testCase.text);
+    }
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Conversion failures
+//----------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("fromUTF8 reports the first character Windows-1252 has no byte for")
+{
+    const EncodeResult arrow = EncodingEngine::fromUTF8("a\xE2\x86\x92" "b"s, Encoding::WINDOWS_1252);
+    REQUIRE(arrow.unencodable.has_value());
+    CHECK(arrow.unencodable->offset == 1);
+    CHECK(arrow.unencodable->codePoint == U'→');
+    CHECK(arrow.bytes.empty());
+
+    // U+0080 is a C1 control, but Windows-1252 puts the euro sign at byte 0x80.
+    const EncodeResult control = EncodingEngine::fromUTF8("\xC2\x80"s, Encoding::WINDOWS_1252);
+    REQUIRE(control.unencodable.has_value());
+    CHECK(control.unencodable->codePoint == U'\u0080');
+
+    const EncodeResult undefinedByte = EncodingEngine::fromUTF8("\xC2\x81"s, Encoding::WINDOWS_1252);
+    CHECK_FALSE(undefinedByte.unencodable.has_value());
+    CHECK(undefinedByte.bytes == "\x81"s);
+
+    const EncodeResult utf16 = EncodingEngine::fromUTF8("a\xE2\x86\x92" "b"s, Encoding::UTF16LE_BOM);
+    CHECK_FALSE(utf16.unencodable.has_value());
+    CHECK(utf16.bytes == "\xFF\xFE" "a\0\x92\x21" "b\0"s);
+}
+
+TEST_CASE("fromUTF8 passes invalid UTF-8 through to UTF-8 and rejects it for the other encodings")
+{
+    CHECK(EncodingEngine::fromUTF8("ab\xC0\xAF"s, Encoding::UTF8).bytes == "ab\xC0\xAF"s);
+
+    for(const Encoding encoding : { Encoding::UTF16LE_BOM, Encoding::UTF16BE_BOM, Encoding::WINDOWS_1252 })
+    {
+        const EncodeResult result = EncodingEngine::fromUTF8("ab\xC0\xAF"s, encoding);
+        REQUIRE(result.unencodable.has_value());
+        CHECK(result.unencodable->offset == 2);
+        CHECK(result.unencodable->codePoint == U'�');
+        CHECK(result.bytes.empty());
+    }
+}
+
+//----------------------------------------------------------------------------------------------------------------------

@@ -1,16 +1,27 @@
 //----------------------------------------------------------------------------------------------------------------------
-// Toolchain Check
+// Document
 //----------------------------------------------------------------------------------------------------------------------
 
-#include <doctest/doctest.h>
-#include <wx/string.h>
+#pragma once
 
 //----------------------------------------------------------------------------------------------------------------------
 
-TEST_CASE("tests build and link against wxWidgets' base library")
+enum class Encoding
 {
-    const wxString text = wxString::FromUTF8("caf\xC3\xA9");
-    CHECK(text.length() == 4);
-}
+    UTF8,
+    UTF8_BOM,
+    UTF16LE_BOM,
+    UTF16BE_BOM,
+    WINDOWS_1252,
+};
+
+enum class LineEnding
+{
+    LF,
+    CRLF,
+    CR,
+    MIXED,
+    NONE,
+};
 
 //----------------------------------------------------------------------------------------------------------------------

@@ -10,7 +10,8 @@ Style and architecture rules for padish's C++ code.
 - 4-space indent
 - 120 columns
 - No space between a keyword and its parenthesis: `if(`, `for(`, `while(`, `switch(`
-- Braces always; a block can sit on one line when it holds a simple statement: `if(done) { return; }`
+- Braces always, and every block spans lines, even one holding a single statement. Only an empty block stays on one
+  line: `{ }`
 - Spaces inside braced lists: `{ 1, 2, 3 }`
 - Pointers and references bind to the type: `std::string& text`
 - Enums put one member per line and end with a trailing comma (clang-tidy checks the comma)
