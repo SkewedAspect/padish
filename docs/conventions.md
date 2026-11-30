@@ -108,8 +108,9 @@ directories are kebab-case: `resource-access`.
 - padish code doesn't throw. Expected failures, such as a missing file, no permission, or text that can't be
   encoded, come back as `<Noun>Result` structs.
 - Events use `Bind()` with lambdas, never wxWidgets' event-table macros. Lambdas list their captures explicitly.
-- `new` is only for wxWidgets windows. A child window passed a parent is deleted by that parent; a top-level window
-  (no parent) is deleted by wxWidgets after it closes. Everything else is a value or a `std::unique_ptr`.
+- `new` is only for wxWidgets windows and sizers. A child window passed a parent is deleted by that parent; a
+  top-level window (no parent) is deleted by wxWidgets after it closes; a sizer passed to `SetSizer()` is deleted by
+  that window. Everything else is a value or a `std::unique_ptr`.
 - Text goes into and out of Scintilla only as raw bytes (`AddTextRaw`, `GetTextRaw`). Never use `SetText` or
   `GetText`: they stop at the first NUL byte and convert to a wxString that takes 4 bytes per character.
 
