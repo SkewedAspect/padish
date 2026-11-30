@@ -4,13 +4,15 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <utility>
 #include <wx/brush.h>
 #include <wx/config.h>
+#include <wx/dataobj.h>
 #include <wx/dcclient.h>
+#include <wx/dnd.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
-#include <wx/fontdlg.h>
 #include <wx/log.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
@@ -23,6 +25,7 @@
 
 // Clients
 #include "clients/editorFrame.h"
+#include "clients/fontDialog.h"
 
 // Managers
 #include "managers/settings.h"
@@ -53,14 +56,15 @@ enum MenuCommand
     STATUS_BAR,
 };
 
-wxFont buildFont(const SettingsModel& settings)
+// An empty face name means the system's fixed-width font.
+wxFont buildFont(const wxString& faceName, int size)
 {
     wxFont font = wxSystemSettings::GetFont(wxSYS_ANSI_FIXED_FONT);
-    if(!settings.fontFace.empty())
+    if(!faceName.empty())
     {
-        font.SetFaceName(settings.fontFace);
+        font.SetFaceName(faceName);
     }
-    font.SetPointSize(settings.fontSize);
+    font.SetPointSize(size);
     return font;
 }
 
@@ -157,6 +161,83 @@ void showError(wxWindow* parent, const wxString& message, const wxString& detail
     dialog.SetExtendedMessage(details);
     dialog.ShowModal();
 }
+
+// Files dropped on the editor open as they would from File > Open. Dropped text goes to Scintilla the way
+// wxStyledTextCtrl's own drop target, which this one replaces, passes it on.
+class EditorDropTarget : public wxDropTarget
+{
+public:
+    EditorDropTarget(EditorFrame* frame, wxStyledTextCtrl* editor) : _frame(frame), _editor(editor)
+    {
+        // On macOS a drop is read in the order the formats were added, and a file dragged from Finder can also carry
+        // its path as text, so files come first. The composite owns the objects it holds and the drop target owns the
+        // composite.
+        auto composite = std::make_unique<wxDataObjectComposite>();
+        auto files = std::make_unique<wxFileDataObject>();
+        auto text = std::make_unique<wxTextDataObject>();
+        _composite = composite.get();
+        _files = files.get();
+        _text = text.get();
+        composite->Add(files.release(), true);
+        composite->Add(text.release());
+        SetDataObject(composite.release());
+    }
+
+    wxDragResult OnEnter(wxCoord x, wxCoord y, wxDragResult defaultResult) override
+    {
+        return _editor->DoDragEnter(x, y, defaultResult);
+    }
+
+    wxDragResult OnDragOver(wxCoord x, wxCoord y, wxDragResult defaultResult) override
+    {
+        return _editor->DoDragOver(x, y, defaultResult);
+    }
+
+    void OnLeave() override
+    {
+        _editor->DoDragLeave();
+    }
+
+    wxDragResult OnData(wxCoord x, wxCoord y, wxDragResult defaultResult) override
+    {
+        if(!GetData())
+        {
+            return wxDragNone;
+        }
+
+        if(_composite->GetReceivedFormat() == wxDF_FILENAME)
+        {
+            // Clears the drop position Scintilla showed while the files were dragged over the text.
+            _editor->DoDragLeave();
+
+            // Opening a file can show an error dialog, which shouldn't run inside the system's handling of the drop.
+            EditorFrame* frame = _frame;
+            const wxArrayString paths = _files->GetFilenames();
+            frame->CallAfter(
+                [frame, paths]
+                {
+                    for(const wxString& path : paths)
+                    {
+                        frame->openFile(path);
+                    }
+                });
+            return wxDragCopy;
+        }
+
+        if(_editor->DoDropText(x, y, _text->GetText()))
+        {
+            return defaultResult;
+        }
+        return wxDragNone;
+    }
+
+private:
+    EditorFrame* _frame;
+    wxStyledTextCtrl* _editor;
+    wxDataObjectComposite* _composite;
+    wxFileDataObject* _files;
+    wxTextDataObject* _text;
+};
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -226,6 +307,10 @@ void EditorFrame::_buildEditor(const SettingsModel& settings)
 {
     _editor = new wxStyledTextCtrl(this, wxID_ANY);
 
+    // Takes over from wxStyledTextCtrl's own drop target, which accepts only text. The editor deletes the one it had
+    // and owns this one.
+    _editor->SetDropTarget(std::make_unique<EditorDropTarget>(this, _editor).release());
+
     // wxWidgets copies the text of every change into the event it sends, at four bytes per character, which doubles
     // the memory a large file takes to load. padish follows the save point and the caret instead, whose events don't
     // need it.
@@ -249,7 +334,7 @@ void EditorFrame::_buildEditor(const SettingsModel& settings)
 
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
 
-    _applyFont(buildFont(settings));
+    _applyFont(buildFont(settings.fontFace, settings.fontSize));
     _editor->SetZoom(settings.zoom);
     _editor->SetWrapMode(settings.useWordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE);
     _showLineNumbers(settings.showLineNumbers);
@@ -788,21 +873,20 @@ void EditorFrame::_applyColours()
 
 void EditorFrame::_chooseFont()
 {
-    wxFontData data;
-    data.SetInitialFont(_editor->StyleGetFont(wxSTC_STYLE_DEFAULT));
-    wxFontDialog dialog(this, data);
+    FontDialog dialog(this, _editor->StyleGetFaceName(wxSTC_STYLE_DEFAULT), _editor->StyleGetSize(wxSTC_STYLE_DEFAULT));
     if(dialog.ShowModal() != wxID_OK)
     {
         return;
     }
 
-    const wxFont font = dialog.GetFontData().GetChosenFont();
-    _applyFont(font);
+    const wxString faceName = dialog.getFaceName();
+    const int size = dialog.getSize();
+    _applyFont(buildFont(faceName, size));
     _changeSettings(
-        [&font](SettingsModel& settings)
+        [&faceName, size](SettingsModel& settings)
         {
-            settings.fontFace = font.GetFaceName();
-            settings.fontSize = font.GetPointSize();
+            settings.fontFace = faceName;
+            settings.fontSize = size;
         });
 }
 

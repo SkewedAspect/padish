@@ -57,6 +57,24 @@ public:
         return true;
     }
 
+    // Files opened from Finder, with Open With, or by dropping them on padish's icon. At launch these arrive after
+    // OnInit(), so the first file goes into the empty window it made.
+    void MacOpenFiles(const wxArrayString& paths) override
+    {
+        EditorFrame* frame = _findOpenFrame();
+        if(frame == nullptr)
+        {
+            // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
+            frame = new EditorFrame();
+            frame->Show();
+        }
+
+        for(const wxString& path : paths)
+        {
+            frame->openFile(path);
+        }
+    }
+
 private:
     // Stops at the first window the user keeps open. Returns false if any window stayed open.
     bool _closeAllWindows()

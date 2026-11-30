@@ -18,9 +18,6 @@ constexpr const char* USE_WORD_WRAP_KEY = "useWordWrap";
 constexpr const char* SHOW_LINE_NUMBERS_KEY = "showLineNumbers";
 constexpr const char* SHOW_STATUS_BAR_KEY = "showStatusBar";
 
-constexpr int MIN_FONT_SIZE = 4;
-constexpr int MAX_FONT_SIZE = 288;
-
 // The range Scintilla's zoom in and zoom out commands stay within, in points.
 constexpr int MIN_ZOOM = -10;
 constexpr int MAX_ZOOM = 20;
@@ -44,7 +41,8 @@ SettingsModel SettingsManager::load(const wxConfigBase& config)
 
     SettingsModel settings;
     settings.fontFace = config.Read(FONT_FACE_KEY, defaults.fontFace);
-    settings.fontSize = readInt(config, FONT_SIZE_KEY, defaults.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE);
+    settings.fontSize = readInt(config, FONT_SIZE_KEY, defaults.fontSize, SettingsManager::MIN_FONT_SIZE,
+                                SettingsManager::MAX_FONT_SIZE);
     settings.zoom = readInt(config, ZOOM_KEY, defaults.zoom, MIN_ZOOM, MAX_ZOOM);
     settings.useWordWrap = config.ReadBool(USE_WORD_WRAP_KEY, defaults.useWordWrap);
     settings.showLineNumbers = config.ReadBool(SHOW_LINE_NUMBERS_KEY, defaults.showLineNumbers);

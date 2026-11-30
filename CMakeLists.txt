@@ -70,7 +70,9 @@ padish_configure_target(padishCore)
 add_executable(padish MACOSX_BUNDLE
     src/clients/app.cpp
     src/clients/editorFrame.cpp
+    src/clients/fontDialog.cpp
     src/utils/colour.cpp
+    src/utils/spinCtrl.cpp
 )
 target_link_libraries(padish PRIVATE padishCore wx::stc wx::core wx::base)
 padish_configure_target(padish)

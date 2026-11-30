@@ -111,7 +111,9 @@ directories are kebab-case: `resource-access`.
 - Events use `Bind()` with lambdas, never wxWidgets' event-table macros. Lambdas list their captures explicitly.
 - `new` is only for wxWidgets windows and sizers. A child window passed a parent is deleted by that parent; a
   top-level window (no parent) is deleted by wxWidgets after it closes; a sizer passed to `SetSizer()` is deleted by
-  that window. Everything else is a value or a `std::unique_ptr`.
+  that window. Everything else is a value or a `std::unique_ptr`. An object wxWidgets takes ownership of, such as a
+  drop target, a data object or the settings config, is made with `std::make_unique` and handed over with
+  `release()`.
 - Text goes into and out of Scintilla only as raw bytes: `AddTextRaw` in, `GetCharacterPointer` with `GetLength` out
   (`GetTextRaw` makes one more copy). Never use `SetText` or `GetText`: they stop at the first NUL byte and convert to
   a wxString that takes 4 bytes per character.
@@ -152,7 +154,7 @@ less code.
 | Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion |
 | Resource Access | `src/resource-access/` | All I/O: `FileResourceAccess` |
 | Models | `src/models/` | Plain data passed between layers: `DocumentModel`, `SettingsModel` |
-| Utils | `src/utils/` | Helpers any layer may call, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone: `ColourUtil` |
+| Utils | `src/utils/` | Helpers any layer may call, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone: `ColourUtil`, `SpinCtrlUtil` |
 
 - Clients call managers. Managers call engines and resource access. Engines and resource access call neither each
   other nor anything above them. Models pass between all layers, and any layer may call utils.
