@@ -54,7 +54,24 @@ FetchContent_Declare(doctest
 )
 
 #-----------------------------------------------------------------------------------------------------------------------
+# PCRE2
+#-----------------------------------------------------------------------------------------------------------------------
 
-FetchContent_MakeAvailable(wxWidgets doctest)
+# Only the 8-bit static library, for searching the editor's UTF-8 text.
+set(PCRE2_SUPPORT_JIT ON CACHE BOOL "")
+set(PCRE2_BUILD_PCRE2GREP OFF CACHE BOOL "")
+set(PCRE2_BUILD_TESTS OFF CACHE BOOL "")
+set(PCRE2_SHOW_REPORT OFF CACHE BOOL "")
+
+FetchContent_Declare(pcre2
+    URL https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2
+    URL_HASH SHA256=53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384
+    SYSTEM
+    EXCLUDE_FROM_ALL
+)
+
+#-----------------------------------------------------------------------------------------------------------------------
+
+FetchContent_MakeAvailable(wxWidgets doctest pcre2)
 
 #-----------------------------------------------------------------------------------------------------------------------

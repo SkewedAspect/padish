@@ -4,6 +4,7 @@
 
 #include <array>
 #include <initializer_list>
+#include <string>
 #include <wx/config.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
@@ -56,33 +57,6 @@ enum MenuCommand
     HIDE_SINGLE_TAB_BAR,
 };
 
-// wxWidgets and Scintilla both pass search options as bit flags, in signed ints, which are tested as unsigned.
-int getSearchFlags(const wxFindReplaceData& data)
-{
-    const auto findFlags = static_cast<unsigned int>(data.GetFlags());
-    unsigned int searchFlags = 0;
-    if((findFlags & wxFR_MATCHCASE) != 0)
-    {
-        searchFlags |= wxSTC_FIND_MATCHCASE;
-    }
-    if((findFlags & wxFR_WHOLEWORD) != 0)
-    {
-        searchFlags |= wxSTC_FIND_WHOLEWORD;
-    }
-    return static_cast<int>(searchFlags);
-}
-
-bool isSearchForward(const wxFindReplaceData& data)
-{
-    return (static_cast<unsigned int>(data.GetFlags()) & wxFR_DOWN) != 0;
-}
-
-// The find dialog and the replace dialog are one class with a style bit.
-bool hasReplace(const wxFindReplaceDialog& dialog)
-{
-    return (static_cast<unsigned long>(dialog.GetWindowStyleFlag()) & wxFR_REPLACEDIALOG) != 0;
-}
-
 wxString formatLineEnding(LineEnding lineEnding)
 {
     switch(lineEnding)
@@ -98,6 +72,17 @@ wxString formatLineEnding(LineEnding lineEnding)
             break;
     }
     return "LF";
+}
+
+// PCRE2 describes a problem in lowercase, without a full stop.
+wxString formatPatternError(const std::string& error)
+{
+    wxString description = wxString::FromUTF8(error);
+    if(description.empty())
+    {
+        return description;
+    }
+    return description.Left(1).Upper() + description.Mid(1) + ".";
 }
 }
 
@@ -190,12 +175,6 @@ EditorFrame::EditorFrame(EditorPanel* movedPanel)
              }
              _changeSettings([zoom](SettingsModel& settings) { settings.zoom = zoom; });
          });
-
-    Bind(wxEVT_FIND, [this](wxFindDialogEvent&) { _find(isSearchForward(_findData)); });
-    Bind(wxEVT_FIND_NEXT, [this](wxFindDialogEvent&) { _find(isSearchForward(_findData)); });
-    Bind(wxEVT_FIND_REPLACE, [this](wxFindDialogEvent&) { _replace(); });
-    Bind(wxEVT_FIND_REPLACE_ALL, [this](wxFindDialogEvent&) { _replaceAll(); });
-    Bind(wxEVT_FIND_CLOSE, [this](wxFindDialogEvent&) { _closeFindDialog(); });
 
     if(movedPanel == nullptr)
     {
@@ -372,8 +351,8 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->Paste(); }, wxID_PASTE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->SelectAll(); }, wxID_SELECTALL);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _openFindDialog(false); }, wxID_FIND);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _findAgain(true); }, FIND_NEXT);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _findAgain(false); }, FIND_PREVIOUS);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _findAgain(FindDirection::NEXT); }, FIND_NEXT);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _findAgain(FindDirection::PREVIOUS); }, FIND_PREVIOUS);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _openFindDialog(true); }, wxID_REPLACE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _goToLine(); }, GO_TO_LINE);
 
@@ -744,142 +723,79 @@ void EditorFrame::_onClose(wxCloseEvent& event)
 // Finding
 //----------------------------------------------------------------------------------------------------------------------
 
-void EditorFrame::_openFindDialog(bool includeReplace)
+void EditorFrame::_openFindDialog(bool showReplace)
 {
-    // The dialog's style can't change once it's created.
-    if(_findDialog != nullptr && hasReplace(*_findDialog) != includeReplace)
-    {
-        _closeFindDialog();
-    }
-
     if(_findDialog == nullptr)
     {
         // The frame deletes the dialog along with its other child windows.
-        _findDialog = new wxFindReplaceDialog(this, &_findData, includeReplace ? "Replace" : "Find",
-                                              includeReplace ? wxFR_REPLACEDIALOG : 0);
+        _findDialog = new FindDialog(this, [this](FindAction action) { _onFindAction(action); });
     }
-    _findDialog->Show();
-    _findDialog->Raise();
+    _findDialog->open(showReplace);
 }
 
-void EditorFrame::_closeFindDialog()
+void EditorFrame::_onFindAction(FindAction action)
 {
-    _findDialog->Destroy();
-    _findDialog = nullptr;
+    const FindOptions options = _findDialog->getOptions();
+    EditorPanel* panel = _getActivePanel();
+    switch(action)
+    {
+        case FindAction::NEXT:
+            _showSearchProblem(options, panel->find(options, FindDirection::NEXT));
+            return;
+        case FindAction::PREVIOUS:
+            _showSearchProblem(options, panel->find(options, FindDirection::PREVIOUS));
+            return;
+        case FindAction::REPLACE:
+            _showSearchProblem(options, panel->replace(options));
+            return;
+        case FindAction::REPLACE_ALL:
+            _showSearchProblem(options, panel->replaceAll(options));
+            return;
+    }
 }
 
-void EditorFrame::_findAgain(bool isForward)
+// Find Next and Find Previous search for what the find dialog holds, whether it's open or not.
+void EditorFrame::_findAgain(FindDirection direction)
 {
-    if(_findData.GetFindString().empty())
+    const FindOptions options = _findDialog != nullptr ? _findDialog->getOptions() : FindOptions();
+    if(options.text.empty())
     {
         _openFindDialog(false);
         return;
     }
-    _find(isForward);
+    _showSearchProblem(options, _getActivePanel()->find(options, direction));
 }
 
-// Searches the active tab from the selection towards the end or the start, then wraps around the document. Selects
-// the match.
-bool EditorFrame::_find(bool isForward)
+void EditorFrame::_showSearchProblem(const FindOptions& options, const SearchResult& result)
 {
-    const wxString& text = _findData.GetFindString();
-    if(text.empty())
+    wxString message;
+    wxString detail;
+    switch(result.status)
     {
-        return false;
+        case SearchStatus::FOUND:
+            return;
+        case SearchStatus::NOT_FOUND:
+            message = wxString::Format(L"Can’t find “%s”.", options.text);
+            break;
+        case SearchStatus::INVALID_PATTERN:
+            message = L"That regular expression isn’t valid.";
+            detail = formatPatternError(result.patternError);
+            break;
+        case SearchStatus::TOO_COMPLEX:
+            message = "The regular expression needs too much work to search this document.";
+            detail = "Nested repeats, such as (a+)+, are a common cause.";
+            break;
     }
 
-    wxStyledTextCtrl* editor = _getActivePanel()->getEditor();
-    editor->SetSearchFlags(getSearchFlags(_findData));
-
-    // Scintilla searches backwards when the target's start comes after its end.
-    const auto search = [editor, &text](int start, int end)
-    {
-        editor->SetTargetRange(start, end);
-        return editor->SearchInTarget(text);
-    };
-
-    const int length = editor->GetLength();
-    int found = isForward ? search(editor->GetSelectionEnd(), length) : search(editor->GetSelectionStart(), 0);
-    if(found < 0)
-    {
-        found = isForward ? search(0, length) : search(length, 0);
-    }
-    if(found < 0)
-    {
-        _showNotFound();
-        return false;
-    }
-
-    const int matchStart = editor->GetTargetStart();
-    const int matchEnd = editor->GetTargetEnd();
-    editor->SetSelection(matchStart, matchEnd);
-
-    // wxStyledTextCtrl::SetSelection() sets the selection's start and end one at a time, and Scintilla doesn't scroll
-    // for either. The caret, at the match's end, takes priority if the whole match doesn't fit.
-    editor->ScrollRange(matchStart, matchEnd);
-    return true;
-}
-
-// Replaces the selection if it is a match, then finds the next one. Any other selection is left as it is.
-void EditorFrame::_replace()
-{
-    const wxString& text = _findData.GetFindString();
-    if(text.empty())
-    {
-        return;
-    }
-
-    wxStyledTextCtrl* editor = _getActivePanel()->getEditor();
-    editor->SetSearchFlags(getSearchFlags(_findData));
-    const int start = editor->GetSelectionStart();
-    const int end = editor->GetSelectionEnd();
-    editor->SetTargetRange(start, end);
-    if(start != end && editor->SearchInTarget(text) == start && editor->GetTargetEnd() == end)
-    {
-        editor->ReplaceTarget(_findData.GetReplaceString());
-        editor->SetSelection(editor->GetTargetStart(), editor->GetTargetEnd());
-    }
-    _find(isSearchForward(_findData));
-}
-
-void EditorFrame::_replaceAll()
-{
-    const wxString& text = _findData.GetFindString();
-    if(text.empty())
-    {
-        return;
-    }
-
-    wxStyledTextCtrl* editor = _getActivePanel()->getEditor();
-    editor->SetSearchFlags(getSearchFlags(_findData));
-    bool hasReplaced = false;
-
-    // One undo action, so a single Undo puts back every replacement.
-    editor->BeginUndoAction();
-    editor->SetTargetRange(0, editor->GetLength());
-    while(editor->SearchInTarget(text) >= 0)
-    {
-        editor->ReplaceTarget(_findData.GetReplaceString());
-        editor->SetTargetRange(editor->GetTargetEnd(), editor->GetLength());
-        hasReplaced = true;
-    }
-    editor->EndUndoAction();
-
-    if(!hasReplaced)
-    {
-        _showNotFound();
-    }
-}
-
-void EditorFrame::_showNotFound()
-{
+    // Shown over the find dialog when it's open, so it doesn't come up behind it.
     wxWindow* parent = this;
-    if(_findDialog != nullptr)
+    if(_findDialog != nullptr && _findDialog->IsShown())
     {
         parent = _findDialog;
     }
-    wxMessageDialog dialog(parent, wxString::Format(L"Can’t find “%s”.", _findData.GetFindString()), "Padish",
-                           wxOK | wxICON_INFORMATION);
+    const long icon = result.status == SearchStatus::NOT_FOUND ? wxICON_INFORMATION : wxICON_WARNING;
+    wxMessageDialog dialog(parent, message, "Padish", wxOK | icon);
+    dialog.SetExtendedMessage(detail);
     dialog.ShowModal();
 }
 

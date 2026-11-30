@@ -7,14 +7,15 @@
 #include <functional>
 #include <vector>
 #include <wx/aui/auibook.h>
-#include <wx/fdrepdlg.h>
 #include <wx/frame.h>
 
 // Clients
 #include "clients/editorPanel.h"
+#include "clients/findDialog.h"
 #include "clients/tabGhostFrame.h"
 
 // Models
+#include "models/find.h"
 #include "models/settings.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -31,8 +32,7 @@ public:
 
 private:
     wxAuiNotebook* _notebook = nullptr;
-    wxFindReplaceDialog* _findDialog = nullptr;
-    wxFindReplaceData _findData{ wxFR_DOWN };
+    FindDialog* _findDialog = nullptr;
     bool _showTabBarWithOneTab = true;
     EditorPanel* _draggedPanel = nullptr;
     TabGhostFrame* _tabGhost = nullptr;
@@ -59,13 +59,10 @@ private:
     void _onPanelMovedIn(EditorPanel* panel);
     void _onPanelMovedOut();
 
-    void _openFindDialog(bool includeReplace);
-    void _closeFindDialog();
-    void _findAgain(bool isForward);
-    bool _find(bool isForward);
-    void _replace();
-    void _replaceAll();
-    void _showNotFound();
+    void _openFindDialog(bool showReplace);
+    void _onFindAction(FindAction action);
+    void _findAgain(FindDirection direction);
+    void _showSearchProblem(const FindOptions& options, const SearchResult& result);
     void _goToLine();
 
     void _chooseFont();

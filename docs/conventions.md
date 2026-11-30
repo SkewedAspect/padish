@@ -151,7 +151,7 @@ less code.
 |-------|-----------|-------|
 | Clients | `src/clients/` | The wxApp, windows, menus, dialogs, the Scintilla control |
 | Managers | `src/managers/` | Coordination of engines and resource access: `DocumentManager`, `SettingsManager` |
-| Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion |
+| Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion, searching and replacing |
 | Resource Access | `src/resource-access/` | All I/O: `FileResourceAccess` |
 | Models | `src/models/` | Plain data passed between layers: `DocumentModel`, `SettingsModel` |
 | Utils | `src/utils/` | Helpers any layer may call, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone: `AppUtil`, `ColourUtil`, `SpinCtrlUtil` |

@@ -274,7 +274,7 @@ void EditorPanel::showDocument(const DocumentLoadResult& loaded)
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
 }
 
-std::string EditorPanel::_getText() const
+std::string_view EditorPanel::_getText() const
 {
     // GetCharacterPointer() reads Scintilla's buffer in place, where GetTextRaw() would copy it once more first.
     return { _editor->GetCharacterPointer(), static_cast<std::size_t>(_editor->GetLength()) };
@@ -309,7 +309,7 @@ bool EditorPanel::_saveTo(const wxString& path)
     DocumentModel document = _document;
     document.path = path;
 
-    DocumentSaveResult saved = DocumentManager::save(document, _getText());
+    DocumentSaveResult saved = DocumentManager::save(document, std::string(_getText()));
     if(saved.unencodable)
     {
         if(!_confirmSaveAsUTF8(*saved.unencodable))
@@ -317,7 +317,7 @@ bool EditorPanel::_saveTo(const wxString& path)
             return false;
         }
         document.encoding = Encoding::UTF8;
-        saved = DocumentManager::save(document, _getText());
+        saved = DocumentManager::save(document, std::string(_getText()));
     }
 
     if(saved.systemErrorCode)
@@ -367,6 +367,70 @@ bool EditorPanel::confirmClose()
         return save();
     }
     return answer == wxID_NO;
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Finding and replacing
+//----------------------------------------------------------------------------------------------------------------------
+
+SearchResult EditorPanel::find(const FindOptions& options, FindDirection direction)
+{
+    const SearchResult result =
+        direction == FindDirection::NEXT
+            ? DocumentManager::findNext(_getText(), static_cast<std::size_t>(_editor->GetSelectionEnd()), options)
+            : DocumentManager::findPrevious(_getText(), static_cast<std::size_t>(_editor->GetSelectionStart()),
+                                            options);
+    if(result.status == SearchStatus::FOUND)
+    {
+        _select(result.match.start, result.match.end);
+    }
+    return result;
+}
+
+SearchResult EditorPanel::replace(const FindOptions& options)
+{
+    const auto start = static_cast<std::size_t>(_editor->GetSelectionStart());
+    const auto end = static_cast<std::size_t>(_editor->GetSelectionEnd());
+    const ReplaceResult result = DocumentManager::findReplacement(_getText(), start, end, options);
+    if(result.status == SearchStatus::INVALID_PATTERN || result.status == SearchStatus::TOO_COMPLEX)
+    {
+        return { result.status, {}, result.patternError };
+    }
+
+    if(result.status == SearchStatus::FOUND)
+    {
+        const std::string& text = result.replacements.front().text;
+        _editor->SetTargetRange(static_cast<int>(start), static_cast<int>(end));
+        _editor->ReplaceTargetRaw(text.data(), static_cast<int>(text.size()));
+        _editor->SetSelection(_editor->GetTargetStart(), _editor->GetTargetEnd());
+    }
+    return find(options, FindDirection::NEXT);
+}
+
+SearchResult EditorPanel::replaceAll(const FindOptions& options)
+{
+    const ReplaceResult result = DocumentManager::listReplacements(_getText(), options);
+
+    // From the last match back, so the offsets of the ones still to replace stay right.
+    _editor->BeginUndoAction();
+    for(auto replacement = result.replacements.rbegin(); replacement != result.replacements.rend(); ++replacement)
+    {
+        _editor->SetTargetRange(static_cast<int>(replacement->start), static_cast<int>(replacement->end));
+        _editor->ReplaceTargetRaw(replacement->text.data(), static_cast<int>(replacement->text.size()));
+    }
+    _editor->EndUndoAction();
+    return { result.status, {}, result.patternError };
+}
+
+void EditorPanel::_select(std::size_t start, std::size_t end)
+{
+    const auto selectionStart = static_cast<int>(start);
+    const auto selectionEnd = static_cast<int>(end);
+    _editor->SetSelection(selectionStart, selectionEnd);
+
+    // wxStyledTextCtrl::SetSelection() sets the selection's start and end one at a time, and Scintilla doesn't scroll
+    // for either. The caret, at the match's end, takes priority if the whole match doesn't fit.
+    _editor->ScrollRange(selectionStart, selectionEnd);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

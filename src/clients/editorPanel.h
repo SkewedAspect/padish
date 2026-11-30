@@ -4,7 +4,8 @@
 
 #pragma once
 
-#include <string>
+#include <cstddef>
+#include <string_view>
 #include <wx/panel.h>
 #include <wx/stc/stc.h>
 
@@ -13,6 +14,7 @@
 
 // Models
 #include "models/document.h"
+#include "models/find.h"
 #include "models/settings.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -36,6 +38,15 @@ public:
     // Asks about unsaved changes. Returns false when the document should stay open.
     bool confirmClose();
 
+    // Searches from the selection and selects the match.
+    SearchResult find(const FindOptions& options, FindDirection direction);
+
+    // Replaces the selection when it is a match, then finds the next match.
+    SearchResult replace(const FindOptions& options);
+
+    // Replaces every match as one undo action. The result has no match.
+    SearchResult replaceAll(const FindOptions& options);
+
     wxString formatEncoding() const;
     void setFont(const wxString& faceName, int size);
     void applyColours();
@@ -45,8 +56,10 @@ private:
     wxStyledTextCtrl* _editor = nullptr;
     DocumentModel _document;
 
-    std::string _getText() const;
+    // Scintilla's own buffer, valid until the text changes.
+    std::string_view _getText() const;
     bool _saveTo(const wxString& path);
+    void _select(std::size_t start, std::size_t end);
     bool _confirmSaveAsUTF8(const UnencodableCharacter& unencodable);
 
     int _getLineNumberWidth() const;

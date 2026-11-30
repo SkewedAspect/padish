@@ -4,12 +4,15 @@
 
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <wx/string.h>
 
 // Models
 #include "models/document.h"
+#include "models/find.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -44,6 +47,12 @@ DocumentLoadResult load(const wxString& path);
 
 // The text is taken by value so a UTF-8 document's text becomes the file's bytes without a copy.
 DocumentSaveResult save(const DocumentModel& document, std::string text);
+
+// Searching and replacing in the editor's UTF-8 text, as SearchEngine describes.
+SearchResult findNext(std::string_view text, std::size_t from, const FindOptions& options);
+SearchResult findPrevious(std::string_view text, std::size_t from, const FindOptions& options);
+ReplaceResult findReplacement(std::string_view text, std::size_t start, std::size_t end, const FindOptions& options);
+ReplaceResult listReplacements(std::string_view text, const FindOptions& options);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

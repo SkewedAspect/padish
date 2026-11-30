@@ -12,6 +12,7 @@
 // Engines
 #include "engines/encoding.h"
 #include "engines/lineEnding.h"
+#include "engines/search.h"
 
 // Resource Access
 #include "resource-access/file.h"
@@ -66,6 +67,27 @@ DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::str
     const FileSaveResult file = FileResourceAccess::save(document.path, encoded.bytes);
     result.systemErrorCode = file.systemErrorCode;
     return result;
+}
+
+SearchResult DocumentManager::findNext(std::string_view text, std::size_t from, const FindOptions& options)
+{
+    return SearchEngine::findNext(text, from, options);
+}
+
+SearchResult DocumentManager::findPrevious(std::string_view text, std::size_t from, const FindOptions& options)
+{
+    return SearchEngine::findPrevious(text, from, options);
+}
+
+ReplaceResult DocumentManager::findReplacement(std::string_view text, std::size_t start, std::size_t end,
+                                               const FindOptions& options)
+{
+    return SearchEngine::findReplacement(text, start, end, options);
+}
+
+ReplaceResult DocumentManager::listReplacements(std::string_view text, const FindOptions& options)
+{
+    return SearchEngine::listReplacements(text, options);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

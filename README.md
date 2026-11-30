@@ -20,8 +20,8 @@ Prerequisites:
 brew install cmake ninja ccache
 ```
 
-CMake downloads and builds the dependencies, wxWidgets 3.3.4 and doctest 2.5.3, from pinned release archives and checks
-each archive's SHA-256. Nothing else needs installing.
+CMake downloads and builds the dependencies, wxWidgets 3.3.4, PCRE2 10.49 and doctest 2.5.3, from pinned release
+archives and checks each archive's SHA-256. Nothing else needs installing.
 
 ```sh
 # Debug build with AddressSanitizer and UndefinedBehaviorSanitizer; runs the tests
