@@ -18,6 +18,9 @@ git ls-files '*.h' '*.cpp' | xargs "$LLVM/clang-format" -i
 
 # After changing resources/padish.svg, remake the Mac icon (needs Inkscape)
 scripts/makeMacIcon.sh
+
+# Large files for testing by hand, in build/samples: text10MB.txt, text100MB.txt, longLine50MB.txt
+scripts/makeLargeSamples.py
 ```
 
 The format command only sees files git knows about, so `git add` a new file before formatting it.

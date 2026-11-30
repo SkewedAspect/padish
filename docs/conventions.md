@@ -168,6 +168,7 @@ around it would only pass calls through. It takes a `wxConfigBase&` so tests can
 ## Tests
 
 - Tests use doctest and mirror `src/` under `tests/`. Helpers shared by several test files go in `tests/support/`.
+- Files for testing padish by hand go in `tests/samples/`, which `tests/samples/README.md` describes.
 - `tests/main.cpp` runs the tests after setting the same character locale as `PadishApp::OnInit()`.
 - Engines, resource access and managers are tested without a GUI.
 - Resource access is tested against real temporary files, with no mocks.
