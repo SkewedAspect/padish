@@ -71,7 +71,7 @@ add_executable(padish MACOSX_BUNDLE
     src/clients/app.cpp
     src/clients/editorFrame.cpp
 )
-target_link_libraries(padish PRIVATE wx::stc wx::core wx::base)
+target_link_libraries(padish PRIVATE padishCore wx::stc wx::core wx::base)
 padish_configure_target(padish)
 
 set_target_properties(padish PROPERTIES
