@@ -48,6 +48,10 @@ DocumentLoadResult load(const wxString& path);
 // The text is taken by value so a UTF-8 document's text becomes the file's bytes without a copy.
 DocumentSaveResult save(const DocumentModel& document, std::string text);
 
+// As FileResourceAccess describes them.
+bool fileExists(const wxString& path);
+bool isSameFile(const wxString& first, const wxString& second);
+
 // Searching and replacing in the editor's UTF-8 text, as SearchEngine describes.
 SearchResult findNext(std::string_view text, std::size_t from, const FindOptions& options);
 SearchResult findPrevious(std::string_view text, std::size_t from, const FindOptions& options);

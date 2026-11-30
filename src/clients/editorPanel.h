@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <string_view>
+#include <wx/event.h>
 #include <wx/panel.h>
 #include <wx/stc/stc.h>
 
@@ -18,6 +19,9 @@
 #include "models/settings.h"
 
 //----------------------------------------------------------------------------------------------------------------------
+
+// Sent up to the window after a document is saved under a new path, which is the event's string.
+wxDECLARE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 
 // One document in a tab: the text, its file, and saving it. The editor's events propagate up to the window, which
 // keeps the title, tab labels and status bar up to date from them.

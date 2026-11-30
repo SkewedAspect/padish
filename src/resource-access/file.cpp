@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <climits>
 #include <cstddef>
+#include <sys/stat.h>
 #include <utility>
 #include <wx/file.h>
 #include <wx/filename.h>
@@ -137,6 +138,33 @@ FileSaveResult FileResourceAccess::save(const wxString& path, const std::string&
     }
 
     return {};
+}
+
+bool FileResourceAccess::exists(const wxString& path)
+{
+    return wxFileName::FileExists(path);
+}
+
+bool FileResourceAccess::isSameFile(const wxString& first, const wxString& second)
+{
+    // wxFileName::SameAs() would also replace $NAME in the paths with environment variables.
+    wxFileName firstName(first);
+    wxFileName secondName(second);
+    firstName.MakeAbsolute();
+    secondName.MakeAbsolute();
+    if(firstName.GetFullPath() == secondName.GetFullPath())
+    {
+        return true;
+    }
+
+    // `struct` is needed because stat is also a function.
+    struct stat firstInfo{};
+    struct stat secondInfo{};
+    if(stat(first.fn_str(), &firstInfo) != 0 || stat(second.fn_str(), &secondInfo) != 0)
+    {
+        return false;
+    }
+    return firstInfo.st_dev == secondInfo.st_dev && firstInfo.st_ino == secondInfo.st_ino;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

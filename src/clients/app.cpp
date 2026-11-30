@@ -42,6 +42,10 @@ public:
         const wxFileName settingsPath(wxStandardPaths::Get().GetUserDataDir(), "settings.ini");
         auto config = std::make_unique<wxFileConfig>(wxEmptyString, wxEmptyString, settingsPath.GetFullPath(),
                                                      wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
+
+        // wxConfig replaces $NAME and ${NAME} in the values it reads with environment variables, which would change a
+        // recent file's path with a $ in it.
+        config->SetExpandEnvVars(false);
         wxConfigBase::Set(config.release());
 
         // On macOS, wxWidgets' Quit menu item ends the app without closing any window, and quitting from the Dock or

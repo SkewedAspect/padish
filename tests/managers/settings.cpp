@@ -4,9 +4,12 @@
 // Each config reads and writes a string or a file in a temporary folder, so the tests can't touch the user's settings.
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <cstddef>
 #include <doctest/doctest.h>
 #include <sys/stat.h>
+#include <vector>
 #include <wx/fileconf.h>
+#include <wx/filename.h>
 #include <wx/log.h>
 #include <wx/sstream.h>
 
@@ -102,6 +105,107 @@ TEST_CASE("load uses the default for a value outside the range padish accepts")
     CHECK(loaded.fontSize == defaults.fontSize);
     CHECK(loaded.zoom == defaults.zoom);
     CHECK(loaded.useWordWrap);
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Recent files
+//----------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("loadRecentFiles returns nothing when nothing is saved")
+{
+    wxStringInputStream stream("");
+    const wxFileConfig config(stream);
+    CHECK(SettingsManager::loadRecentFiles(config).empty());
+}
+
+TEST_CASE("addRecentFile puts the file first, moving it up when it's already there")
+{
+    wxStringInputStream stream("");
+    wxFileConfig config(stream);
+    SettingsManager::addRecentFile(config, "/a.txt");
+    SettingsManager::addRecentFile(config, "/b.txt");
+    SettingsManager::addRecentFile(config, "/c.txt");
+    SettingsManager::addRecentFile(config, "/b.txt");
+    CHECK(SettingsManager::loadRecentFiles(config) == std::vector<wxString>{ "/b.txt", "/c.txt", "/a.txt" });
+}
+
+TEST_CASE("addRecentFile drops the oldest file past the limit")
+{
+    wxStringInputStream stream("");
+    wxFileConfig config(stream);
+    for(std::size_t index = 0; index <= SettingsManager::MAX_RECENT_FILES; ++index)
+    {
+        SettingsManager::addRecentFile(config, wxString::Format("/%zu.txt", index));
+    }
+
+    const std::vector<wxString> paths = SettingsManager::loadRecentFiles(config);
+    REQUIRE(paths.size() == SettingsManager::MAX_RECENT_FILES);
+    CHECK(paths.front() == wxString::Format("/%zu.txt", SettingsManager::MAX_RECENT_FILES));
+    CHECK(paths.back() == "/1.txt");
+}
+
+TEST_CASE("removeRecentFile and clearRecentFiles leave the others")
+{
+    wxStringInputStream stream("");
+    wxFileConfig config(stream);
+    SettingsManager::addRecentFile(config, "/a.txt");
+    SettingsManager::addRecentFile(config, "/b.txt");
+    SettingsManager::addRecentFile(config, "/c.txt");
+
+    SettingsManager::removeRecentFile(config, "/b.txt");
+    CHECK(SettingsManager::loadRecentFiles(config) == std::vector<wxString>{ "/c.txt", "/a.txt" });
+
+    SettingsManager::clearRecentFiles(config);
+    CHECK(SettingsManager::loadRecentFiles(config).empty());
+}
+
+TEST_CASE("recent files load back from the config's file exactly as they were added")
+{
+    const TemporaryFolder folder;
+    const wxString settingsPath = folder.getPath("settings.ini");
+    const std::vector<wxString> paths = {
+        wxString::FromUTF8("/tmp/\xC3\xA9t\xC3\xA9 \xF0\x9F\x91\x8B.txt"),
+        R"(/tmp/back\slash "quoted" trailing )",
+        " /tmp/leading space.txt",
+        "/tmp/semi;colon=equals#hash[x].txt",
+        "/tmp/$HOME notes.txt",
+    };
+
+    // As in PadishApp, so a $ in a path isn't read as an environment variable.
+    wxFileConfig written(wxEmptyString, wxEmptyString, settingsPath, wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
+    written.SetExpandEnvVars(false);
+    SettingsManager::addRecentFile(written, "/tmp/removed.txt");
+    for(auto path = paths.rbegin(); path != paths.rend(); ++path)
+    {
+        SettingsManager::addRecentFile(written, *path);
+    }
+    SettingsManager::removeRecentFile(written, "/tmp/removed.txt");
+
+    wxFileConfig reread(wxEmptyString, wxEmptyString, settingsPath, wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
+    reread.SetExpandEnvVars(false);
+    CHECK(SettingsManager::loadRecentFiles(reread) == paths);
+}
+
+TEST_CASE("the config holds the recent files when its file can't be written")
+{
+    // The config flushes again when it's destroyed, and would log the same failure.
+    const wxLogNull noLog;
+
+    const TemporaryFolder folder;
+    chmod(folder.getRootPath().fn_str(), 0555);
+
+    wxFileConfig config(wxEmptyString, wxEmptyString, folder.getPath("settings.ini"), wxEmptyString,
+                        wxCONFIG_USE_LOCAL_FILE);
+    SettingsManager::addRecentFile(config, "/a.txt");
+    CHECK(SettingsManager::loadRecentFiles(config) == std::vector<wxString>{ "/a.txt" });
+    CHECK_FALSE(wxFileName::FileExists(folder.getPath("settings.ini")));
+}
+
+TEST_CASE("loadRecentFiles skips empty entries and repeats")
+{
+    wxStringInputStream stream("[recentFiles]\nfile1=/a.txt\nfile2=\nfile3=/a.txt\nfile4=/b.txt\n");
+    const wxFileConfig config(stream);
+    CHECK(SettingsManager::loadRecentFiles(config) == std::vector<wxString>{ "/a.txt", "/b.txt" });
 }
 
 //----------------------------------------------------------------------------------------------------------------------

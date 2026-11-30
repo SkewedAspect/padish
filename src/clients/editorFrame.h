@@ -28,10 +28,12 @@ public:
     explicit EditorFrame(EditorPanel* movedPanel = nullptr);
 
     // Opens the file in the current tab when it holds an untitled, unedited document, and in a new tab otherwise.
-    void openFile(const wxString& path);
+    // Returns false when it couldn't, after saying why.
+    bool openFile(const wxString& path);
 
 private:
     wxAuiNotebook* _notebook = nullptr;
+    wxMenu* _recentFilesMenu = nullptr;
     FindDialog* _findDialog = nullptr;
     bool _showTabBarWithOneTab = true;
     EditorPanel* _draggedPanel = nullptr;
@@ -76,8 +78,14 @@ private:
     void _updateDocumentStatus();
     void _onActivePanelChanged();
 
+    static EditorPanel* _showOpenDocument(const wxString& path);
     void _onOpen();
     void _onClose(wxCloseEvent& event);
+
+    void _openRecentFile(const wxString& path);
+    void _updateRecentFilesMenu();
+    static void _addRecentFile(const wxString& path);
+    static void _updateAllRecentFilesMenus();
 };
 
 //----------------------------------------------------------------------------------------------------------------------

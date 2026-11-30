@@ -2,10 +2,15 @@
 // Editor Frame
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <initializer_list>
 #include <string>
+#include <vector>
+#include <wx/app.h>
 #include <wx/config.h>
+#include <wx/control.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
 #include <wx/log.h>
@@ -55,7 +60,13 @@ enum MenuCommand
     NEXT_TAB,
     PREVIOUS_TAB,
     HIDE_SINGLE_TAB_BAR,
+    CLEAR_RECENT_FILES,
+
+    // Open Recent's files take the IDs from here up to RECENT_FILE_LAST, so this stays the last command.
+    RECENT_FILE,
 };
+
+constexpr int RECENT_FILE_LAST = RECENT_FILE + static_cast<int>(SettingsManager::MAX_RECENT_FILES) - 1;
 
 wxString formatLineEnding(LineEnding lineEnding)
 {
@@ -83,6 +94,33 @@ wxString formatPatternError(const std::string& error)
         return description;
     }
     return description.Left(1).Upper() + description.Mid(1) + ".";
+}
+
+// Each file's name, followed by its folder's name when another file in the list has the same name, as macOS does.
+std::vector<wxString> formatRecentFileLabels(const std::vector<wxString>& paths)
+{
+    std::vector<wxString> names;
+    names.reserve(paths.size());
+    for(const wxString& path : paths)
+    {
+        names.push_back(wxFileName(path).GetFullName());
+    }
+
+    std::vector<wxString> labels;
+    labels.reserve(paths.size());
+    for(std::size_t index = 0; index < paths.size(); ++index)
+    {
+        wxString label = names[index];
+        if(std::count(names.begin(), names.end(), label) > 1)
+        {
+            const wxArrayString folders = wxFileName(paths[index]).GetDirs();
+            label += L" — " + (folders.empty() ? wxString("/") : folders.Last());
+        }
+
+        // An & in a menu label marks the letter after it as the item's mnemonic.
+        labels.push_back(wxControl::EscapeMnemonics(label));
+    }
+    return labels;
 }
 }
 
@@ -155,6 +193,7 @@ EditorFrame::EditorFrame(EditorPanel* movedPanel)
     Bind(wxEVT_STC_SAVEPOINTREACHED, onSavePoint);
     Bind(wxEVT_STC_SAVEPOINTLEFT, onSavePoint);
     Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent&) { _updatePosition(); });
+    Bind(EVT_DOCUMENT_SAVED_AS, [](wxCommandEvent& event) { _addRecentFile(event.GetString()); });
 
     // Scintilla also zooms on its own shortcuts and on Cmd with the scroll wheel, so this is where zoom gets saved. A
     // new tab applies the saved zoom before it's the active tab, and the other tabs' zoom events from copying it here
@@ -242,6 +281,9 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
     fileMenu->Append(NEW_TAB, "New &Tab\tCtrl+T");
     fileMenu->Append(wxID_NEW, "&New Window\tCtrl+N");
     fileMenu->Append(wxID_OPEN);
+    _recentFilesMenu = new wxMenu();
+    fileMenu->AppendSubMenu(_recentFilesMenu, "Open &Recent");
+    _updateRecentFilesMenu();
     fileMenu->AppendSeparator();
     fileMenu->Append(wxID_CLOSE, "&Close Tab\tCtrl+W");
     fileMenu->Append(CLOSE_WINDOW, "Close &Window\tCtrl+Shift+W");
@@ -297,6 +339,33 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
     // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
     Bind(wxEVT_MENU, [](wxCommandEvent&) { (new EditorFrame())->Show(); }, wxID_NEW);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _onOpen(); }, wxID_OPEN);
+
+    // Both commands rebuild the Open Recent menu, which would delete the item whose command is still running.
+    Bind(
+        wxEVT_MENU,
+        [this](wxCommandEvent& event)
+        {
+            const std::vector<wxString> paths = SettingsManager::loadRecentFiles(*wxConfig::Get());
+            const auto index = static_cast<std::size_t>(event.GetId() - RECENT_FILE);
+            if(index < paths.size())
+            {
+                CallAfter([this, path = paths[index]] { _openRecentFile(path); });
+            }
+        },
+        RECENT_FILE, RECENT_FILE_LAST);
+    Bind(
+        wxEVT_MENU,
+        [this](wxCommandEvent&)
+        {
+            CallAfter(
+                []
+                {
+                    SettingsManager::clearRecentFiles(*wxConfig::Get());
+                    _updateAllRecentFilesMenus();
+                });
+        },
+        CLEAR_RECENT_FILES);
+
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _closePanel(_getActivePanel()); }, wxID_CLOSE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, CLOSE_WINDOW);
     Bind(
@@ -670,21 +739,32 @@ void EditorFrame::_onPanelMovedOut()
 // Opening and closing
 //----------------------------------------------------------------------------------------------------------------------
 
-void EditorFrame::openFile(const wxString& path)
+bool EditorFrame::openFile(const wxString& path)
 {
-    const DocumentLoadResult loaded = DocumentManager::load(path);
-    const wxString name = wxFileName(path).GetFullName();
+    // A path from the command line can be relative to the shell's folder, and Open Recent needs it to work from
+    // anywhere.
+    wxFileName file(path);
+    file.MakeAbsolute();
+
+    const EditorPanel* shown = _showOpenDocument(file.GetFullPath());
+    if(shown != nullptr)
+    {
+        _addRecentFile(shown->getDocument().path);
+        return true;
+    }
+
+    const DocumentLoadResult loaded = DocumentManager::load(file.GetFullPath());
     if(loaded.systemErrorCode)
     {
-        DialogUtil::showError(this, wxString::Format(L"Couldn’t open “%s”.", name),
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t open “%s”.", file.GetFullName()),
                               wxSysErrorMsgStr(*loaded.systemErrorCode));
-        return;
+        return false;
     }
     if(loaded.tooLarge)
     {
-        DialogUtil::showError(this, wxString::Format(L"“%s” is too large to open.", name),
+        DialogUtil::showError(this, wxString::Format(L"“%s” is too large to open.", file.GetFullName()),
                               "Padish can open files with up to 2 GB of text.");
-        return;
+        return false;
     }
 
     EditorPanel* panel = _getActivePanel();
@@ -697,6 +777,34 @@ void EditorFrame::openFile(const wxString& path)
     _onActivePanelChanged();
     Show();
     Raise();
+    _addRecentFile(loaded.document.path);
+    return true;
+}
+
+// Shows the tab that already holds the file, in whichever window has it, so a file isn't open twice. Returns null
+// when no tab holds it.
+EditorPanel* EditorFrame::_showOpenDocument(const wxString& path)
+{
+    for(wxWindow* window : wxTopLevelWindows)
+    {
+        auto* frame = dynamic_cast<EditorFrame*>(window);
+        if(frame == nullptr || wxTheApp->IsScheduledForDestruction(frame))
+        {
+            continue;
+        }
+        for(EditorPanel* panel : frame->_listPanels())
+        {
+            const wxString& openPath = panel->getDocument().path;
+            if(!openPath.empty() && DocumentManager::isSameFile(openPath, path))
+            {
+                frame->_showPanel(panel);
+                frame->Show();
+                frame->Raise();
+                return panel;
+            }
+        }
+    }
+    return nullptr;
 }
 
 void EditorFrame::_onOpen()
@@ -717,6 +825,59 @@ void EditorFrame::_onClose(wxCloseEvent& event)
         return;
     }
     Destroy();
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Recent files
+//----------------------------------------------------------------------------------------------------------------------
+
+// A file that's gone stays in the list until it's chosen and padish has said it couldn't open it.
+void EditorFrame::_openRecentFile(const wxString& path)
+{
+    if(!openFile(path) && !DocumentManager::fileExists(path))
+    {
+        SettingsManager::removeRecentFile(*wxConfig::Get(), path);
+        _updateAllRecentFilesMenus();
+    }
+}
+
+// The files, then Clear Menu, as macOS apps show them.
+void EditorFrame::_updateRecentFilesMenu()
+{
+    while(_recentFilesMenu->GetMenuItemCount() > 0)
+    {
+        _recentFilesMenu->Destroy(_recentFilesMenu->FindItemByPosition(0));
+    }
+
+    const std::vector<wxString> labels = formatRecentFileLabels(SettingsManager::loadRecentFiles(*wxConfig::Get()));
+    for(std::size_t index = 0; index < labels.size(); ++index)
+    {
+        _recentFilesMenu->Append(RECENT_FILE + static_cast<int>(index), labels[index]);
+    }
+    if(!labels.empty())
+    {
+        _recentFilesMenu->AppendSeparator();
+    }
+    _recentFilesMenu->Append(CLEAR_RECENT_FILES, "Clear Menu")->Enable(!labels.empty());
+}
+
+void EditorFrame::_addRecentFile(const wxString& path)
+{
+    SettingsManager::addRecentFile(*wxConfig::Get(), path);
+    _updateAllRecentFilesMenus();
+}
+
+// Every window's File menu shows the same list.
+void EditorFrame::_updateAllRecentFilesMenus()
+{
+    for(wxWindow* window : wxTopLevelWindows)
+    {
+        auto* frame = dynamic_cast<EditorFrame*>(window);
+        if(frame != nullptr && frame->_recentFilesMenu != nullptr)
+        {
+            frame->_updateRecentFilesMenu();
+        }
+    }
 }
 
 //----------------------------------------------------------------------------------------------------------------------

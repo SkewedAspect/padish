@@ -206,4 +206,41 @@ TEST_CASE("save refuses a symlink loop and leaves the links as they were")
     CHECK(isSymlink(folder.getPath("second.txt")));
 }
 
+TEST_CASE("exists finds a file, but not a missing file or a folder")
+{
+    const TemporaryFolder folder;
+    createFile(folder.getPath("present.txt"), "here");
+    mkdir(folder.getPath("folder").fn_str(), 0755);
+
+    CHECK(FileResourceAccess::exists(folder.getPath("present.txt")));
+    CHECK_FALSE(FileResourceAccess::exists(folder.getPath("missing.txt")));
+    CHECK_FALSE(FileResourceAccess::exists(folder.getPath("folder")));
+}
+
+TEST_CASE("isSameFile matches different paths to one file")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("file.txt");
+    createFile(path, "text");
+    mkdir(folder.getPath("folder").fn_str(), 0755);
+    symlink(folder.getRootPath().fn_str(), folder.getPath("link").fn_str());
+    link(path.fn_str(), folder.getPath("hard.txt").fn_str());
+
+    CHECK(FileResourceAccess::isSameFile(path, path));
+    CHECK(FileResourceAccess::isSameFile(path, folder.getPath("folder/../file.txt")));
+    CHECK(FileResourceAccess::isSameFile(path, folder.getPath("link/file.txt")));
+    CHECK(FileResourceAccess::isSameFile(path, folder.getPath("hard.txt")));
+}
+
+TEST_CASE("isSameFile tells files apart, and matches a missing file only by its path")
+{
+    const TemporaryFolder folder;
+    createFile(folder.getPath("first.txt"), "same text");
+    createFile(folder.getPath("second.txt"), "same text");
+
+    CHECK_FALSE(FileResourceAccess::isSameFile(folder.getPath("first.txt"), folder.getPath("second.txt")));
+    CHECK_FALSE(FileResourceAccess::isSameFile(folder.getPath("first.txt"), folder.getPath("missing.txt")));
+    CHECK(FileResourceAccess::isSameFile(folder.getPath("missing.txt"), folder.getPath("missing.txt")));
+}
+
 //----------------------------------------------------------------------------------------------------------------------

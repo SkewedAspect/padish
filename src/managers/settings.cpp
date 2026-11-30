@@ -2,6 +2,7 @@
 // Settings Manager
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
 #include <wx/log.h>
 
 // Managers
@@ -18,6 +19,7 @@ constexpr const char* USE_WORD_WRAP_KEY = "useWordWrap";
 constexpr const char* SHOW_LINE_NUMBERS_KEY = "showLineNumbers";
 constexpr const char* SHOW_STATUS_BAR_KEY = "showStatusBar";
 constexpr const char* SHOW_TAB_BAR_WITH_ONE_TAB_KEY = "showTabBarWithOneTab";
+constexpr const char* RECENT_FILES_GROUP = "recentFiles";
 
 // The range Scintilla's zoom in and zoom out commands stay within, in points.
 constexpr int MIN_ZOOM = -10;
@@ -31,6 +33,25 @@ int readInt(const wxConfigBase& config, const char* key, int defaultValue, int m
         return defaultValue;
     }
     return static_cast<int>(value);
+}
+
+wxString getRecentFileKey(std::size_t index)
+{
+    return wxString::Format("%s/file%zu", RECENT_FILES_GROUP, index + 1);
+}
+
+void saveRecentFiles(wxConfigBase& config, const std::vector<wxString>& paths)
+{
+    // wxFileConfig reports write errors to its log, which a GUI app shows in a dialog of its own.
+    const wxLogNull noLog;
+
+    // A shorter list would otherwise leave the old list's last entries behind.
+    config.DeleteGroup(RECENT_FILES_GROUP);
+    for(std::size_t index = 0; index < paths.size(); ++index)
+    {
+        config.Write(getRecentFileKey(index), paths[index]);
+    }
+    config.Flush();
 }
 }
 
@@ -65,6 +86,48 @@ bool SettingsManager::save(wxConfigBase& config, const SettingsModel& settings)
     config.Write(SHOW_STATUS_BAR_KEY, settings.showStatusBar);
     config.Write(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, settings.showTabBarWithOneTab);
     return config.Flush();
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Recent files
+//----------------------------------------------------------------------------------------------------------------------
+
+std::vector<wxString> SettingsManager::loadRecentFiles(const wxConfigBase& config)
+{
+    std::vector<wxString> paths;
+    for(std::size_t index = 0; index < MAX_RECENT_FILES; ++index)
+    {
+        const wxString path = config.Read(getRecentFileKey(index), wxEmptyString);
+        if(!path.empty() && std::find(paths.begin(), paths.end(), path) == paths.end())
+        {
+            paths.push_back(path);
+        }
+    }
+    return paths;
+}
+
+void SettingsManager::addRecentFile(wxConfigBase& config, const wxString& path)
+{
+    std::vector<wxString> paths = loadRecentFiles(config);
+    paths.erase(std::remove(paths.begin(), paths.end(), path), paths.end());
+    paths.insert(paths.begin(), path);
+    if(paths.size() > MAX_RECENT_FILES)
+    {
+        paths.resize(MAX_RECENT_FILES);
+    }
+    saveRecentFiles(config, paths);
+}
+
+void SettingsManager::removeRecentFile(wxConfigBase& config, const wxString& path)
+{
+    std::vector<wxString> paths = loadRecentFiles(config);
+    paths.erase(std::remove(paths.begin(), paths.end(), path), paths.end());
+    saveRecentFiles(config, paths);
+}
+
+void SettingsManager::clearRecentFiles(wxConfigBase& config)
+{
+    saveRecentFiles(config, {});
 }
 
 //----------------------------------------------------------------------------------------------------------------------

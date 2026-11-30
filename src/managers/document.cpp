@@ -69,6 +69,16 @@ DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::str
     return result;
 }
 
+bool DocumentManager::fileExists(const wxString& path)
+{
+    return FileResourceAccess::exists(path);
+}
+
+bool DocumentManager::isSameFile(const wxString& first, const wxString& second)
+{
+    return FileResourceAccess::isSameFile(first, second);
+}
+
 SearchResult DocumentManager::findNext(std::string_view text, std::size_t from, const FindOptions& options)
 {
     return SearchEngine::findNext(text, from, options);

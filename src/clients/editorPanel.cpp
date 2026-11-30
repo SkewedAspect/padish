@@ -150,6 +150,10 @@ private:
 };
 }
 
+// The event type's initializer, wxNewEventType(), only increments a counter.
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+wxDEFINE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
+
 //----------------------------------------------------------------------------------------------------------------------
 // Construction
 //----------------------------------------------------------------------------------------------------------------------
@@ -327,8 +331,17 @@ bool EditorPanel::_saveTo(const wxString& path)
         return false;
     }
 
+    const bool isNewPath = path != _document.path;
     _document = std::move(document);
     _editor->SetSavePoint();
+
+    if(isNewPath)
+    {
+        wxCommandEvent event(EVT_DOCUMENT_SAVED_AS);
+        event.SetEventObject(this);
+        event.SetString(path);
+        ProcessWindowEvent(event);
+    }
     return true;
 }
 
