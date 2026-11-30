@@ -73,6 +73,7 @@ add_executable(padish MACOSX_BUNDLE
     src/clients/editorPanel.cpp
     src/clients/fontDialog.cpp
     src/clients/tabGhostFrame.cpp
+    src/utils/app.cpp
     src/utils/colour.cpp
     src/utils/dialog.cpp
     src/utils/spinCtrl.cpp

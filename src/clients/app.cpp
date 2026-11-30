@@ -12,6 +12,9 @@
 // Clients
 #include "clients/editorFrame.h"
 
+// Utils
+#include "utils/app.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 // wxIMPLEMENT_APP generates a wxGetApp() that returns this class; inside an anonymous namespace that function would
@@ -26,6 +29,7 @@ public:
         // folder's path from it. Once the name is set, wxWidgets also stops capitalising it for the menus.
         SetAppName("padish");
         SetAppDisplayName("Padish");
+        AppUtil::disableWindowTabbing(*this);
 
         // wxFileName::ResolveLink() decodes symlink targets with the C library's character locale, which is ASCII until
         // set. An app launched from Finder has no LANG to set it from, and wxGTK stops GTK from setting it. File names
