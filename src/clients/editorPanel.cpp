@@ -156,7 +156,8 @@ private:
 
 EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings) : wxPanel(parent, wxID_ANY)
 {
-    _editor = new wxStyledTextCtrl(this, wxID_ANY);
+    // wxWidgets gives controls a theme border by default, which GTK draws as a dark frame around the text.
+    _editor = new wxStyledTextCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
 
     // Takes over from wxStyledTextCtrl's own drop target, which accepts only text. The editor deletes the one it had
     // and owns this one.
