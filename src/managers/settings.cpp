@@ -17,6 +17,7 @@ constexpr const char* ZOOM_KEY = "zoom";
 constexpr const char* USE_WORD_WRAP_KEY = "useWordWrap";
 constexpr const char* SHOW_LINE_NUMBERS_KEY = "showLineNumbers";
 constexpr const char* SHOW_STATUS_BAR_KEY = "showStatusBar";
+constexpr const char* SHOW_TAB_BAR_WITH_ONE_TAB_KEY = "showTabBarWithOneTab";
 
 // The range Scintilla's zoom in and zoom out commands stay within, in points.
 constexpr int MIN_ZOOM = -10;
@@ -47,6 +48,7 @@ SettingsModel SettingsManager::load(const wxConfigBase& config)
     settings.useWordWrap = config.ReadBool(USE_WORD_WRAP_KEY, defaults.useWordWrap);
     settings.showLineNumbers = config.ReadBool(SHOW_LINE_NUMBERS_KEY, defaults.showLineNumbers);
     settings.showStatusBar = config.ReadBool(SHOW_STATUS_BAR_KEY, defaults.showStatusBar);
+    settings.showTabBarWithOneTab = config.ReadBool(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, defaults.showTabBarWithOneTab);
     return settings;
 }
 
@@ -61,6 +63,7 @@ bool SettingsManager::save(wxConfigBase& config, const SettingsModel& settings)
     config.Write(USE_WORD_WRAP_KEY, settings.useWordWrap);
     config.Write(SHOW_LINE_NUMBERS_KEY, settings.showLineNumbers);
     config.Write(SHOW_STATUS_BAR_KEY, settings.showStatusBar);
+    config.Write(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, settings.showTabBarWithOneTab);
     return config.Flush();
 }
 

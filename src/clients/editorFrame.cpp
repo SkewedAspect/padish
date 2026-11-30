@@ -4,8 +4,6 @@
 
 #include <array>
 #include <initializer_list>
-#include <memory>
-#include <wx/aui/tabart.h>
 #include <wx/config.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
@@ -54,10 +52,7 @@ enum MenuCommand
     CLOSE_WINDOW,
     NEXT_TAB,
     PREVIOUS_TAB,
-    TAB_ART_FLAT,
-    TAB_ART_GENERIC,
-    TAB_ART_SIMPLE,
-    HIDE_SINGLE_TAB,
+    HIDE_SINGLE_TAB_BAR,
 };
 
 // wxWidgets and Scintilla both pass search options as bit flags, in signed ints, which are tested as unsigned.
@@ -113,6 +108,7 @@ EditorFrame::EditorFrame(EditorPanel* movedPanel)
     : wxFrame(nullptr, wxID_ANY, "Padish", wxDefaultPosition, wxSize(800, 600))
 {
     const SettingsModel saved = SettingsManager::load(*wxConfig::Get());
+    _showTabBarWithOneTab = saved.showTabBarWithOneTab;
     _buildStatusBar(saved);
     _buildNotebook();
     _buildMenuBar(saved);
@@ -203,13 +199,7 @@ EditorFrame::EditorFrame(EditorPanel* movedPanel)
         _addPanel();
         return;
     }
-
-    // wxAuiNotebook only adds a page that's already its child, and the panel is still a child of the notebook it was
-    // dragged out of.
-    movedPanel->Reparent(_notebook);
-    _notebook->AddPage(movedPanel, movedPanel->getDisplayName(), true);
-    _updateTabLabel(movedPanel);
-    _onActivePanelChanged();
+    _addMovedPanel(movedPanel);
 }
 
 void EditorFrame::_buildNotebook()
@@ -237,8 +227,7 @@ void EditorFrame::_buildNotebook()
     _notebook->Bind(wxEVT_AUINOTEBOOK_PAGE_CHANGED, [this](wxAuiNotebookEvent&) { _onActivePanelChanged(); });
     _notebook->Bind(wxEVT_AUINOTEBOOK_BG_DCLICK, [this](wxAuiNotebookEvent&) { _addPanel(); });
 
-    // A tab can be dragged onto another window's tab bar, which the receiving notebook has to agree to, or off every
-    // window, which opens it in a new window.
+    // The notebook only moves a tab dropped on another window's tab bar when the receiving notebook agrees.
     _notebook->Bind(wxEVT_AUINOTEBOOK_ALLOW_DND, [](wxAuiNotebookEvent& event) { event.Allow(); });
     _notebook->Bind(wxEVT_AUINOTEBOOK_BEGIN_DRAG,
                     [this](wxAuiNotebookEvent& event) { _onTabDragStarted(event.GetSelection()); });
@@ -300,11 +289,6 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
     formatMenu->Append(wxID_SELECT_FONT, "&Font...");
     formatMenu->AppendCheckItem(WORD_WRAP, "&Word Wrap");
 
-    auto* tabArtMenu = new wxMenu();
-    tabArtMenu->AppendRadioItem(TAB_ART_FLAT, "&Flat");
-    tabArtMenu->AppendRadioItem(TAB_ART_GENERIC, "&Generic");
-    tabArtMenu->AppendRadioItem(TAB_ART_SIMPLE, "&Simple");
-
     auto* viewMenu = new wxMenu();
     viewMenu->Append(wxID_ZOOM_IN, "Zoom &In\tCtrl+=");
     viewMenu->Append(wxID_ZOOM_OUT, "Zoom &Out\tCtrl+-");
@@ -316,9 +300,8 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
     viewMenu->AppendSeparator();
     viewMenu->Append(NEXT_TAB, "Show &Next Tab\tCtrl+Shift+]");
     viewMenu->Append(PREVIOUS_TAB, "Show &Previous Tab\tCtrl+Shift+[");
-    viewMenu->AppendSeparator();
-    viewMenu->AppendSubMenu(tabArtMenu, "&Tab Style");
-    viewMenu->AppendCheckItem(HIDE_SINGLE_TAB, "&Hide Tab Bar With One Tab");
+    viewMenu->AppendCheckItem(HIDE_SINGLE_TAB_BAR, "&Hide Tab Bar With One Tab");
+    viewMenu->Check(HIDE_SINGLE_TAB_BAR, !saved.showTabBarWithOneTab);
 
     // The menu bar owns its menus and the frame owns the menu bar.
     auto* menuBar = new wxMenuBar();
@@ -451,15 +434,17 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
 
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(true); }, NEXT_TAB);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(false); }, PREVIOUS_TAB);
-    Bind(wxEVT_MENU, [this](wxCommandEvent& event) { _setTabArt(event.GetId()); }, TAB_ART_FLAT, TAB_ART_SIMPLE);
     Bind(
         wxEVT_MENU,
         [this](wxCommandEvent& event)
         {
-            _hideSingleTab = event.IsChecked();
+            const bool showTabBarWithOneTab = !event.IsChecked();
+            _showTabBarWithOneTab = showTabBarWithOneTab;
             _updateTabBarHeight();
+            _changeSettings([showTabBarWithOneTab](SettingsModel& settings)
+                            { settings.showTabBarWithOneTab = showTabBarWithOneTab; });
         },
-        HIDE_SINGLE_TAB);
+        HIDE_SINGLE_TAB_BAR);
 }
 
 void EditorFrame::_buildStatusBar(const SettingsModel& settings)
@@ -580,27 +565,10 @@ bool EditorFrame::_confirmClosePanels()
     return true;
 }
 
-void EditorFrame::_setTabArt(int menuID)
-{
-    std::unique_ptr<wxAuiTabArt> art = std::make_unique<wxAuiFlatTabArt>();
-    if(menuID == TAB_ART_GENERIC)
-    {
-        art = std::make_unique<wxAuiGenericTabArt>();
-    }
-    else if(menuID == TAB_ART_SIMPLE)
-    {
-        art = std::make_unique<wxAuiSimpleTabArt>();
-    }
-
-    // The notebook takes ownership of its art provider.
-    _notebook->SetArtProvider(art.release());
-    _updateTabBarHeight();
-}
-
 // A tab bar height of 0 hides it, and -1 sizes it to the tabs.
 void EditorFrame::_updateTabBarHeight()
 {
-    _notebook->SetTabCtrlHeight(_hideSingleTab && _notebook->GetPageCount() == 1 ? 0 : -1);
+    _notebook->SetTabCtrlHeight(!_showTabBarWithOneTab && _notebook->GetPageCount() == 1 ? 0 : -1);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -618,7 +586,7 @@ void EditorFrame::_onTabDragStarted(int page)
     _tabGhost->follow(wxGetMousePosition());
 }
 
-// The notebook has already moved a tab dropped on another window's tab bar. One dropped anywhere else stays put.
+// The notebook moves a tab dropped on another window's tab bar itself, before this runs.
 void EditorFrame::_onTabDragDone()
 {
     EditorPanel* panel = _draggedPanel;
@@ -634,26 +602,33 @@ void EditorFrame::_onTabDragDone()
         auto* destination = dynamic_cast<EditorFrame*>(wxGetTopLevelParent(panel));
         if(destination != nullptr)
         {
-            destination->_updateTabLabel(panel);
-            destination->_updateTabBarHeight();
-            destination->_onActivePanelChanged();
+            destination->_onPanelMovedIn(panel);
             destination->Raise();
         }
-
-        if(_notebook->GetPageCount() == 0)
-        {
-            Destroy();
-            return;
-        }
-        _updateTabBarHeight();
-        _onActivePanelChanged();
+        _onPanelMovedOut();
         return;
     }
 
-    // A window's only tab stays: dragging it out would only make the same window again.
-    if(wxFindWindowAtPoint(wxGetMousePosition()) == nullptr && _notebook->GetPageCount() > 1)
+    wxWindow* target = wxFindWindowAtPoint(wxGetMousePosition());
+    if(target == nullptr)
     {
-        _moveToNewWindow(panel);
+        // A window's only tab stays: dragging it out would only make the same window again.
+        if(_notebook->GetPageCount() > 1)
+        {
+            _moveToNewWindow(panel);
+        }
+        return;
+    }
+
+    // Dropped anywhere else on another window, the tab moves there too. When that window hides its tab bar, this is
+    // the only way in.
+    auto* destination = dynamic_cast<EditorFrame*>(wxGetTopLevelParent(target));
+    if(destination != nullptr && destination != this)
+    {
+        _notebook->RemovePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
+        destination->_addMovedPanel(panel);
+        destination->Raise();
+        _onPanelMovedOut();
     }
 }
 
@@ -671,14 +646,42 @@ void EditorFrame::_closeTabGhost()
 void EditorFrame::_moveToNewWindow(EditorPanel* panel)
 {
     _notebook->RemovePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
-    _updateTabBarHeight();
-    _onActivePanelChanged();
+    _onPanelMovedOut();
 
     // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
     auto* frame = new EditorFrame(panel);
     frame->SetSize(GetSize());
     frame->Move(wxGetMousePosition() - FromDIP(wxPoint(80, 40)));
     frame->Show();
+}
+
+// Adds a tab that another window has already removed.
+void EditorFrame::_addMovedPanel(EditorPanel* panel)
+{
+    // wxAuiNotebook only adds a page that's already its child, and the panel is still a child of the notebook it was
+    // dragged out of.
+    panel->Reparent(_notebook);
+    _notebook->AddPage(panel, panel->getDisplayName(), true);
+    _onPanelMovedIn(panel);
+}
+
+void EditorFrame::_onPanelMovedIn(EditorPanel* panel)
+{
+    _updateTabLabel(panel);
+    _updateTabBarHeight();
+    _onActivePanelChanged();
+}
+
+// Closes the window when the tab that moved out was its last.
+void EditorFrame::_onPanelMovedOut()
+{
+    if(_notebook->GetPageCount() == 0)
+    {
+        Destroy();
+        return;
+    }
+    _updateTabBarHeight();
+    _onActivePanelChanged();
 }
 
 //----------------------------------------------------------------------------------------------------------------------

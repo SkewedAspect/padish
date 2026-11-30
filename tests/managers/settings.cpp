@@ -28,6 +28,7 @@ void checkSame(const SettingsModel& actual, const SettingsModel& expected)
     CHECK(actual.useWordWrap == expected.useWordWrap);
     CHECK(actual.showLineNumbers == expected.showLineNumbers);
     CHECK(actual.showStatusBar == expected.showStatusBar);
+    CHECK(actual.showTabBarWithOneTab == expected.showTabBarWithOneTab);
 }
 }
 
@@ -49,6 +50,7 @@ TEST_CASE("saved settings load back the same")
     settings.useWordWrap = true;
     settings.showLineNumbers = true;
     settings.showStatusBar = false;
+    settings.showTabBarWithOneTab = false;
 
     wxStringInputStream emptyStream("");
     wxFileConfig written(emptyStream);

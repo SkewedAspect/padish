@@ -33,7 +33,7 @@ private:
     wxAuiNotebook* _notebook = nullptr;
     wxFindReplaceDialog* _findDialog = nullptr;
     wxFindReplaceData _findData{ wxFR_DOWN };
-    bool _hideSingleTab = false;
+    bool _showTabBarWithOneTab = true;
     EditorPanel* _draggedPanel = nullptr;
     TabGhostFrame* _tabGhost = nullptr;
 
@@ -55,6 +55,9 @@ private:
     void _onTabDragDone();
     void _closeTabGhost();
     void _moveToNewWindow(EditorPanel* panel);
+    void _addMovedPanel(EditorPanel* panel);
+    void _onPanelMovedIn(EditorPanel* panel);
+    void _onPanelMovedOut();
 
     void _openFindDialog(bool includeReplace);
     void _closeFindDialog();
@@ -68,7 +71,6 @@ private:
     void _chooseFont();
     void _showStatusBar(bool showStatusBar);
     void _changeSettings(const std::function<void(SettingsModel&)>& change);
-    void _setTabArt(int menuID);
     void _updateTabBarHeight();
 
     void _updateTitle();

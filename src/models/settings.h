@@ -22,6 +22,7 @@ struct SettingsModel
     bool useWordWrap = false;
     bool showLineNumbers = false;
     bool showStatusBar = true;
+    bool showTabBarWithOneTab = true;
 };
 
 //----------------------------------------------------------------------------------------------------------------------
