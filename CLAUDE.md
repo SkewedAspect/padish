@@ -8,7 +8,7 @@ Read [docs/conventions.md](docs/conventions.md) before writing code. It is the s
 # Debug build with ASan and UBSan, then run the tests
 cmake --workflow --preset debug-sanitized
 
-# Release build: build/macos-release/padish.app
+# Release build: build/macos-release/Padish.app
 cmake --workflow --preset macos-release
 
 # Format and lint (brew install llvm@23); lint needs build/debug-sanitized, which the first command creates

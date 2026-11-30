@@ -22,6 +22,11 @@ class PadishApp : public wxApp
 public:
     bool OnInit() override
     {
+        // wxWidgets takes the app name from the executable, which is Padish in the Mac bundle, and builds the settings
+        // folder's path from it. Once the name is set, wxWidgets also stops capitalising it for the menus.
+        SetAppName("padish");
+        SetAppDisplayName("Padish");
+
         // wxFileName::ResolveLink() decodes symlink targets with the C library's character locale, which is ASCII until
         // set, and an app launched from Finder has no LANG to set it from. macOS file names are always UTF-8.
         std::setlocale(LC_CTYPE, "UTF-8");

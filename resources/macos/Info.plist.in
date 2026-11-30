@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <!--
-        Alternate rank lists padish under Open With without making it the default app for anything. public.text puts
+        Alternate rank lists Padish under Open With without making it the default app for anything. public.text puts
         it among the suggested apps for text files; public.data covers files with no extension or an unknown one, such
         as logs and dotfiles.
     -->

@@ -79,11 +79,17 @@ padish_configure_target(padish)
 
 set_target_properties(padish PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/resources/macos/Info.plist.in"
-    MACOSX_BUNDLE_BUNDLE_NAME "padish"
+    MACOSX_BUNDLE_BUNDLE_NAME "Padish"
     MACOSX_BUNDLE_GUI_IDENTIFIER "dev.padish.padish"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
 )
+
+# Mac app bundles are named in title case, and CMake names the bundle after the executable. Other platforms keep the
+# lowercase executable name.
+if(APPLE)
+    set_target_properties(padish PROPERTIES OUTPUT_NAME "Padish")
+endif()
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Tests

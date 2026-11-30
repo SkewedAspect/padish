@@ -72,7 +72,7 @@ jobs:
 
       # ditto keeps the executable bit, which upload-artifact would otherwise drop.
       - name: Package
-        run: ditto -c -k --keepParent build/macos-release/padish.app padish-macos-arm64.zip
+        run: ditto -c -k --keepParent build/macos-release/Padish.app padish-macos-arm64.zip
 
       - uses: actions/upload-artifact@v7
         with:

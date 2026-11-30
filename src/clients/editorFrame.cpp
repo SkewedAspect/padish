@@ -157,7 +157,7 @@ wxString formatLineEnding(LineEnding lineEnding)
 
 void showError(wxWindow* parent, const wxString& message, const wxString& details)
 {
-    wxMessageDialog dialog(parent, message, "padish", wxOK | wxICON_ERROR);
+    wxMessageDialog dialog(parent, message, "Padish", wxOK | wxICON_ERROR);
     dialog.SetExtendedMessage(details);
     dialog.ShowModal();
 }
@@ -244,7 +244,7 @@ private:
 // Construction
 //----------------------------------------------------------------------------------------------------------------------
 
-EditorFrame::EditorFrame() : wxFrame(nullptr, wxID_ANY, "padish", wxDefaultPosition, wxSize(800, 600))
+EditorFrame::EditorFrame() : wxFrame(nullptr, wxID_ANY, "Padish", wxDefaultPosition, wxSize(800, 600))
 {
     const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
     _buildEditor(settings);
@@ -508,7 +508,7 @@ void EditorFrame::openFile(const wxString& path)
     if(loaded.tooLarge)
     {
         showError(this, wxString::Format(L"“%s” is too large to open.", name),
-                  "padish can open files with up to 2 GB of text.");
+                  "Padish can open files with up to 2 GB of text.");
         return;
     }
 
@@ -635,7 +635,7 @@ bool EditorFrame::_confirmSaveAsUTF8(const UnencodableCharacter& unencodable)
     const wxString message =
         wxString::Format(L"%s has no character for “%s” on line %d.", formatEncoding(_document.encoding),
                          wxString(wxUniChar(unencodable.codePoint)), _editor->LineFromPosition(position) + 1);
-    wxMessageDialog dialog(this, message, "padish", wxYES_NO | wxICON_WARNING);
+    wxMessageDialog dialog(this, message, "Padish", wxYES_NO | wxICON_WARNING);
     dialog.SetExtendedMessage(L"Save the file as UTF-8 instead? Programs that expect " +
                               formatEncoding(_document.encoding) + L" may show some characters differently.");
     dialog.SetYesNoLabels("Save as UTF-8", "Cancel");
@@ -669,7 +669,7 @@ bool EditorFrame::_confirmClose()
 
     wxMessageDialog dialog(this,
                            wxString::Format(L"Do you want to save the changes you made to “%s”?", _getDisplayName()),
-                           "padish", wxYES_NO | wxCANCEL | wxICON_WARNING);
+                           "Padish", wxYES_NO | wxCANCEL | wxICON_WARNING);
     dialog.SetExtendedMessage(L"Your changes will be lost if you don’t save them.");
     dialog.SetYesNoCancelLabels("Save", L"Don’t Save", "Cancel");
 
@@ -815,7 +815,7 @@ void EditorFrame::_showNotFound()
     {
         parent = _findDialog;
     }
-    wxMessageDialog dialog(parent, wxString::Format(L"Can’t find “%s”.", _findData.GetFindString()), "padish",
+    wxMessageDialog dialog(parent, wxString::Format(L"Can’t find “%s”.", _findData.GetFindString()), "Padish",
                            wxOK | wxICON_INFORMATION);
     dialog.ShowModal();
 }
@@ -916,7 +916,7 @@ void EditorFrame::_changeSettings(const std::function<void(SettingsModel&)>& cha
     change(settings);
     if(!SettingsManager::save(config, settings))
     {
-        showError(this, L"Couldn’t save your settings.", "padish will start with its earlier settings next time.");
+        showError(this, L"Couldn’t save your settings.", "Padish will start with its earlier settings next time.");
     }
 }
 

@@ -27,7 +27,7 @@ each archive's SHA-256. Nothing else needs installing.
 # Debug build with AddressSanitizer and UndefinedBehaviorSanitizer; runs the tests
 cmake --workflow --preset debug-sanitized
 
-# Release build; the app is at build/macos-release/padish.app
+# Release build; the app is at build/macos-release/Padish.app
 cmake --workflow --preset macos-release
 ```
 
