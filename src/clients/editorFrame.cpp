@@ -17,6 +17,7 @@
 #include <wx/utils.h>
 
 // Clients
+#include "clients/appIcon.h"
 #include "clients/editorFrame.h"
 #include "clients/fontDialog.h"
 
@@ -107,6 +108,8 @@ wxString formatLineEnding(LineEnding lineEnding)
 EditorFrame::EditorFrame(EditorPanel* movedPanel)
     : wxFrame(nullptr, wxID_ANY, "Padish", wxDefaultPosition, wxSize(800, 600))
 {
+    SetIcons(AppIcon::load());
+
     const SettingsModel saved = SettingsManager::load(*wxConfig::Get());
     _showTabBarWithOneTab = saved.showTabBarWithOneTab;
     _buildStatusBar(saved);

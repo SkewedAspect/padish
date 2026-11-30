@@ -15,6 +15,9 @@ cmake --workflow --preset macos-release
 LLVM="$(brew --prefix llvm@23)/bin"
 git ls-files '*.h' '*.cpp' | xargs "$LLVM/clang-format" -i
 "$LLVM/run-clang-tidy" -quiet -p build/debug-sanitized -clang-tidy-binary "$LLVM/clang-tidy" "$PWD/(src|tests)/"
+
+# After changing resources/padish.svg, remake the Mac icon (needs Inkscape)
+scripts/makeMacIcon.sh
 ```
 
 The format command only sees files git knows about, so `git add` a new file before formatting it.

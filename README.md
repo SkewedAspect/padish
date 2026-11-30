@@ -34,6 +34,16 @@ cmake --workflow --preset macos-release
 Each preset builds in its own folder under `build/`, so the first run of each one downloads and compiles wxWidgets,
 which takes a few minutes.
 
+## Icon
+
+The icon is [resources/padish.svg](resources/padish.svg). Builds compile it in for other systems' window icons. The
+Mac icon, `resources/macos/padish.icns`, is made from it by a script, which needs Inkscape
+(`brew install --cask inkscape`):
+
+```sh
+scripts/makeMacIcon.sh
+```
+
 ## Formatting and linting
 
 clang-format and clang-tidy come from Homebrew's `llvm@23` (`brew install llvm@23`). CI runs the same commands, with

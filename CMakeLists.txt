@@ -69,6 +69,7 @@ padish_configure_target(padishCore)
 
 add_executable(padish MACOSX_BUNDLE
     src/clients/app.cpp
+    src/clients/appIcon.cpp
     src/clients/editorFrame.cpp
     src/clients/editorPanel.cpp
     src/clients/fontDialog.cpp
@@ -84,6 +85,7 @@ padish_configure_target(padish)
 set_target_properties(padish PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/resources/macos/Info.plist.in"
     MACOSX_BUNDLE_BUNDLE_NAME "Padish"
+    MACOSX_BUNDLE_ICON_FILE "padish.icns"
     MACOSX_BUNDLE_GUI_IDENTIFIER "dev.padish.padish"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
@@ -93,7 +95,19 @@ set_target_properties(padish PROPERTIES
 # lowercase executable name.
 if(APPLE)
     set_target_properties(padish PROPERTIES OUTPUT_NAME "Padish")
+
+    # scripts/makeMacIcon.sh makes the icon from resources/padish.svg.
+    target_sources(padish PRIVATE resources/macos/padish.icns)
+    set_source_files_properties(resources/macos/padish.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 endif()
+
+# macOS takes the app's icon from the bundle. Other systems take it from each window, so the SVG is compiled in for
+# windows to draw it at the sizes they need.
+file(READ "${PROJECT_SOURCE_DIR}/resources/padish.svg" PADISH_ICON_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," PADISH_ICON_BYTES "${PADISH_ICON_HEX}")
+configure_file(resources/appIconSVG.h.in "${PROJECT_BINARY_DIR}/generated/appIconSVG.h" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/resources/padish.svg")
+target_include_directories(padish PRIVATE "${PROJECT_BINARY_DIR}/generated")
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Tests
