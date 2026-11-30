@@ -1,0 +1,68 @@
+{
+    "version": 6,
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/${presetName}"
+        },
+        {
+            "name": "macos-base",
+            "hidden": true,
+            "inherits": "base",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+            "cacheVariables": {
+                "CMAKE_OSX_ARCHITECTURES": "arm64",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "11.0"
+            }
+        },
+        {
+            "name": "macos-release",
+            "displayName": "macOS release",
+            "inherits": "macos-base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "PADISH_BUILD_TESTS": "OFF"
+            }
+        },
+        {
+            "name": "debug-sanitized",
+            "displayName": "Debug with sanitizers and tests",
+            "inherits": "macos-base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "PADISH_BUILD_TESTS": "ON",
+                "PADISH_SANITIZE": "ON"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "macos-release", "configurePreset": "macos-release" },
+        { "name": "debug-sanitized", "configurePreset": "debug-sanitized" }
+    ],
+    "testPresets": [
+        {
+            "name": "debug-sanitized",
+            "configurePreset": "debug-sanitized",
+            "output": { "outputOnFailure": true }
+        }
+    ],
+    "workflowPresets": [
+        {
+            "name": "macos-release",
+            "steps": [
+                { "type": "configure", "name": "macos-release" },
+                { "type": "build", "name": "macos-release" }
+            ]
+        },
+        {
+            "name": "debug-sanitized",
+            "steps": [
+                { "type": "configure", "name": "debug-sanitized" },
+                { "type": "build", "name": "debug-sanitized" },
+                { "type": "test", "name": "debug-sanitized" }
+            ]
+        }
+    ]
+}

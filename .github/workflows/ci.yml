@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  check:
+    name: Format and lint
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install tools
+        run: brew install ninja llvm@23
+
+      # clang-tidy needs the compile commands and wxWidgets' generated headers, which configuring produces.
+      - name: Configure
+        run: cmake --preset debug-sanitized
+
+      - name: Check formatting
+        run: |
+          LLVM="$(brew --prefix llvm@23)/bin"
+          git ls-files '*.h' '*.cpp' | xargs "$LLVM/clang-format" --dry-run --Werror
+
+      - name: Lint
+        run: |
+          LLVM="$(brew --prefix llvm@23)/bin"
+          "$LLVM/run-clang-tidy" -quiet -p build/debug-sanitized -clang-tidy-binary "$LLVM/clang-tidy" "$PWD/(src|tests)/"
+
+  test:
+    name: Sanitized tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install tools
+        run: brew install ninja ccache
+
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-debug-sanitized-macos-15-${{ hashFiles('cmake/dependencies.cmake') }}-${{ github.run_id }}
+          restore-keys: ccache-debug-sanitized-macos-15-${{ hashFiles('cmake/dependencies.cmake') }}-
+
+      - name: Build and test
+        run: cmake --workflow --preset debug-sanitized
+
+  build:
+    name: Release build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install tools
+        run: brew install ninja ccache
+
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-macos-release-macos-15-${{ hashFiles('cmake/dependencies.cmake') }}-${{ github.run_id }}
+          restore-keys: ccache-macos-release-macos-15-${{ hashFiles('cmake/dependencies.cmake') }}-
+
+      - name: Build
+        run: cmake --workflow --preset macos-release
+
+      # ditto keeps the executable bit, which upload-artifact would otherwise drop.
+      - name: Package
+        run: ditto -c -k --keepParent build/macos-release/padish.app padish-macos-arm64.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: padish-macos-arm64
+          path: padish-macos-arm64.zip

@@ -1,0 +1,86 @@
+#-----------------------------------------------------------------------------------------------------------------------
+# padish
+#-----------------------------------------------------------------------------------------------------------------------
+
+cmake_minimum_required(VERSION 3.28)
+
+project(padish VERSION 0.0.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(PADISH_BUILD_TESTS "Build the unit tests" ON)
+option(PADISH_SANITIZE "Build padish's own targets with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Compiler cache
+#-----------------------------------------------------------------------------------------------------------------------
+
+# Set before the dependencies are added, so wxWidgets' targets go through the cache too.
+find_program(CCACHE_PROGRAM ccache)
+if(CCACHE_PROGRAM)
+    foreach(LANGUAGE C CXX OBJC OBJCXX)
+        set(CMAKE_${LANGUAGE}_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+    endforeach()
+endif()
+
+include(cmake/dependencies.cmake)
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Settings for padish's own targets
+#-----------------------------------------------------------------------------------------------------------------------
+
+# Dependencies are built without these flags: their headers come in as system headers, and the sanitizers only
+# instrument our code.
+function(padish_configure_target TARGET)
+    target_include_directories(${TARGET} PRIVATE "${PROJECT_SOURCE_DIR}/src")
+    target_compile_options(${TARGET} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+
+    if(PADISH_SANITIZE)
+        target_compile_options(${TARGET} PRIVATE
+            -fsanitize=address,undefined
+            -fno-sanitize-recover=undefined
+            -fno-omit-frame-pointer
+        )
+        target_link_options(${TARGET} PRIVATE -fsanitize=address,undefined)
+    endif()
+endfunction()
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Application
+#-----------------------------------------------------------------------------------------------------------------------
+
+add_executable(padish MACOSX_BUNDLE
+    src/clients/app.cpp
+    src/clients/editorFrame.cpp
+)
+target_link_libraries(padish PRIVATE wx::stc wx::core wx::base)
+padish_configure_target(padish)
+
+set_target_properties(padish PROPERTIES
+    MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/resources/macos/Info.plist.in"
+    MACOSX_BUNDLE_BUNDLE_NAME "padish"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "dev.padish.padish"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+)
+
+#-----------------------------------------------------------------------------------------------------------------------
+# Tests
+#-----------------------------------------------------------------------------------------------------------------------
+
+if(PADISH_BUILD_TESTS)
+    enable_testing()
+
+    add_executable(padishTests
+        tests/toolchain.cpp
+    )
+    target_link_libraries(padishTests PRIVATE doctest::doctest_with_main wx::base)
+    padish_configure_target(padishTests)
+
+    add_test(NAME padishTests COMMAND padishTests)
+endif()
+
+#-----------------------------------------------------------------------------------------------------------------------
