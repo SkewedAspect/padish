@@ -28,8 +28,9 @@ public:
         SetAppDisplayName("Padish");
 
         // wxFileName::ResolveLink() decodes symlink targets with the C library's character locale, which is ASCII until
-        // set, and an app launched from Finder has no LANG to set it from. macOS file names are always UTF-8.
-        std::setlocale(LC_CTYPE, "UTF-8");
+        // set. An app launched from Finder has no LANG to set it from, and wxGTK stops GTK from setting it. File names
+        // are UTF-8 on macOS, and on Linux by convention. C.UTF-8 is a locale name both macOS and glibc accept.
+        std::setlocale(LC_CTYPE, "C.UTF-8");
 
         // wxWidgets' default settings file on macOS is ~/Library/Preferences/padish Preferences, a Classic Mac OS name
         // in a folder macOS keeps for preference lists named by bundle ID. wxWidgets creates the folder when it first
@@ -62,6 +63,7 @@ public:
         return true;
     }
 
+#ifdef __WXOSX__
     // Files opened from Finder, with Open With, or by dropping them on padish's icon. At launch these arrive after
     // OnInit(), so the first file goes into the empty window it made.
     void MacOpenFiles(const wxArrayString& paths) override
@@ -79,6 +81,7 @@ public:
             frame->openFile(path);
         }
     }
+#endif
 
 private:
     // Stops at the first window the user keeps open. Returns false if any window stayed open.
@@ -110,6 +113,7 @@ private:
         return nullptr;
     }
 
+#ifdef __WXOSX__
     // The active window, or another open one when padish isn't active.
     EditorFrame* _findFrontFrame() const
     {
@@ -123,6 +127,7 @@ private:
         }
         return _findOpenFrame();
     }
+#endif
 };
 
 // Defines main() for the current platform, which creates the PadishApp and runs its event loop.

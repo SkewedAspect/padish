@@ -13,7 +13,7 @@
 int main(int argc, char** argv)
 {
     // The same character locale PadishApp::OnInit() sets, so file paths convert the way they do in the app.
-    std::setlocale(LC_CTYPE, "UTF-8");
+    std::setlocale(LC_CTYPE, "C.UTF-8");
 
     return doctest::Context(argc, argv).run();
 }

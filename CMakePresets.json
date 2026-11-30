@@ -5,13 +5,7 @@
             "name": "base",
             "hidden": true,
             "generator": "Ninja",
-            "binaryDir": "${sourceDir}/build/${presetName}"
-        },
-        {
-            "name": "macos-base",
-            "hidden": true,
-            "inherits": "base",
-            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+            "binaryDir": "${sourceDir}/build/${presetName}",
             "cacheVariables": {
                 "CMAKE_OSX_ARCHITECTURES": "arm64",
                 "CMAKE_OSX_DEPLOYMENT_TARGET": "11.0"
@@ -20,7 +14,8 @@
         {
             "name": "macos-release",
             "displayName": "macOS release",
-            "inherits": "macos-base",
+            "inherits": "base",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
                 "PADISH_BUILD_TESTS": "OFF"
@@ -29,7 +24,7 @@
         {
             "name": "debug-sanitized",
             "displayName": "Debug with sanitizers and tests",
-            "inherits": "macos-base",
+            "inherits": "base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
                 "PADISH_BUILD_TESTS": "ON",

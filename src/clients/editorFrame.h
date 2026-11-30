@@ -24,7 +24,7 @@ class EditorFrame : public wxFrame
 {
 public:
     // A window holding the given tab, dragged out of another window, or one new tab when there's none.
-    explicit EditorFrame(EditorPanel* panel = nullptr);
+    explicit EditorFrame(EditorPanel* movedPanel = nullptr);
 
     // Opens the file in the current tab when it holds an untitled, unedited document, and in a new tab otherwise.
     void openFile(const wxString& path);
@@ -38,7 +38,7 @@ private:
     TabGhostFrame* _tabGhost = nullptr;
 
     void _buildNotebook();
-    void _buildMenuBar(const SettingsModel& settings);
+    void _buildMenuBar(const SettingsModel& saved);
     void _buildStatusBar(const SettingsModel& settings);
 
     EditorPanel* _addPanel();

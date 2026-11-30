@@ -109,12 +109,13 @@ wxString formatLineEnding(LineEnding lineEnding)
 // Construction
 //----------------------------------------------------------------------------------------------------------------------
 
-EditorFrame::EditorFrame(EditorPanel* panel) : wxFrame(nullptr, wxID_ANY, "Padish", wxDefaultPosition, wxSize(800, 600))
+EditorFrame::EditorFrame(EditorPanel* movedPanel)
+    : wxFrame(nullptr, wxID_ANY, "Padish", wxDefaultPosition, wxSize(800, 600))
 {
-    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
-    _buildStatusBar(settings);
+    const SettingsModel saved = SettingsManager::load(*wxConfig::Get());
+    _buildStatusBar(saved);
     _buildNotebook();
-    _buildMenuBar(settings);
+    _buildMenuBar(saved);
 
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) { _onClose(event); });
 
@@ -197,7 +198,7 @@ EditorFrame::EditorFrame(EditorPanel* panel) : wxFrame(nullptr, wxID_ANY, "Padis
     Bind(wxEVT_FIND_REPLACE_ALL, [this](wxFindDialogEvent&) { _replaceAll(); });
     Bind(wxEVT_FIND_CLOSE, [this](wxFindDialogEvent&) { _closeFindDialog(); });
 
-    if(panel == nullptr)
+    if(movedPanel == nullptr)
     {
         _addPanel();
         return;
@@ -205,9 +206,9 @@ EditorFrame::EditorFrame(EditorPanel* panel) : wxFrame(nullptr, wxID_ANY, "Padis
 
     // wxAuiNotebook only adds a page that's already its child, and the panel is still a child of the notebook it was
     // dragged out of.
-    panel->Reparent(_notebook);
-    _notebook->AddPage(panel, panel->getDisplayName(), true);
-    _updateTabLabel(panel);
+    movedPanel->Reparent(_notebook);
+    _notebook->AddPage(movedPanel, movedPanel->getDisplayName(), true);
+    _updateTabLabel(movedPanel);
     _onActivePanelChanged();
 }
 
@@ -264,7 +265,7 @@ void EditorFrame::_buildNotebook()
                     });
 }
 
-void EditorFrame::_buildMenuBar(const SettingsModel& settings)
+void EditorFrame::_buildMenuBar(const SettingsModel& saved)
 {
     auto* fileMenu = new wxMenu();
     fileMenu->Append(NEW_TAB, "New &Tab\tCtrl+T");
@@ -311,7 +312,7 @@ void EditorFrame::_buildMenuBar(const SettingsModel& settings)
     viewMenu->AppendSeparator();
     viewMenu->AppendCheckItem(LINE_NUMBERS, "&Line Numbers");
     viewMenu->AppendCheckItem(STATUS_BAR, "&Status Bar");
-    viewMenu->Check(STATUS_BAR, settings.showStatusBar);
+    viewMenu->Check(STATUS_BAR, saved.showStatusBar);
     viewMenu->AppendSeparator();
     viewMenu->Append(NEXT_TAB, "Show &Next Tab\tCtrl+Shift+]");
     viewMenu->Append(PREVIOUS_TAB, "Show &Previous Tab\tCtrl+Shift+[");
