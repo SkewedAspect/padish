@@ -749,7 +749,13 @@ bool EditorFrame::_find(bool isForward)
         return false;
     }
 
-    _editor->SetSelection(_editor->GetTargetStart(), _editor->GetTargetEnd());
+    const int matchStart = _editor->GetTargetStart();
+    const int matchEnd = _editor->GetTargetEnd();
+    _editor->SetSelection(matchStart, matchEnd);
+
+    // wxStyledTextCtrl::SetSelection() sets the selection's start and end one at a time, and Scintilla doesn't scroll
+    // for either. The caret, at the match's end, takes priority if the whole match doesn't fit.
+    _editor->ScrollRange(matchStart, matchEnd);
     return true;
 }
 
