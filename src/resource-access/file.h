@@ -10,7 +10,7 @@
 
 //----------------------------------------------------------------------------------------------------------------------
 
-struct LoadResult
+struct FileLoadResult
 {
     std::string bytes;
 
@@ -18,7 +18,7 @@ struct LoadResult
     std::optional<unsigned long> systemErrorCode;
 };
 
-struct SaveResult
+struct FileSaveResult
 {
     // errno on macOS and Linux. wxSysErrorMsgStr() gives the system's message for it.
     std::optional<unsigned long> systemErrorCode;
@@ -26,12 +26,12 @@ struct SaveResult
 
 namespace FileResourceAccess
 {
-LoadResult load(const wxString& path);
+FileLoadResult load(const wxString& path);
 
 // Writes a temporary file in the same folder, flushes it to disk and renames it over the original, so a failed save
 // leaves the original as it was. Refuses a file the user may not write instead of replacing it, and writes through
 // symlinks so the links stay.
-SaveResult save(const wxString& path, const std::string& bytes);
+FileSaveResult save(const wxString& path, const std::string& bytes);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

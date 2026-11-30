@@ -59,7 +59,7 @@ wxString resolveSymlinks(const wxString& path)
 
 //----------------------------------------------------------------------------------------------------------------------
 
-LoadResult FileResourceAccess::load(const wxString& path)
+FileLoadResult FileResourceAccess::load(const wxString& path)
 {
     // wxWidgets reports file errors to its log, which a GUI app shows in a dialog of its own.
     const wxLogNull noLog;
@@ -99,7 +99,7 @@ LoadResult FileResourceAccess::load(const wxString& path)
     return { std::move(bytes), std::nullopt };
 }
 
-SaveResult FileResourceAccess::save(const wxString& path, const std::string& bytes)
+FileSaveResult FileResourceAccess::save(const wxString& path, const std::string& bytes)
 {
     // Declared first so it outlives the wxTempFile, whose destructor can log too.
     const wxLogNull noLog;

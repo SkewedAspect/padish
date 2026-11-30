@@ -10,49 +10,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wx/dir.h>
-#include <wx/file.h>
-#include <wx/filename.h>
 
 // Resource Access
 #include "resource-access/file.h"
+
+// Test Support
+#include "support/temporaryFolder.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace
 {
-// A new folder in the system's temporary folder, deleted with everything in it when the test ends.
-class TemporaryFolder
-{
-public:
-    TemporaryFolder()
-    {
-        std::string pattern = wxFileName::GetTempDir().utf8_string() + "/padishTests-XXXXXX";
-        if(mkdtemp(pattern.data()) != nullptr)
-        {
-            _rootPath = wxString::FromUTF8(pattern);
-        }
-    }
-
-    ~TemporaryFolder()
-    {
-        chmod(_rootPath.fn_str(), 0755);
-        wxFileName::Rmdir(_rootPath, wxPATH_RMDIR_RECURSIVE);
-    }
-
-    const wxString& getRootPath() const
-    {
-        return _rootPath;
-    }
-
-    wxString getPath(const wxString& name) const
-    {
-        return _rootPath + "/" + name;
-    }
-
-private:
-    wxString _rootPath;
-};
-
 std::string buildAllBytes()
 {
     std::string bytes;
@@ -61,12 +29,6 @@ std::string buildAllBytes()
         bytes += static_cast<char>(value);
     }
     return bytes;
-}
-
-void createFile(const wxString& path, const std::string& bytes)
-{
-    wxFile file(path, wxFile::write);
-    file.Write(bytes.data(), bytes.size());
 }
 
 // The low nine bits of the mode are the permission bits. `struct` is needed because stat is also a function.
@@ -94,11 +56,11 @@ TEST_CASE("load reads every byte of a file")
     createFile(folder.getPath("bytes.bin"), buildAllBytes());
     createFile(folder.getPath("empty.txt"), "");
 
-    const LoadResult loaded = FileResourceAccess::load(folder.getPath("bytes.bin"));
+    const FileLoadResult loaded = FileResourceAccess::load(folder.getPath("bytes.bin"));
     CHECK_FALSE(loaded.systemErrorCode.has_value());
     CHECK(loaded.bytes == buildAllBytes());
 
-    const LoadResult empty = FileResourceAccess::load(folder.getPath("empty.txt"));
+    const FileLoadResult empty = FileResourceAccess::load(folder.getPath("empty.txt"));
     CHECK_FALSE(empty.systemErrorCode.has_value());
     CHECK(empty.bytes.empty());
 }
@@ -106,7 +68,7 @@ TEST_CASE("load reads every byte of a file")
 TEST_CASE("load reports a missing file")
 {
     const TemporaryFolder folder;
-    const LoadResult loaded = FileResourceAccess::load(folder.getPath("missing.txt"));
+    const FileLoadResult loaded = FileResourceAccess::load(folder.getPath("missing.txt"));
     CHECK(loaded.systemErrorCode == ENOENT);
     CHECK(loaded.bytes.empty());
 }
@@ -118,7 +80,7 @@ TEST_CASE("load reports a file the user may not read")
     createFile(path, "secret");
     chmod(path.fn_str(), 0000);
 
-    const LoadResult loaded = FileResourceAccess::load(path);
+    const FileLoadResult loaded = FileResourceAccess::load(path);
     CHECK(loaded.systemErrorCode == EACCES);
     CHECK(loaded.bytes.empty());
 }
@@ -132,7 +94,7 @@ TEST_CASE("save creates a new file that load reads back")
     const TemporaryFolder folder;
     const wxString path = folder.getPath(wxString::FromUTF8("caf\xC3\xA9.txt"));
 
-    const SaveResult saved = FileResourceAccess::save(path, buildAllBytes());
+    const FileSaveResult saved = FileResourceAccess::save(path, buildAllBytes());
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(FileResourceAccess::load(path).bytes == buildAllBytes());
 }
@@ -144,7 +106,7 @@ TEST_CASE("save replaces a file and keeps its permission bits")
     createFile(path, "old");
     chmod(path.fn_str(), 0640);
 
-    const SaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(FileResourceAccess::load(path).bytes == "new");
     CHECK(getPermissions(path) == 0640U);
@@ -157,7 +119,7 @@ TEST_CASE("save refuses a read-only file and leaves it as it was")
     createFile(path, "old");
     chmod(path.fn_str(), 0444);
 
-    const SaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new");
     CHECK(saved.systemErrorCode == EACCES);
     CHECK(FileResourceAccess::load(path).bytes == "old");
     CHECK(getPermissions(path) == 0444U);
@@ -172,7 +134,7 @@ TEST_CASE("a failed save leaves the original untouched and no temporary file beh
     // A writable file in a folder the user can't write: the temporary file can't be created next to it.
     chmod(folder.getRootPath().fn_str(), 0555);
 
-    const SaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new");
     CHECK(saved.systemErrorCode == EACCES);
     CHECK(FileResourceAccess::load(path).bytes == "old");
 
@@ -191,7 +153,7 @@ TEST_CASE("save writes through a chain of symlinks and keeps the links")
     symlink("target.txt", folder.getPath("first.txt").fn_str());
     symlink("first.txt", folder.getPath("second.txt").fn_str());
 
-    const SaveResult saved = FileResourceAccess::save(folder.getPath("second.txt"), "new");
+    const FileSaveResult saved = FileResourceAccess::save(folder.getPath("second.txt"), "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("first.txt")));
     CHECK(isSymlink(folder.getPath("second.txt")));
@@ -226,7 +188,7 @@ TEST_CASE("save through a symlink to a missing file creates the file and keeps t
     const TemporaryFolder folder;
     symlink("missing.txt", folder.getPath("link.txt").fn_str());
 
-    const SaveResult saved = FileResourceAccess::save(folder.getPath("link.txt"), "new");
+    const FileSaveResult saved = FileResourceAccess::save(folder.getPath("link.txt"), "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("link.txt")));
     CHECK(FileResourceAccess::load(folder.getPath("missing.txt")).bytes == "new");
@@ -238,7 +200,7 @@ TEST_CASE("save refuses a symlink loop and leaves the links as they were")
     symlink("second.txt", folder.getPath("first.txt").fn_str());
     symlink("first.txt", folder.getPath("second.txt").fn_str());
 
-    const SaveResult saved = FileResourceAccess::save(folder.getPath("first.txt"), "new");
+    const FileSaveResult saved = FileResourceAccess::save(folder.getPath("first.txt"), "new");
     CHECK(saved.systemErrorCode == ELOOP);
     CHECK(isSymlink(folder.getPath("first.txt")));
     CHECK(isSymlink(folder.getPath("second.txt")));

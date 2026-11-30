@@ -56,6 +56,8 @@ endfunction()
 add_library(padishCore STATIC
     src/engines/encoding.cpp
     src/engines/lineEnding.cpp
+    src/managers/document.cpp
+    src/managers/settings.cpp
     src/resource-access/file.cpp
 )
 target_link_libraries(padishCore PUBLIC wx::base)
@@ -91,9 +93,12 @@ if(PADISH_BUILD_TESTS)
         tests/main.cpp
         tests/engines/encoding.cpp
         tests/engines/lineEnding.cpp
+        tests/managers/document.cpp
+        tests/managers/settings.cpp
         tests/resource-access/file.cpp
     )
     target_link_libraries(padishTests PRIVATE padishCore doctest::doctest)
+    target_include_directories(padishTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
     padish_configure_target(padishTests)
 
     add_test(NAME padishTests COMMAND padishTests)

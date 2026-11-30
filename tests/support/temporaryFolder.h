@@ -1,0 +1,62 @@
+//----------------------------------------------------------------------------------------------------------------------
+// Temporary Folder
+//----------------------------------------------------------------------------------------------------------------------
+
+#pragma once
+
+#include <cstdlib>
+#include <doctest/doctest.h>
+#include <string>
+#include <sys/stat.h>
+#include <wx/file.h>
+#include <wx/filename.h>
+
+//----------------------------------------------------------------------------------------------------------------------
+
+// A new folder in the system's temporary folder, deleted with everything in it when the test ends.
+class TemporaryFolder
+{
+public:
+    TemporaryFolder()
+    {
+        std::string pattern = wxFileName::GetTempDir().utf8_string() + "/padishTests-XXXXXX";
+        if(mkdtemp(pattern.data()) == nullptr)
+        {
+            FAIL("couldn't create a temporary folder");
+        }
+        _rootPath = wxString::FromUTF8(pattern);
+    }
+
+    ~TemporaryFolder()
+    {
+        // wxFileName::Rmdir() turns an empty path into "/" before deleting recursively.
+        if(_rootPath.empty())
+        {
+            return;
+        }
+        chmod(_rootPath.fn_str(), 0755);
+        wxFileName::Rmdir(_rootPath, wxPATH_RMDIR_RECURSIVE);
+    }
+
+    const wxString& getRootPath() const
+    {
+        return _rootPath;
+    }
+
+    wxString getPath(const wxString& name) const
+    {
+        return _rootPath + "/" + name;
+    }
+
+private:
+    wxString _rootPath;
+};
+
+// Writes the file with wxFile, not through the code under test.
+inline void createFile(const wxString& path, const std::string& bytes)
+{
+    wxFile file(path, wxFile::write);
+    file.Write(bytes.data(), bytes.size());
+}
+
+//----------------------------------------------------------------------------------------------------------------------

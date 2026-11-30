@@ -4,6 +4,9 @@
 
 #pragma once
 
+#include <cstddef>
+#include <wx/string.h>
+
 //----------------------------------------------------------------------------------------------------------------------
 
 enum class Encoding
@@ -22,6 +25,26 @@ enum class LineEnding
     CR,
     MIXED,
     NONE,
+};
+
+struct DocumentModel
+{
+    // Empty for a document that hasn't been saved yet.
+    wxString path;
+
+    Encoding encoding = Encoding::UTF8;
+
+    // As detected when the file was opened.
+    LineEnding lineEnding = LineEnding::NONE;
+};
+
+struct UnencodableCharacter
+{
+    // A byte offset into the UTF-8 text, which is also the editor's position.
+    std::size_t offset = 0;
+
+    // U+FFFD when the text at offset isn't valid UTF-8.
+    char32_t codePoint = 0;
 };
 
 //----------------------------------------------------------------------------------------------------------------------

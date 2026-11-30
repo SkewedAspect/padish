@@ -4,7 +4,6 @@
 
 #pragma once
 
-#include <cstddef>
 #include <optional>
 #include <string>
 
@@ -17,14 +16,6 @@ struct DecodedText
 {
     Encoding encoding = Encoding::UTF8;
     std::string text;
-};
-
-struct UnencodableCharacter
-{
-    std::size_t offset = 0;
-
-    // U+FFFD when the text at offset isn't valid UTF-8.
-    char32_t codePoint = 0;
 };
 
 struct EncodeResult

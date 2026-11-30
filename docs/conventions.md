@@ -162,7 +162,8 @@ around it would only pass calls through. It takes a `wxConfigBase&` so tests can
 
 ## Tests
 
-- Tests use doctest and mirror `src/` under `tests/`.
+- Tests use doctest and mirror `src/` under `tests/`. Helpers shared by several test files go in `tests/support/`.
+- `tests/main.cpp` runs the tests after setting the same character locale as `PadishApp::OnInit()`.
 - Engines, resource access and managers are tested without a GUI.
 - Resource access is tested against real temporary files, with no mocks.
 - Everything runs under the `debug-sanitized` preset: `cmake --workflow --preset debug-sanitized`.
