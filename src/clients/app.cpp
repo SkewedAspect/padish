@@ -66,7 +66,7 @@ public:
     // OnInit(), so the first file goes into the empty window it made.
     void MacOpenFiles(const wxArrayString& paths) override
     {
-        EditorFrame* frame = _findOpenFrame();
+        EditorFrame* frame = _findFrontFrame();
         if(frame == nullptr)
         {
             // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
@@ -108,6 +108,20 @@ private:
             }
         }
         return nullptr;
+    }
+
+    // The active window, or another open one when padish isn't active.
+    EditorFrame* _findFrontFrame() const
+    {
+        for(wxWindow* window : wxTopLevelWindows)
+        {
+            auto* frame = dynamic_cast<EditorFrame*>(window);
+            if(frame != nullptr && !IsScheduledForDestruction(frame) && frame->IsActive())
+            {
+                return frame;
+            }
+        }
+        return _findOpenFrame();
     }
 };
 

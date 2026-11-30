@@ -1,0 +1,465 @@
+//----------------------------------------------------------------------------------------------------------------------
+// Editor Panel
+//----------------------------------------------------------------------------------------------------------------------
+
+#include <algorithm>
+#include <memory>
+#include <utility>
+#include <wx/brush.h>
+#include <wx/dataobj.h>
+#include <wx/dcclient.h>
+#include <wx/dnd.h>
+#include <wx/filedlg.h>
+#include <wx/filename.h>
+#include <wx/log.h>
+#include <wx/msgdlg.h>
+#include <wx/pen.h>
+#include <wx/settings.h>
+#include <wx/sizer.h>
+#include <wx/textctrl.h>
+#include <wx/toplevel.h>
+
+// Clients
+#include "clients/editorFrame.h"
+#include "clients/editorPanel.h"
+
+// Utils
+#include "utils/colour.h"
+#include "utils/dialog.h"
+
+//----------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+// An empty face name means the system's fixed-width font.
+wxFont buildFont(const wxString& faceName, int size)
+{
+    wxFont font = wxSystemSettings::GetFont(wxSYS_ANSI_FIXED_FONT);
+    if(!faceName.empty())
+    {
+        font.SetFaceName(faceName);
+    }
+    font.SetPointSize(size);
+    return font;
+}
+
+// Mixes the given share of the foreground into the background.
+wxColour blendColours(const wxColour& foreground, const wxColour& background, double share)
+{
+    return { wxColour::AlphaBlend(foreground.Red(), background.Red(), share),
+             wxColour::AlphaBlend(foreground.Green(), background.Green(), share),
+             wxColour::AlphaBlend(foreground.Blue(), background.Blue(), share) };
+}
+
+// A file with no line breaks, or with more than one kind, gets LF for new lines.
+int getEOLMode(LineEnding lineEnding)
+{
+    switch(lineEnding)
+    {
+        case LineEnding::CRLF:
+            return wxSTC_EOL_CRLF;
+        case LineEnding::CR:
+            return wxSTC_EOL_CR;
+        case LineEnding::LF:
+        case LineEnding::MIXED:
+        case LineEnding::NONE:
+            break;
+    }
+    return wxSTC_EOL_LF;
+}
+
+// Files dropped on the editor open as they would from File > Open. Dropped text goes to Scintilla the way
+// wxStyledTextCtrl's own drop target, which this one replaces, passes it on.
+class EditorDropTarget : public wxDropTarget
+{
+public:
+    explicit EditorDropTarget(wxStyledTextCtrl* editor) : _editor(editor)
+    {
+        // On macOS a drop is read in the order the formats were added, and a file dragged from Finder can also carry
+        // its path as text, so files come first. The composite owns the objects it holds and the drop target owns the
+        // composite.
+        auto composite = std::make_unique<wxDataObjectComposite>();
+        auto files = std::make_unique<wxFileDataObject>();
+        auto text = std::make_unique<wxTextDataObject>();
+        _composite = composite.get();
+        _files = files.get();
+        _text = text.get();
+        composite->Add(files.release(), true);
+        composite->Add(text.release());
+        SetDataObject(composite.release());
+    }
+
+    wxDragResult OnEnter(wxCoord x, wxCoord y, wxDragResult defaultResult) override
+    {
+        return _editor->DoDragEnter(x, y, defaultResult);
+    }
+
+    wxDragResult OnDragOver(wxCoord x, wxCoord y, wxDragResult defaultResult) override
+    {
+        return _editor->DoDragOver(x, y, defaultResult);
+    }
+
+    void OnLeave() override
+    {
+        _editor->DoDragLeave();
+    }
+
+    wxDragResult OnData(wxCoord x, wxCoord y, wxDragResult defaultResult) override
+    {
+        if(!GetData())
+        {
+            return wxDragNone;
+        }
+
+        if(_composite->GetReceivedFormat() == wxDF_FILENAME)
+        {
+            // Clears the drop position Scintilla showed while the files were dragged over the text.
+            _editor->DoDragLeave();
+
+            auto* frame = dynamic_cast<EditorFrame*>(wxGetTopLevelParent(_editor));
+            if(frame == nullptr)
+            {
+                return wxDragNone;
+            }
+
+            // Opening a file can show an error dialog, which shouldn't run inside the system's handling of the drop.
+            const wxArrayString paths = _files->GetFilenames();
+            frame->CallAfter(
+                [frame, paths]
+                {
+                    for(const wxString& path : paths)
+                    {
+                        frame->openFile(path);
+                    }
+                });
+            return wxDragCopy;
+        }
+
+        if(_editor->DoDropText(x, y, _text->GetText()))
+        {
+            return defaultResult;
+        }
+        return wxDragNone;
+    }
+
+private:
+    wxStyledTextCtrl* _editor;
+    wxDataObjectComposite* _composite;
+    wxFileDataObject* _files;
+    wxTextDataObject* _text;
+};
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Construction
+//----------------------------------------------------------------------------------------------------------------------
+
+EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings) : wxPanel(parent, wxID_ANY)
+{
+    _editor = new wxStyledTextCtrl(this, wxID_ANY);
+
+    // Takes over from wxStyledTextCtrl's own drop target, which accepts only text. The editor deletes the one it had
+    // and owns this one.
+    _editor->SetDropTarget(std::make_unique<EditorDropTarget>(_editor).release());
+
+    // wxWidgets copies the text of every change into the event it sends, at four bytes per character, which doubles
+    // the memory a large file takes to load. padish follows the save point and the caret instead, whose events don't
+    // need it.
+    _editor->SetModEventMask(0);
+
+    // Scintilla starts with a 16-pixel margin for markers such as bookmarks, which padish doesn't use.
+    _editor->SetMarginWidth(1, 0);
+
+    // Scintilla's default scroll width is 2000 pixels, so the horizontal scrollbar shows even on an empty document.
+    // Starting at 1 pixel and tracking the widest line drawn shows it only once a line is wider than the window.
+    _editor->SetScrollWidth(1);
+    _editor->SetScrollWidthTracking(true);
+
+    // Scintilla has no top padding setting, so the panel provides it, painted in the editor's background colour.
+    const int padding = FromDIP(6);
+    _editor->SetMarginLeft(padding);
+
+    auto* sizer = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(_editor, wxSizerFlags(1).Expand().Border(wxTOP, padding));
+    SetSizer(sizer);
+
+    _editor->SetEOLMode(getEOLMode(_document.lineEnding));
+
+    setFont(settings.fontFace, settings.fontSize);
+    _editor->SetZoom(settings.zoom);
+    _editor->SetWrapMode(settings.useWordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE);
+    showLineNumbers(settings.showLineNumbers);
+
+    // The part of the padding above the line number margin is painted in the margin's colour, so the margin runs to
+    // the top of the panel.
+    Bind(wxEVT_PAINT,
+         [this](wxPaintEvent&)
+         {
+             wxPaintDC dc(this);
+             dc.SetPen(*wxTRANSPARENT_PEN);
+             dc.SetBrush(wxBrush(_editor->StyleGetBackground(wxSTC_STYLE_LINENUMBER)));
+             dc.DrawRectangle(0, 0, _editor->GetMarginWidth(0), _editor->GetPosition().y);
+         });
+
+    // The line count changes as the text does, and zoom resizes the digits. The window needs both events too.
+    _editor->Bind(wxEVT_STC_UPDATEUI,
+                  [this](wxStyledTextEvent& event)
+                  {
+                      _updateLineNumberWidth();
+                      event.Skip();
+                  });
+    _editor->Bind(wxEVT_STC_ZOOM,
+                  [this](wxStyledTextEvent& event)
+                  {
+                      _updateLineNumberWidth();
+                      event.Skip();
+                  });
+
+    // wxWidgets also gives the editor focus when its window opens without becoming active, and no deactivation follows.
+    // wxStyledTextCtrl's own handler runs after this one and sets the focus flag, so the check waits until it has.
+    _editor->Bind(wxEVT_SET_FOCUS,
+                  [this](wxFocusEvent& event)
+                  {
+                      CallAfter(
+                          [this]
+                          {
+                              auto* window = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(this));
+                              _editor->SetSTCFocus(window != nullptr && window->IsActive());
+                          });
+                      event.Skip();
+                  });
+}
+
+wxStyledTextCtrl* EditorPanel::getEditor() const
+{
+    return _editor;
+}
+
+const DocumentModel& EditorPanel::getDocument() const
+{
+    return _document;
+}
+
+wxString EditorPanel::getDisplayName() const
+{
+    if(_document.path.empty())
+    {
+        return "Untitled";
+    }
+    return wxFileName(_document.path).GetFullName();
+}
+
+bool EditorPanel::isReusable() const
+{
+    return _document.path.empty() && !_editor->GetModify();
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Opening
+//----------------------------------------------------------------------------------------------------------------------
+
+void EditorPanel::showDocument(const DocumentLoadResult& loaded)
+{
+    _document = loaded.document;
+
+    // Recording the load as an undoable insert would keep a second copy of the file in the undo history.
+    _editor->SetUndoCollection(false);
+    _editor->ClearAll();
+    _editor->AddTextRaw(loaded.text.data(), static_cast<int>(loaded.text.size()));
+    _editor->SetUndoCollection(true);
+    _editor->EmptyUndoBuffer();
+    _editor->SetSavePoint();
+    _editor->GotoPos(0);
+    _editor->SetEOLMode(getEOLMode(_document.lineEnding));
+}
+
+std::string EditorPanel::_getText() const
+{
+    // GetCharacterPointer() reads Scintilla's buffer in place, where GetTextRaw() would copy it once more first.
+    return { _editor->GetCharacterPointer(), static_cast<std::size_t>(_editor->GetLength()) };
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Saving and closing
+//----------------------------------------------------------------------------------------------------------------------
+
+bool EditorPanel::save()
+{
+    if(_document.path.empty())
+    {
+        return saveAs();
+    }
+    return _saveTo(_document.path);
+}
+
+bool EditorPanel::saveAs()
+{
+    wxFileDialog dialog(this, "Save As", wxFileName(_document.path).GetPath(), getDisplayName(),
+                        wxFileSelectorDefaultWildcardStr, wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if(dialog.ShowModal() != wxID_OK)
+    {
+        return false;
+    }
+    return _saveTo(dialog.GetPath());
+}
+
+bool EditorPanel::_saveTo(const wxString& path)
+{
+    DocumentModel document = _document;
+    document.path = path;
+
+    DocumentSaveResult saved = DocumentManager::save(document, _getText());
+    if(saved.unencodable)
+    {
+        if(!_confirmSaveAsUTF8(*saved.unencodable))
+        {
+            return false;
+        }
+        document.encoding = Encoding::UTF8;
+        saved = DocumentManager::save(document, _getText());
+    }
+
+    if(saved.systemErrorCode)
+    {
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t save “%s”.", wxFileName(path).GetFullName()),
+                              wxSysErrorMsgStr(*saved.systemErrorCode));
+        return false;
+    }
+
+    _document = std::move(document);
+    _editor->SetSavePoint();
+    return true;
+}
+
+// Shows the character in the editor and asks whether to save as UTF-8 instead.
+bool EditorPanel::_confirmSaveAsUTF8(const UnencodableCharacter& unencodable)
+{
+    const int position = static_cast<int>(unencodable.offset);
+    _editor->GotoPos(position);
+
+    const wxString message =
+        wxString::Format(L"%s has no character for “%s” on line %d.", formatEncoding(),
+                         wxString(wxUniChar(unencodable.codePoint)), _editor->LineFromPosition(position) + 1);
+    wxMessageDialog dialog(this, message, "Padish", wxYES_NO | wxICON_WARNING);
+    dialog.SetExtendedMessage(L"Save the file as UTF-8 instead? Programs that expect " + formatEncoding() +
+                              L" may show some characters differently.");
+    dialog.SetYesNoLabels("Save as UTF-8", "Cancel");
+    return dialog.ShowModal() == wxID_YES;
+}
+
+bool EditorPanel::confirmClose()
+{
+    if(!_editor->GetModify())
+    {
+        return true;
+    }
+
+    wxMessageDialog dialog(this,
+                           wxString::Format(L"Do you want to save the changes you made to “%s”?", getDisplayName()),
+                           "Padish", wxYES_NO | wxCANCEL | wxICON_WARNING);
+    dialog.SetExtendedMessage(L"Your changes will be lost if you don’t save them.");
+    dialog.SetYesNoCancelLabels("Save", L"Don’t Save", "Cancel");
+
+    const int answer = dialog.ShowModal();
+    if(answer == wxID_YES)
+    {
+        return save();
+    }
+    return answer == wxID_NO;
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Appearance
+//----------------------------------------------------------------------------------------------------------------------
+
+wxString EditorPanel::formatEncoding() const
+{
+    switch(_document.encoding)
+    {
+        case Encoding::UTF8:
+            return "UTF-8";
+        case Encoding::UTF8_BOM:
+            return "UTF-8 with BOM";
+        case Encoding::UTF16LE_BOM:
+            return "UTF-16 LE";
+        case Encoding::UTF16BE_BOM:
+            return "UTF-16 BE";
+        case Encoding::WINDOWS_1252:
+            break;
+    }
+    return "Windows-1252";
+}
+
+void EditorPanel::setFont(const wxString& faceName, int size)
+{
+    _editor->StyleSetFont(wxSTC_STYLE_DEFAULT, buildFont(faceName, size));
+    applyColours();
+}
+
+void EditorPanel::applyColours()
+{
+    // The colours wxStyledTextCtrl picks when it's created, for the current light or dark mode.
+    const wxVisualAttributes system = wxTextCtrl::GetClassDefaultAttributes();
+    const wxColour background = ColourUtil::toOpaqueRGB(system.colBg);
+    const wxColour text = ColourUtil::toOpaqueRGB(system.colFg, background);
+    _editor->StyleSetForeground(wxSTC_STYLE_DEFAULT, text);
+    _editor->StyleSetBackground(wxSTC_STYLE_DEFAULT, background);
+
+    // Copies the default style, font included, to every other style.
+    _editor->StyleClearAll();
+
+    // macOS has no system colour for a margin beside text: its window background matches the text background. So the
+    // margin is the background with a little of the text colour mixed in. The numbers are the text colour at half
+    // strength, as macOS draws secondary text; wxWidgets has no system colour for that.
+    const wxColour gutter = blendColours(text, background, 0.06);
+    _editor->StyleSetBackground(wxSTC_STYLE_LINENUMBER, gutter);
+    _editor->StyleSetForeground(wxSTC_STYLE_LINENUMBER, blendColours(text, gutter, 0.5));
+
+    _editor->SetCaretForeground(text);
+
+    // Selected text keeps its colour, as in macOS's own text views. With a selection text colour, Scintilla also draws
+    // the text on each side of a selection edge separately, which moves the letters there slightly.
+    _editor->SetSelForeground(false, text);
+    _editor->SetSelBackground(true,
+                              ColourUtil::toOpaqueRGB(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT), background));
+
+    // The panel paints the padding above the editor.
+    SetBackgroundColour(background);
+    Refresh();
+
+    _updateLineNumberWidth();
+}
+
+void EditorPanel::showLineNumbers(bool showLineNumbers)
+{
+    _setLineNumberWidth(showLineNumbers ? _getLineNumberWidth() : 0);
+}
+
+// Room for the last line's number, and at least three digits so the margin doesn't grow while a short file is typed.
+int EditorPanel::_getLineNumberWidth() const
+{
+    const int lineCount = std::max(_editor->GetLineCount(), 999);
+    return _editor->TextWidth(wxSTC_STYLE_LINENUMBER, wxString::Format("_%d", lineCount));
+}
+
+void EditorPanel::_updateLineNumberWidth()
+{
+    if(_editor->GetMarginWidth(0) > 0)
+    {
+        _setLineNumberWidth(_getLineNumberWidth());
+    }
+}
+
+void EditorPanel::_setLineNumberWidth(int width)
+{
+    if(width == _editor->GetMarginWidth(0))
+    {
+        return;
+    }
+    _editor->SetMarginWidth(0, width);
+
+    // The padding above the editor carries on the margin's colour.
+    RefreshRect(wxRect(0, 0, GetClientSize().GetWidth(), _editor->GetPosition().y));
+}
+
+//----------------------------------------------------------------------------------------------------------------------
