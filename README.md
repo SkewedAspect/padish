@@ -3,6 +3,20 @@
 padish is a small, fast plain-text editor in the spirit of classic Notepad, with no IDE features. It is written in
 C++17 on wxWidgets, with Scintilla as the text control.
 
+## Top Ten reasons to use padish
+
+- It's cool.
+- You're cool.
+- No (known) vulnerabilities. (We haven't checked.)
+- It's like notepad. Ish.
+- Can't leak your passwords. (Unless they're stored in passwords.txt. In which case, bold choice.)
+- Bears
+- While not used by the Secretary of Defense (that we know of); it could absolutely be used to leak top secret planning to the press.
+- Frankly, it's not like you've got anything else going on.
+- I was told there'd be cake.
+- Has not (yet) been proven to cause cancer outside of the state of California.
+- Contains no off by one errors.
+
 ## Status
 
 Version 0.0.0, an early build. Only macOS on Apple Silicon is supported for now.
