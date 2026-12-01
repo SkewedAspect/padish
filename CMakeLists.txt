@@ -73,7 +73,7 @@ padish_configure_target(padishCore)
 # Application
 #-----------------------------------------------------------------------------------------------------------------------
 
-add_executable(padish MACOSX_BUNDLE
+add_executable(padish WIN32 MACOSX_BUNDLE
     src/clients/app.cpp
     src/clients/appIcon.cpp
     src/clients/editorFrame.cpp
