@@ -25,7 +25,8 @@ node scripts/vm/vm.ts <command> [args]
 
 3. Copy `vm.local.example.json` to `vm.local.json` (gitignored) and set `media` to your own Windows install ISOs, one
    per guest. The Windows 11 ARM ISO comes from Microsoft's download page. `timeZone` takes a Windows time zone
-   name. The XP guest only accepts the five listed in `XP_TIME_ZONE_INDEXES` in `media.ts`.
+   name. The XP guest only accepts the five listed in `XP_TIME_ZONE_INDEXES` in `media.ts`. `buildHost` is the
+   machine `cross` builds on; see [Cross-compiling for Windows](#cross-compiling-for-windows).
 
 4. Windows 10 needs your product key in the Keychain:
 
@@ -57,13 +58,14 @@ node scripts/vm/vm.ts <command> [args]
 | `provision <guest>` | Install padish's build tools (ubuntu, win11, win10) |
 | `sync <guest>` | Replace `~/padish` in the guest with this working tree, minus ignored files |
 | `build <guest>` | `sync`, then configure, build and test in `~/padish-build` |
+| `cross <guest> [cmake args...]` | Cross-compile padish for a Windows guest on the build host and copy the exes back |
 | `ssh-config` | Print the path of the generated `ssh_config` |
 
 ## Guests
 
 | Guest | OS | Arch | Speed | Access | SSH port | Toolchain |
 |-------|----|------|-------|--------|----------|-----------|
-| `ubuntu` | Ubuntu 26.04 | arm64 | native | SSH, bash | 2226 | distro GCC, plus the Windows 7 and XP cross compilers |
+| `ubuntu` | Ubuntu 26.04 | arm64 | native | SSH, bash | 2226 | distro GCC, CMake, Ninja |
 | `win11` | Windows 11 ARM | arm64 | native | SSH, PowerShell | 2211 | llvm-mingw (clang), CMake, Ninja |
 | `win10` | Windows 10 | x64 | emulated, slow | SSH, PowerShell | 2210 | llvm-mingw (clang), CMake, Ninja |
 | `win7` | Windows 7 SP1 | x64 | emulated | SSH, PowerShell | 2207 | none; test only |
@@ -102,36 +104,46 @@ To use plain `ssh` or `scp`, point them at the generated config. Hosts are named
 ssh -F "$(node scripts/vm/vm.ts ssh-config)" padish-win11
 ```
 
-## Windows 7 and XP
+## Cross-compiling for Windows
 
-padish isn't built on Windows 7 or XP, so `provision`, `sync` and `build` don't work on win7 and xp. `provision ubuntu`
-installs two mingw-lite builds of GCC 16, each with a CMake toolchain file:
+`cross <guest>` builds padish for a Windows guest on a build host, then copies the exes back to
+`~/Library/Application Support/padish-vm/cross/<guest>/`. The build host is any x86_64 Linux machine with Docker that
+plain `ssh` reaches without a password. Set it as `buildHost` in `vm.local.json`.
 
-| Target | Toolchain file | Compiler | `_WIN32_WINNT` |
-|--------|----------------|----------|----------------|
-| Windows 7 | `/opt/mingw-win7/toolchain.cmake` | x86_64, msvcrt | `0x0601` |
-| Windows XP | `/opt/mingw-xp/toolchain.cmake` | i686, msvcrt | `0x0501` |
+The compilers run in a Docker image built from `scripts/cross/`. `cross` rebuilds the image when that folder changes.
+Each target has a toolchain file in `scripts/cross/toolchains/`:
 
-mingw-lite's headers default to the Windows 10 API level, so the toolchain files set `_WIN32_WINNT` to the target's.
+| Guest | Toolchain file | Compiler | `_WIN32_WINNT` | wxWidgets |
+|-------|----------------|----------|----------------|-----------|
+| `xp` | `xp.cmake` | mingw-lite GCC 16, i686, msvcrt | `0x0600` | 3.2 (`-DPADISH_WX_3_2=ON`) |
+| `win7` | `win7.cmake` | mingw-lite GCC 16, x86_64, msvcrt | `0x0601` | 3.3 |
+| `win10` | `x64.cmake` | llvm-mingw clang, x86_64, UCRT | default (Windows 10) | 3.3 |
+| `win11` | `arm64.cmake` | llvm-mingw clang, ARM64, UCRT | default (Windows 10) | 3.3 |
 
-Binaries are cross-compiled in the ubuntu guest and copied to the test guest to run. `push` and `pull` go through the
-guest agent on both and copy one file per call: XP has no SSH server, and Windows 7's `sftp-server` never answers, so
-`scp` hangs there. Give the guest side as a full Windows path, and give `pull` a local file name. On win7, `ssh` runs
-programs; on XP, `exec` does.
+The toolchain files link the runtime libraries statically, so an exe runs without DLLs next to it. Extra arguments
+after the guest name go to CMake. On the build host, each guest has its own `~/padish-cross/<guest>/` with the source
+and the build, so a second build only recompiles what changed.
+
+The XP target uses Vista's API level because wxWidgets 3.2 needs Vista's headers to build. It checks the Windows
+version before calling anything newer than XP. If padish itself imports a post-XP function, the exe fails to load on
+XP, so run it there.
+
+Copy an exe in with `push`, then run it with `ssh` on win7, win10 and win11, or with `exec` on XP. On xp and win7,
+`push` and `pull` go through the guest agent and copy one file per call: XP has no SSH server, and Windows 7's
+`sftp-server` never answers, so `scp` hangs there. Give the guest side as a full Windows path. `C:\padish` exists on
+both from their install.
 
 ```sh
-node scripts/vm/vm.ts sync ubuntu
-node scripts/vm/vm.ts ssh ubuntu 'cmake -S padish -B padish-xp -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE=/opt/mingw-xp/toolchain.cmake && cmake --build padish-xp'
-
-mkdir -p xp-out
-node scripts/vm/vm.ts pull ubuntu padish-xp/padishTests.exe xp-out/
-node scripts/vm/vm.ts push xp xp-out/padishTests.exe 'C:\padish\padishTests.exe'
-node scripts/vm/vm.ts exec xp 'C:\padish\padishTests.exe'
+node scripts/vm/vm.ts cross xp -DPADISH_BUILD_TESTS=OFF
+node scripts/vm/vm.ts push xp ~/Library/Application\ Support/padish-vm/cross/xp/padish.exe 'C:\padish\padish.exe'
 ```
 
-`padish-xp` and `xp-out` are example names. `C:\padish` exists on both test guests from their install. For Windows 7,
-use `/opt/mingw-win7/toolchain.cmake`, then `push win7` and `ssh win7 'C:\padish\padishTests.exe'`.
+A GUI program started with `exec` runs as SYSTEM, off the desktop. To see padish on XP's desktop, schedule it on the
+console a minute ahead with `at`:
+
+```sh
+node scripts/vm/vm.ts exec xp cmd.exe /c 'at 14:05 /interactive C:\padish\padish.exe'
+```
 
 ## Files and state
 

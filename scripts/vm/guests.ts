@@ -63,8 +63,12 @@ export interface Guest
     access : GuestAccess;
     install : GuestInstall;
 
-    // Guests without it don't build padish; they run what the ubuntu guest cross-compiles.
+    // Guests without it don't build padish in the guest.
     build ?: GuestBuild;
+
+    // How `cross` builds padish for the guest on the build host: a toolchain file in scripts/cross/toolchains and any
+    // CMake options the target needs.
+    cross ?: { toolchain : string; cmakeArgs : string[] };
 }
 
 export const guests : Guest[] = [
@@ -112,6 +116,7 @@ export const guests : Guest[] = [
             productKey: { generic: 'VK7JG-NPHTM-C97JM-9MPGT-3V66T' },
             pressKeyToBoot: true,
         },
+        cross: { toolchain: 'arm64', cmakeArgs: [] },
         build: { compilers: { c: 'clang', cxx: 'clang++' } },
     },
     {
@@ -139,6 +144,7 @@ export const guests : Guest[] = [
             productKey: { keychainAccount: 'win10-product-key' },
             pressKeyToBoot: true,
         },
+        cross: { toolchain: 'x64', cmakeArgs: [] },
         build: { compilers: { c: 'clang', cxx: 'clang++' } },
     },
     {
@@ -160,6 +166,7 @@ export const guests : Guest[] = [
         rtcLocalTime: true,
         access: { kind: 'ssh', port: 2207, shell: 'powershell', files: 'agent' },
         install: { kind: 'windows7' },
+        cross: { toolchain: 'win7', cmakeArgs: [] },
     },
     {
         name: 'xp',
@@ -180,6 +187,7 @@ export const guests : Guest[] = [
         rtcLocalTime: true,
         access: { kind: 'agent' },
         install: { kind: 'windowsXP' },
+        cross: { toolchain: 'xp', cmakeArgs: [ '-DPADISH_WX_3_2=ON' ] },
     },
 ];
 

@@ -3,7 +3,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve, win32 } from 'node:path';
 
 // Models
@@ -35,11 +35,13 @@ const usage = `Usage: node scripts/vm/vm.ts <command> [args]
   provision <guest>                 Install padish's build tools (ubuntu, win11, win10)
   sync <guest>                      Replace ~/padish in the guest with this working tree (minus ignored files)
   build <guest>                     sync, then configure, build and test in ~/padish-build
+  cross <guest> [cmake args...]     Cross-compile padish for a Windows guest on the build host and fetch its exes
   ssh-config                        Print the ssh_config path, for: ssh -F <path> padish-win11
 
 Guests: ${ guests.map((guest) => guest.name).join(', ') }`;
 
 const sshConfigPath = join(stateDir, 'ssh_config');
+const CROSS_IMAGE = 'padish-cross';
 const repoRoot = resolve(import.meta.dirname, '..', '..');
 
 function sleep(ms : number) : void
@@ -61,7 +63,7 @@ function getBuildSettings(guest : Guest) : GuestBuild
 {
     if(!guest.build)
     {
-        throw new Error(`${ guest.name } doesn't build padish; cross-compile in ubuntu and push the result to it`);
+        throw new Error(`${ guest.name } doesn't build padish; build it with "vm.ts cross" and push the exe to it`);
     }
 
     return guest.build;
@@ -318,11 +320,10 @@ function buildPowerShellScript(body : string) : string
         + body;
 }
 
-// tar keeps the Mac's modification times, so an unchanged file doesn't make ninja rebuild in the guest.
-function sync(guest : Guest) : number
+// The working tree minus ignored files. tar keeps the Mac's modification times, so an unchanged file doesn't make ninja
+// rebuild where it's unpacked.
+function packWorkingTree() : string
 {
-    getBuildSettings(guest);
-    const access = getSSHAccess(guest);
     const listed = execFileSync('git', [ 'ls-files', '-z', '--cached', '--others', '--exclude-standard' ],
         { cwd: repoRoot, encoding: 'utf8' }).split('\0');
     const files = listed.filter((file) => file && existsSync(join(repoRoot, file)));
@@ -330,7 +331,14 @@ function sync(guest : Guest) : number
     const archive = join(stateDir, 'padish.tgz');
     execFileSync('tar', [ '-czf', archive, '--null', '-T', '-' ],
         { cwd: repoRoot, input: files.join('\0'), env: { ...process.env, COPYFILE_DISABLE: '1' } });
-    const copied = push(guest, archive, 'padish.tgz');
+    return archive;
+}
+
+function sync(guest : Guest) : number
+{
+    getBuildSettings(guest);
+    const access = getSSHAccess(guest);
+    const copied = push(guest, packWorkingTree(), 'padish.tgz');
     if(copied !== 0) { return copied; }
 
     const unpack = access.shell === 'bash'
@@ -361,6 +369,60 @@ function build(guest : Guest) : number
         ? steps.join(' && ')
         : buildPowerShellScript(steps.map((step) => `${ step }; if($LASTEXITCODE) { exit $LASTEXITCODE }`).join('; '));
     return ssh(guest, [ script ]);
+}
+
+function shellQuote(arg : string) : string
+{
+    return `'${ arg.replaceAll('\'', '\'\\\'\'') }'`;
+}
+
+// ssh hands the command to the user's login shell, which needn't be a POSIX one.
+function runOnBuildHost(host : string, command : string, stdinFile ?: string) : number
+{
+    const input = stdinFile ? openSync(stdinFile, 'r') : 'ignore';
+    const result = spawnSync('ssh', [ '-o', 'BatchMode=yes', host, `sh -c ${ shellQuote(command) }` ],
+        { stdio: [ input, 'inherit', 'inherit' ] });
+    if(typeof input === 'number') { closeSync(input); }
+    return result.status ?? 255;
+}
+
+// Each guest has its own source and build folders on the build host, so ninja only rebuilds what changed since that
+// guest's last build.
+function cross(guest : Guest, cmakeArgs : string[]) : number
+{
+    if(!guest.cross) { throw new Error(`${ guest.name } isn't a Windows guest, so there's nothing to cross-compile`); }
+    const host = loadLocalConfig().buildHost;
+    if(!host) { throw new Error('Set buildHost in scripts/vm/vm.local.json to an x86_64 Linux machine with Docker'); }
+
+    // docker build takes its context as a tar on stdin, and reuses cached layers when scripts/cross hasn't changed.
+    const context = join(stateDir, 'cross-context.tgz');
+    execFileSync('tar', [ '-czf', context, '-C', join(repoRoot, 'scripts', 'cross'), '.' ],
+        { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+    const imaged = runOnBuildHost(host, `docker build -q -t ${ CROSS_IMAGE } -`, context);
+    if(imaged !== 0) { return imaged; }
+
+    const dir = `padish-cross/${ guest.name }`;
+    const copied = runOnBuildHost(host, `rm -rf ${ dir }/src && mkdir -p ${ dir }/src && tar -xzf - -C ${ dir }/src`,
+        packWorkingTree());
+    if(copied !== 0) { return copied; }
+
+    const configure = [ 'cmake', '-S', 'src', '-B', 'build', '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+        `-DCMAKE_TOOLCHAIN_FILE=/opt/toolchains/${ guest.cross.toolchain }.cmake`, ...guest.cross.cmakeArgs,
+        ...cmakeArgs ];
+    const script = `${ configure.map(shellQuote).join(' ') } && cmake --build build`;
+    const built = runOnBuildHost(host, `docker run --rm -u "$(id -u):$(id -g)" -v "$HOME/${ dir }:/work" -w /work `
+        + `${ CROSS_IMAGE } sh -c ${ shellQuote(script) }`);
+    if(built !== 0) { return built; }
+
+    const out = join(stateDir, 'cross', guest.name);
+    rmSync(out, { recursive: true, force: true });
+    mkdirSync(out, { recursive: true });
+    execFileSync('sh', [ '-c', 'ssh -o BatchMode=yes "$1" "$2" | tar -xf - -C "$3"', 'sh', host,
+        `sh -c ${ shellQuote(`cd ${ dir }/build && tar -cf - *.exe`) }`, out ]);
+
+    for(const exe of readdirSync(out)) { console.log(join(out, exe)); }
+    console.log(`Run one with: node scripts/vm/vm.ts push ${ guest.name } <exe> 'C:\\padish\\<exe>'`);
+    return 0;
 }
 
 function snapshot(guest : Guest, args : string[]) : number
@@ -409,6 +471,7 @@ function main(argv : string[]) : number
         case 'provision': return provision(guest);
         case 'sync': return sync(guest);
         case 'build': return build(guest);
+        case 'cross': return cross(guest, rest);
         default: console.log(usage); return 1;
     }
 }

@@ -30,6 +30,9 @@ interface LocalConfig
     // Install ISO for each Windows guest, by guest name.
     media : Record<string, string>;
     timeZone : string;
+
+    // An x86_64 Linux machine with Docker, reached with plain ssh, for `cross`.
+    buildHost ?: string;
 }
 
 export function loadLocalConfig() : LocalConfig
