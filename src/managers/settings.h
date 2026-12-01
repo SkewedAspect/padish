@@ -10,6 +10,7 @@
 #include <wx/string.h>
 
 // Models
+#include "models/editorSettings.h"
 #include "models/settings.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -28,6 +29,9 @@ SettingsModel load(const wxConfigBase& config);
 
 // Returns false when the settings couldn't be written.
 bool save(wxConfigBase& config, const SettingsModel& settings);
+
+// The values a tab uses: its own overrides where it has them, the defaults otherwise.
+EditorSettingsModel resolveEditorSettings(const SettingsModel& settings, const EditorOverridesModel& overrides);
 
 // The most recently opened or saved file first.
 std::vector<wxString> loadRecentFiles(const wxConfigBase& config);

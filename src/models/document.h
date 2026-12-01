@@ -47,4 +47,13 @@ struct UnencodableCharacter
     char32_t codePoint = 0;
 };
 
+// Byte offsets where one text differs from another: replacing the first text's bytes from start to beforeEnd with
+// the second text's bytes from start to afterEnd makes the second text.
+struct TextChange
+{
+    std::size_t start = 0;
+    std::size_t beforeEnd = 0;
+    std::size_t afterEnd = 0;
+};
+
 //----------------------------------------------------------------------------------------------------------------------

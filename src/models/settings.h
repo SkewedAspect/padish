@@ -8,7 +8,16 @@
 
 //----------------------------------------------------------------------------------------------------------------------
 
-// The member initializers are padish's defaults, used until the user changes something.
+// Which documents come back when padish starts. After a crash, unsaved documents come back with any choice.
+enum class RestoreSession
+{
+    ALL_DOCUMENTS,
+    UNSAVED_DOCUMENTS,
+    NO_DOCUMENTS,
+};
+
+// The member initializers are padish's defaults, used until the user changes something. Tabs and windows start from
+// these and follow changes to them, except for what a tab or window sets for itself from the menus.
 struct SettingsModel
 {
     // Empty means the system's fixed-pitch font.
@@ -16,13 +25,11 @@ struct SettingsModel
 
     int fontSize = 12;
 
-    // Points added to the font size by zooming in and out.
-    int zoom = 0;
-
     bool useWordWrap = false;
     bool showLineNumbers = false;
     bool showStatusBar = true;
     bool showTabBarWithOneTab = true;
+    RestoreSession restoreSession = RestoreSession::UNSAVED_DOCUMENTS;
 };
 
 //----------------------------------------------------------------------------------------------------------------------

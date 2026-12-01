@@ -15,6 +15,7 @@
 
 // Models
 #include "models/document.h"
+#include "models/editorSettings.h"
 #include "models/find.h"
 #include "models/settings.h"
 
@@ -36,6 +37,12 @@ public:
     bool isReusable() const;
 
     void showDocument(const DocumentLoadResult& loaded);
+
+    // Replaces the text with the file's as one undo step and marks it saved. Only the part that differs is replaced:
+    // Scintilla's undo history keeps both the removed and the inserted text, and the caret and view stay where they
+    // are when the change is elsewhere.
+    void reloadDocument(const DocumentLoadResult& loaded);
+
     bool save();
     bool saveAs();
 
@@ -52,13 +59,20 @@ public:
     SearchResult replaceAll(const FindOptions& options);
 
     wxString formatEncoding() const;
-    void setFont(const wxString& faceName, int size);
+
+    // What this tab sets for itself from the menus, over the defaults in the settings.
+    const EditorOverridesModel& getOverrides() const;
+    void setOverrides(const EditorOverridesModel& overrides, const SettingsModel& settings);
+
+    // The one place a tab's settings reach Scintilla. It changes only what differs: each of Scintilla's style setters
+    // wraps the whole document again.
+    void applySettings(const SettingsModel& settings);
     void applyColours();
-    void showLineNumbers(bool showLineNumbers);
 
 private:
     wxStyledTextCtrl* _editor = nullptr;
     DocumentModel _document;
+    EditorOverridesModel _overrides;
 
     // Scintilla's own buffer, valid until the text changes.
     std::string_view _getText() const;

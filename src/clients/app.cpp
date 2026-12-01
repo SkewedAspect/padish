@@ -11,6 +11,7 @@
 
 // Clients
 #include "clients/editorFrame.h"
+#include "clients/settingsWindow.h"
 
 // Utils
 #include "utils/app.h"
@@ -60,6 +61,18 @@ public:
                  }
              });
 
+        Bind(
+            wxEVT_MENU,
+            [this](wxCommandEvent&)
+            {
+                EditorFrame* frame = _findFrontFrame();
+                if(frame != nullptr)
+                {
+                    _settingsWindow.open(*frame);
+                }
+            },
+            wxID_PREFERENCES);
+
         // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
         auto* frame = new EditorFrame();
         frame->Show();
@@ -92,6 +105,8 @@ public:
 #endif
 
 private:
+    SettingsWindow _settingsWindow;
+
     // Stops at the first window the user keeps open. Returns false if any window stayed open.
     bool _closeAllWindows()
     {
@@ -121,7 +136,6 @@ private:
         return nullptr;
     }
 
-#ifdef __WXOSX__
     // The active window, or another open one when padish isn't active.
     EditorFrame* _findFrontFrame() const
     {
@@ -135,7 +149,6 @@ private:
         }
         return _findOpenFrame();
     }
-#endif
 };
 
 // Defines main() for the current platform, which creates the PadishApp and runs its event loop.

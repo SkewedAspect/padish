@@ -13,6 +13,7 @@
 #include "engines/encoding.h"
 #include "engines/lineEnding.h"
 #include "engines/search.h"
+#include "engines/textDiff.h"
 
 // Resource Access
 #include "resource-access/file.h"
@@ -98,6 +99,11 @@ ReplaceResult DocumentManager::findReplacement(std::string_view text, std::size_
 ReplaceResult DocumentManager::listReplacements(std::string_view text, const FindOptions& options)
 {
     return SearchEngine::listReplacements(text, options);
+}
+
+TextChange DocumentManager::findChange(std::string_view before, std::string_view after)
+{
+    return TextDiffEngine::findChange(before, after);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

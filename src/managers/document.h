@@ -57,6 +57,9 @@ SearchResult findNext(std::string_view text, std::size_t from, const FindOptions
 SearchResult findPrevious(std::string_view text, std::size_t from, const FindOptions& options);
 ReplaceResult findReplacement(std::string_view text, std::size_t start, std::size_t end, const FindOptions& options);
 ReplaceResult listReplacements(std::string_view text, const FindOptions& options);
+
+// As TextDiffEngine describes.
+TextChange findChange(std::string_view before, std::string_view after);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

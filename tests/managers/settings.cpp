@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <doctest/doctest.h>
+#include <initializer_list>
 #include <sys/stat.h>
 #include <vector>
 #include <wx/fileconf.h>
@@ -27,11 +28,11 @@ void checkSame(const SettingsModel& actual, const SettingsModel& expected)
 {
     CHECK(actual.fontFace == expected.fontFace);
     CHECK(actual.fontSize == expected.fontSize);
-    CHECK(actual.zoom == expected.zoom);
     CHECK(actual.useWordWrap == expected.useWordWrap);
     CHECK(actual.showLineNumbers == expected.showLineNumbers);
     CHECK(actual.showStatusBar == expected.showStatusBar);
     CHECK(actual.showTabBarWithOneTab == expected.showTabBarWithOneTab);
+    CHECK(actual.restoreSession == expected.restoreSession);
 }
 }
 
@@ -49,11 +50,11 @@ TEST_CASE("saved settings load back the same")
     SettingsModel settings;
     settings.fontFace = wxString::FromUTF8("\xC3\x89toile Mono");
     settings.fontSize = 16;
-    settings.zoom = -2;
     settings.useWordWrap = true;
     settings.showLineNumbers = true;
     settings.showStatusBar = false;
     settings.showTabBarWithOneTab = false;
+    settings.restoreSession = RestoreSession::ALL_DOCUMENTS;
 
     wxStringInputStream emptyStream("");
     wxFileConfig written(emptyStream);
@@ -95,16 +96,57 @@ TEST_CASE("save reports a settings file it can't write")
     CHECK_FALSE(SettingsManager::save(config, SettingsModel{}));
 }
 
-TEST_CASE("load uses the default for a value outside the range padish accepts")
+TEST_CASE("load uses the default for a value padish doesn't accept")
 {
-    wxStringInputStream stream("fontSize=0\nzoom=99\nuseWordWrap=1\n");
+    wxStringInputStream stream("fontSize=0\nrestoreSession=sometimes\nuseWordWrap=1\n");
     const wxFileConfig config(stream);
 
     const SettingsModel loaded = SettingsManager::load(config);
     const SettingsModel defaults;
     CHECK(loaded.fontSize == defaults.fontSize);
-    CHECK(loaded.zoom == defaults.zoom);
+    CHECK(loaded.restoreSession == defaults.restoreSession);
     CHECK(loaded.useWordWrap);
+}
+
+TEST_CASE("each Restore Session choice loads back the same")
+{
+    for(const RestoreSession choice :
+        { RestoreSession::ALL_DOCUMENTS, RestoreSession::UNSAVED_DOCUMENTS, RestoreSession::NO_DOCUMENTS })
+    {
+        SettingsModel settings;
+        settings.restoreSession = choice;
+
+        wxStringInputStream emptyStream("");
+        wxFileConfig config(emptyStream);
+        CHECK(SettingsManager::save(config, settings));
+        CHECK(SettingsManager::load(config).restoreSession == choice);
+    }
+}
+
+TEST_CASE("resolveEditorSettings uses the defaults where a tab has no override")
+{
+    SettingsModel settings;
+    settings.useWordWrap = true;
+    settings.showLineNumbers = false;
+
+    const EditorSettingsModel resolved = SettingsManager::resolveEditorSettings(settings, EditorOverridesModel{});
+    CHECK(resolved.useWordWrap);
+    CHECK_FALSE(resolved.showLineNumbers);
+}
+
+TEST_CASE("resolveEditorSettings uses a tab's overrides over the defaults")
+{
+    SettingsModel settings;
+    settings.useWordWrap = true;
+    settings.showLineNumbers = false;
+
+    EditorOverridesModel overrides;
+    overrides.useWordWrap = false;
+    overrides.showLineNumbers = true;
+
+    const EditorSettingsModel resolved = SettingsManager::resolveEditorSettings(settings, overrides);
+    CHECK_FALSE(resolved.useWordWrap);
+    CHECK(resolved.showLineNumbers);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

@@ -33,6 +33,7 @@
 
 // Utils
 #include "utils/dialog.h"
+#include "utils/font.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -57,9 +58,9 @@ enum MenuCommand
     STATUS_BAR,
     NEW_TAB,
     CLOSE_WINDOW,
+    RELOAD_FROM_DISK,
     NEXT_TAB,
     PREVIOUS_TAB,
-    HIDE_SINGLE_TAB_BAR,
     CLEAR_RECENT_FILES,
 
     // Open Recent's files take the IDs from here up to RECENT_FILE_LAST, so this stays the last command.
@@ -124,6 +125,10 @@ std::vector<wxString> formatRecentFileLabels(const std::vector<wxString>& paths)
 }
 }
 
+// The event type's initializer, wxNewEventType(), only increments a counter.
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+wxDEFINE_EVENT(EVT_SETTINGS_CHANGED, wxCommandEvent);
+
 //----------------------------------------------------------------------------------------------------------------------
 // Construction
 //----------------------------------------------------------------------------------------------------------------------
@@ -133,13 +138,12 @@ EditorFrame::EditorFrame(EditorPanel* movedPanel)
 {
     SetIcons(AppIcon::load());
 
-    const SettingsModel saved = SettingsManager::load(*wxConfig::Get());
-    _showTabBarWithOneTab = saved.showTabBarWithOneTab;
-    _buildStatusBar(saved);
+    _buildStatusBar(SettingsManager::load(*wxConfig::Get()));
     _buildNotebook();
-    _buildMenuBar(saved);
+    _buildMenuBar();
 
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) { _onClose(event); });
+    Bind(EVT_SETTINGS_CHANGED, [this](wxCommandEvent&) { _applySettings(SettingsManager::load(*wxConfig::Get())); });
 
     // The editor keeps keyboard focus while its window is in the background, so Scintilla would keep blinking the
     // caret, waking padish twice a second. Without focus it stops the timer and hides the caret, as macOS editors do
@@ -194,26 +198,6 @@ EditorFrame::EditorFrame(EditorPanel* movedPanel)
     Bind(wxEVT_STC_SAVEPOINTLEFT, onSavePoint);
     Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent&) { _updatePosition(); });
     Bind(EVT_DOCUMENT_SAVED_AS, [](wxCommandEvent& event) { _addRecentFile(event.GetString()); });
-
-    // Scintilla also zooms on its own shortcuts and on Cmd with the scroll wheel, so this is where zoom gets saved. A
-    // new tab applies the saved zoom before it's the active tab, and the other tabs' zoom events from copying it here
-    // aren't from the active tab, so neither saves it again.
-    Bind(wxEVT_STC_ZOOM,
-         [this](wxStyledTextEvent& event)
-         {
-             const EditorPanel* active = _getActivePanel();
-             if(active == nullptr || event.GetEventObject() != active->getEditor())
-             {
-                 return;
-             }
-
-             const int zoom = active->getEditor()->GetZoom();
-             for(const EditorPanel* panel : _listPanels())
-             {
-                 panel->getEditor()->SetZoom(zoom);
-             }
-             _changeSettings([zoom](SettingsModel& settings) { settings.zoom = zoom; });
-         });
 
     if(movedPanel == nullptr)
     {
@@ -275,7 +259,7 @@ void EditorFrame::_buildNotebook()
                     });
 }
 
-void EditorFrame::_buildMenuBar(const SettingsModel& saved)
+void EditorFrame::_buildMenuBar()
 {
     auto* fileMenu = new wxMenu();
     fileMenu->Append(NEW_TAB, "New &Tab\tCtrl+T");
@@ -289,6 +273,7 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
     fileMenu->Append(CLOSE_WINDOW, "Close &Window\tCtrl+Shift+W");
     fileMenu->Append(wxID_SAVE);
     fileMenu->Append(wxID_SAVEAS);
+    fileMenu->Append(RELOAD_FROM_DISK, "Reload from &Disk");
     fileMenu->AppendSeparator();
     fileMenu->Append(wxID_EXIT);
 
@@ -309,6 +294,10 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
     editMenu->AppendSeparator();
     editMenu->Append(GO_TO_LINE, "&Go To Line...\tCtrl+L");
 
+    // On macOS, wxWidgets moves this to the app menu, along with the separator before it. PadishApp opens the window.
+    editMenu->AppendSeparator();
+    editMenu->Append(wxID_PREFERENCES, "&Settings...\tCtrl+,");
+
     auto* formatMenu = new wxMenu();
     formatMenu->Append(wxID_SELECT_FONT, "&Font...");
     formatMenu->AppendCheckItem(WORD_WRAP, "&Word Wrap");
@@ -320,12 +309,9 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
     viewMenu->AppendSeparator();
     viewMenu->AppendCheckItem(LINE_NUMBERS, "&Line Numbers");
     viewMenu->AppendCheckItem(STATUS_BAR, "&Status Bar");
-    viewMenu->Check(STATUS_BAR, saved.showStatusBar);
     viewMenu->AppendSeparator();
     viewMenu->Append(NEXT_TAB, "Show &Next Tab\tCtrl+Shift+]");
     viewMenu->Append(PREVIOUS_TAB, "Show &Previous Tab\tCtrl+Shift+[");
-    viewMenu->AppendCheckItem(HIDE_SINGLE_TAB_BAR, "&Hide Tab Bar With One Tab");
-    viewMenu->Check(HIDE_SINGLE_TAB_BAR, !saved.showTabBarWithOneTab);
 
     // The menu bar owns its menus and the frame owns the menu bar.
     auto* menuBar = new wxMenuBar();
@@ -366,8 +352,50 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
         },
         CLEAR_RECENT_FILES);
 
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _closePanel(_getActivePanel()); }, wxID_CLOSE);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, CLOSE_WINDOW);
+    // While another window is in front, such as Settings, which has no menu bar of its own, macOS shows this window's
+    // menus and sends their commands here. Close Tab and Close Window then close the window in front, and the commands
+    // for this window's tabs are greyed out, which also turns off their shortcuts.
+    for(const int command : std::initializer_list<int>{
+            NEW_TAB,
+            wxID_SAVE,
+            wxID_SAVEAS,
+            wxID_FIND,
+            FIND_NEXT,
+            FIND_PREVIOUS,
+            wxID_REPLACE,
+            GO_TO_LINE,
+            wxID_ZOOM_IN,
+            wxID_ZOOM_OUT,
+            wxID_ZOOM_100,
+            NEXT_TAB,
+            PREVIOUS_TAB,
+        })
+    {
+        Bind(
+            wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& event) { event.Enable(_findWindowInFront() == nullptr); },
+            command);
+    }
+    Bind(
+        wxEVT_MENU,
+        [this](wxCommandEvent&)
+        {
+            wxWindow* front = _findWindowInFront();
+            if(front != nullptr)
+            {
+                front->Close();
+                return;
+            }
+            _closePanel(_getActivePanel());
+        },
+        wxID_CLOSE);
+    Bind(
+        wxEVT_MENU,
+        [this](wxCommandEvent&)
+        {
+            wxWindow* front = _findWindowInFront();
+            (front != nullptr ? front : this)->Close();
+        },
+        CLOSE_WINDOW);
     Bind(
         wxEVT_MENU,
         [this](wxCommandEvent&)
@@ -390,6 +418,15 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
             _updateDocumentStatus();
         },
         wxID_SAVEAS);
+    Bind(
+        wxEVT_UPDATE_UI,
+        [this](wxUpdateUIEvent& event)
+        {
+            const EditorPanel* panel = _getActivePanel();
+            event.Enable(panel != nullptr && !panel->getDocument().path.empty() && _findWindowInFront() == nullptr);
+        },
+        RELOAD_FROM_DISK);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _reloadFromDisk(_getActivePanel()); }, RELOAD_FROM_DISK);
 
     // Cut, Copy, Paste and Select All go to whichever control has focus, but wxWidgets sends Undo and Redo to the frame
     // even when a text field in the find dialog has focus.
@@ -425,26 +462,37 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _openFindDialog(true); }, wxID_REPLACE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _goToLine(); }, GO_TO_LINE);
 
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _chooseFont(); }, wxID_SELECT_FONT);
+    // The font is one setting for the whole app, so it also works with the Settings window in front, over which the
+    // font dialog opens.
+    Bind(
+        wxEVT_MENU,
+        [this](wxCommandEvent&)
+        {
+            wxWindow* front = _findWindowInFront();
+            chooseFont(front != nullptr ? front : this);
+        },
+        wxID_SELECT_FONT);
 
-    // Word wrap belongs to each tab. The check marks follow the active tab, and the commands toggle what it has rather
-    // than trusting the menu's own check state, which is only up to date while the menu is open.
+    // Word Wrap and Line Numbers set the active tab's own value and Status Bar this window's, none of them a default.
+    // The check marks follow the active tab and window, and the commands toggle what they have rather than trusting
+    // the menu's own check state, which is only up to date while the menu is open.
     Bind(
         wxEVT_UPDATE_UI,
         [this](wxUpdateUIEvent& event)
         {
             const EditorPanel* panel = _getActivePanel();
             event.Check(panel != nullptr && panel->getEditor()->GetWrapMode() != wxSTC_WRAP_NONE);
+            event.Enable(_findWindowInFront() == nullptr);
         },
         WORD_WRAP);
     Bind(
         wxEVT_MENU,
         [this](wxCommandEvent&)
         {
-            wxStyledTextCtrl* editor = _getActivePanel()->getEditor();
-            const bool useWordWrap = editor->GetWrapMode() == wxSTC_WRAP_NONE;
-            editor->SetWrapMode(useWordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE);
-            _changeSettings([useWordWrap](SettingsModel& settings) { settings.useWordWrap = useWordWrap; });
+            EditorPanel* panel = _getActivePanel();
+            EditorOverridesModel overrides = panel->getOverrides();
+            overrides.useWordWrap = panel->getEditor()->GetWrapMode() == wxSTC_WRAP_NONE;
+            panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
         },
         WORD_WRAP);
 
@@ -452,50 +500,44 @@ void EditorFrame::_buildMenuBar(const SettingsModel& saved)
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->ZoomOut(); }, wxID_ZOOM_OUT);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->SetZoom(0); }, wxID_ZOOM_100);
 
-    // Line numbers apply to every tab in the window.
     Bind(
         wxEVT_UPDATE_UI,
         [this](wxUpdateUIEvent& event)
         {
             const EditorPanel* panel = _getActivePanel();
             event.Check(panel != nullptr && panel->getEditor()->GetMarginWidth(0) > 0);
+            event.Enable(_findWindowInFront() == nullptr);
         },
         LINE_NUMBERS);
     Bind(
         wxEVT_MENU,
         [this](wxCommandEvent&)
         {
-            const bool showLineNumbers = _getActivePanel()->getEditor()->GetMarginWidth(0) == 0;
-            for(EditorPanel* panel : _listPanels())
-            {
-                panel->showLineNumbers(showLineNumbers);
-            }
-            _changeSettings([showLineNumbers](SettingsModel& settings) { settings.showLineNumbers = showLineNumbers; });
+            EditorPanel* panel = _getActivePanel();
+            EditorOverridesModel overrides = panel->getOverrides();
+            overrides.showLineNumbers = panel->getEditor()->GetMarginWidth(0) == 0;
+            panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
         },
         LINE_NUMBERS);
     Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent& event)
+        wxEVT_UPDATE_UI,
+        [this](wxUpdateUIEvent& event)
         {
-            const bool showStatusBar = event.IsChecked();
-            _showStatusBar(showStatusBar);
-            _changeSettings([showStatusBar](SettingsModel& settings) { settings.showStatusBar = showStatusBar; });
+            event.Check(GetStatusBar()->IsShown());
+            event.Enable(_findWindowInFront() == nullptr);
+        },
+        STATUS_BAR);
+    Bind(
+        wxEVT_MENU,
+        [this](wxCommandEvent&)
+        {
+            _showStatusBar = !GetStatusBar()->IsShown();
+            _updateStatusBar(SettingsManager::load(*wxConfig::Get()));
         },
         STATUS_BAR);
 
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(true); }, NEXT_TAB);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(false); }, PREVIOUS_TAB);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent& event)
-        {
-            const bool showTabBarWithOneTab = !event.IsChecked();
-            _showTabBarWithOneTab = showTabBarWithOneTab;
-            _updateTabBarHeight();
-            _changeSettings([showTabBarWithOneTab](SettingsModel& settings)
-                            { settings.showTabBarWithOneTab = showTabBarWithOneTab; });
-        },
-        HIDE_SINGLE_TAB_BAR);
 }
 
 void EditorFrame::_buildStatusBar(const SettingsModel& settings)
@@ -503,7 +545,7 @@ void EditorFrame::_buildStatusBar(const SettingsModel& settings)
     CreateStatusBar(STATUS_FIELD_COUNT);
     const std::array<int, STATUS_FIELD_COUNT> widths = { -1, FromDIP(140), FromDIP(80) };
     SetStatusWidths(STATUS_FIELD_COUNT, widths.data());
-    _showStatusBar(settings.showStatusBar);
+    _updateStatusBar(settings);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -619,7 +661,9 @@ bool EditorFrame::_confirmClosePanels()
 // A tab bar height of 0 hides it, and -1 sizes it to the tabs.
 void EditorFrame::_updateTabBarHeight()
 {
-    _notebook->SetTabCtrlHeight(!_showTabBarWithOneTab && _notebook->GetPageCount() == 1 ? 0 : -1);
+    const bool showTabBar =
+        _notebook->GetPageCount() > 1 || SettingsManager::load(*wxConfig::Get()).showTabBarWithOneTab;
+    _notebook->SetTabCtrlHeight(showTabBar ? -1 : 0);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -754,16 +798,8 @@ bool EditorFrame::openFile(const wxString& path)
     }
 
     const DocumentLoadResult loaded = DocumentManager::load(file.GetFullPath());
-    if(loaded.systemErrorCode)
+    if(_showLoadProblem(file.GetFullPath(), loaded))
     {
-        DialogUtil::showError(this, wxString::Format(L"Couldn’t open “%s”.", file.GetFullName()),
-                              wxSysErrorMsgStr(*loaded.systemErrorCode));
-        return false;
-    }
-    if(loaded.tooLarge)
-    {
-        DialogUtil::showError(this, wxString::Format(L"“%s” is too large to open.", file.GetFullName()),
-                              "Padish can open files with up to 2 GB of text.");
         return false;
     }
 
@@ -805,6 +841,39 @@ EditorPanel* EditorFrame::_showOpenDocument(const wxString& path)
         }
     }
     return nullptr;
+}
+
+// Returns true when the file couldn't be loaded, after saying why.
+bool EditorFrame::_showLoadProblem(const wxString& path, const DocumentLoadResult& loaded)
+{
+    const wxString name = wxFileName(path).GetFullName();
+    if(loaded.systemErrorCode)
+    {
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t open “%s”.", name),
+                              wxSysErrorMsgStr(*loaded.systemErrorCode));
+        return true;
+    }
+    if(loaded.tooLarge)
+    {
+        DialogUtil::showError(this, wxString::Format(L"“%s” is too large to open.", name),
+                              "Padish can open files with up to 2 GB of text.");
+        return true;
+    }
+    return false;
+}
+
+// There's no question first: Undo brings the changes back.
+void EditorFrame::_reloadFromDisk(EditorPanel* panel)
+{
+    const DocumentLoadResult loaded = DocumentManager::load(panel->getDocument().path);
+    if(_showLoadProblem(panel->getDocument().path, loaded))
+    {
+        return;
+    }
+    panel->reloadDocument(loaded);
+    _updateTabLabel(panel);
+    _updateTitle();
+    _updateDocumentStatus();
 }
 
 void EditorFrame::_onOpen()
@@ -978,11 +1047,33 @@ void EditorFrame::_goToLine()
 // Settings
 //----------------------------------------------------------------------------------------------------------------------
 
-// The font applies to every tab in the window.
-void EditorFrame::_chooseFont()
+void EditorFrame::changeSettings(wxWindow* parent, const std::function<void(SettingsModel&)>& change)
 {
-    wxStyledTextCtrl* editor = _getActivePanel()->getEditor();
-    FontDialog dialog(this, editor->StyleGetFaceName(wxSTC_STYLE_DEFAULT), editor->StyleGetSize(wxSTC_STYLE_DEFAULT));
+    wxConfigBase& config = *wxConfig::Get();
+    SettingsModel settings = SettingsManager::load(config);
+    change(settings);
+
+    // The config keeps the change even when its file can't be written, so the windows still take it.
+    if(!SettingsManager::save(config, settings))
+    {
+        DialogUtil::showError(parent, L"Couldn’t save your settings.",
+                              "Padish will start with its earlier settings next time.");
+    }
+
+    for(wxWindow* window : wxTopLevelWindows)
+    {
+        wxCommandEvent event(EVT_SETTINGS_CHANGED);
+        event.SetEventObject(window);
+        window->ProcessWindowEventLocally(event);
+    }
+}
+
+void EditorFrame::chooseFont(wxWindow* parent)
+{
+    // An empty face in the settings stands for the system's fixed-width font, which the dialog shows by its name.
+    const SettingsModel saved = SettingsManager::load(*wxConfig::Get());
+    const wxFont font = FontUtil::buildEditorFont(saved.fontFace, saved.fontSize);
+    FontDialog dialog(parent, font.GetFaceName(), saved.fontSize);
     if(dialog.ShowModal() != wxID_OK)
     {
         return;
@@ -990,36 +1081,54 @@ void EditorFrame::_chooseFont()
 
     const wxString faceName = dialog.getFaceName();
     const int size = dialog.getSize();
+    changeSettings(parent,
+                   [&faceName, size](SettingsModel& settings)
+                   {
+                       settings.fontFace = faceName;
+                       settings.fontSize = size;
+                   });
+}
+
+void EditorFrame::_applySettings(const SettingsModel& settings)
+{
+    _updateStatusBar(settings);
+    _updateTabBarHeight();
     for(EditorPanel* panel : _listPanels())
     {
-        panel->setFont(faceName, size);
+        panel->applySettings(settings);
     }
-    _changeSettings(
-        [&faceName, size](SettingsModel& settings)
-        {
-            settings.fontFace = faceName;
-            settings.fontSize = size;
-        });
 }
 
-void EditorFrame::_showStatusBar(bool showStatusBar)
+void EditorFrame::_updateStatusBar(const SettingsModel& settings)
 {
-    GetStatusBar()->Show(showStatusBar);
-    SendSizeEvent();
-}
-
-// Settings changed in one window become the defaults for windows and tabs opened later. Each change reloads the saved
-// settings and changes only its own value, so two windows don't overwrite each other's choices.
-void EditorFrame::_changeSettings(const std::function<void(SettingsModel&)>& change)
-{
-    wxConfigBase& config = *wxConfig::Get();
-    SettingsModel settings = SettingsManager::load(config);
-    change(settings);
-    if(!SettingsManager::save(config, settings))
+    const bool showStatusBar = _showStatusBar.value_or(settings.showStatusBar);
+    if(showStatusBar != GetStatusBar()->IsShown())
     {
-        DialogUtil::showError(this, L"Couldn’t save your settings.",
-                              "Padish will start with its earlier settings next time.");
+        GetStatusBar()->Show(showStatusBar);
+        SendSizeEvent();
     }
+}
+
+// The active top-level window when it's neither this window nor one of its own, such as its find dialog. Null when
+// padish isn't the active app.
+wxWindow* EditorFrame::_findWindowInFront() const
+{
+    for(wxWindow* window : wxTopLevelWindows)
+    {
+        auto* topLevel = dynamic_cast<wxTopLevelWindow*>(window);
+        if(topLevel == nullptr || !topLevel->IsActive())
+        {
+            continue;
+        }
+
+        wxWindow* parent = topLevel->GetParent();
+        if(topLevel == this || (parent != nullptr && wxGetTopLevelParent(parent) == this))
+        {
+            return nullptr;
+        }
+        return topLevel;
+    }
+    return nullptr;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

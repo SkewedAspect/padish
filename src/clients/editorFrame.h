@@ -5,6 +5,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <vector>
 #include <wx/aui/auibook.h>
 #include <wx/frame.h>
@@ -20,6 +21,9 @@
 
 //----------------------------------------------------------------------------------------------------------------------
 
+// Sent to every top-level window after the settings change. The new settings are in wxConfig::Get().
+wxDECLARE_EVENT(EVT_SETTINGS_CHANGED, wxCommandEvent);
+
 // A window holding one or more documents in tabs. It always has at least one tab: closing the last one closes it.
 class EditorFrame : public wxFrame
 {
@@ -31,16 +35,25 @@ public:
     // Returns false when it couldn't, after saying why.
     bool openFile(const wxString& path);
 
+    // Loads the saved settings, changes them and saves them, then sends EVT_SETTINGS_CHANGED. Loading first means a
+    // change made in one place never writes back an older copy of a setting changed in another.
+    static void changeSettings(wxWindow* parent, const std::function<void(SettingsModel&)>& change);
+
+    // The font is one setting for every tab in every window.
+    static void chooseFont(wxWindow* parent);
+
 private:
     wxAuiNotebook* _notebook = nullptr;
     wxMenu* _recentFilesMenu = nullptr;
     FindDialog* _findDialog = nullptr;
-    bool _showTabBarWithOneTab = true;
     EditorPanel* _draggedPanel = nullptr;
     TabGhostFrame* _tabGhost = nullptr;
 
+    // What this window sets for itself from the View menu. Empty means it follows the settings.
+    std::optional<bool> _showStatusBar;
+
     void _buildNotebook();
-    void _buildMenuBar(const SettingsModel& saved);
+    void _buildMenuBar();
     void _buildStatusBar(const SettingsModel& settings);
 
     EditorPanel* _addPanel();
@@ -67,10 +80,10 @@ private:
     void _showSearchProblem(const FindOptions& options, const SearchResult& result);
     void _goToLine();
 
-    void _chooseFont();
-    void _showStatusBar(bool showStatusBar);
-    void _changeSettings(const std::function<void(SettingsModel&)>& change);
+    void _applySettings(const SettingsModel& settings);
+    void _updateStatusBar(const SettingsModel& settings);
     void _updateTabBarHeight();
+    wxWindow* _findWindowInFront() const;
 
     void _updateTitle();
     void _updateTabLabel(EditorPanel* panel);
@@ -79,6 +92,8 @@ private:
     void _onActivePanelChanged();
 
     static EditorPanel* _showOpenDocument(const wxString& path);
+    bool _showLoadProblem(const wxString& path, const DocumentLoadResult& loaded);
+    void _reloadFromDisk(EditorPanel* panel);
     void _onOpen();
     void _onClose(wxCloseEvent& event);
 

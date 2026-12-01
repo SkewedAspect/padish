@@ -23,26 +23,18 @@
 #include "clients/editorFrame.h"
 #include "clients/editorPanel.h"
 
+// Managers
+#include "managers/settings.h"
+
 // Utils
 #include "utils/colour.h"
 #include "utils/dialog.h"
+#include "utils/font.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace
 {
-// An empty face name means the system's fixed-width font.
-wxFont buildFont(const wxString& faceName, int size)
-{
-    wxFont font = wxSystemSettings::GetFont(wxSYS_ANSI_FIXED_FONT);
-    if(!faceName.empty())
-    {
-        font.SetFaceName(faceName);
-    }
-    font.SetPointSize(size);
-    return font;
-}
-
 // Mixes the given share of the foreground into the background.
 wxColour blendColours(const wxColour& foreground, const wxColour& background, double share)
 {
@@ -190,10 +182,9 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings) : wxPa
 
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
 
-    setFont(settings.fontFace, settings.fontSize);
-    _editor->SetZoom(settings.zoom);
-    _editor->SetWrapMode(settings.useWordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE);
-    showLineNumbers(settings.showLineNumbers);
+    // applySettings() sets the colours only along with a different font.
+    applyColours();
+    applySettings(settings);
 
     // The part of the padding above the line number margin is painted in the margin's colour, so the margin runs to
     // the top of the panel.
@@ -275,6 +266,24 @@ void EditorPanel::showDocument(const DocumentLoadResult& loaded)
     _editor->EmptyUndoBuffer();
     _editor->SetSavePoint();
     _editor->GotoPos(0);
+    _editor->SetEOLMode(getEOLMode(_document.lineEnding));
+}
+
+void EditorPanel::reloadDocument(const DocumentLoadResult& loaded)
+{
+    _document = loaded.document;
+
+    const TextChange change = DocumentManager::findChange(_getText(), loaded.text);
+    if(change.beforeEnd > change.start || change.afterEnd > change.start)
+    {
+        const std::string_view inserted =
+            std::string_view(loaded.text).substr(change.start, change.afterEnd - change.start);
+
+        // Scintilla records a target replace as one undo step.
+        _editor->SetTargetRange(static_cast<int>(change.start), static_cast<int>(change.beforeEnd));
+        _editor->ReplaceTargetRaw(inserted.data(), static_cast<int>(inserted.size()));
+    }
+    _editor->SetSavePoint();
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
 }
 
@@ -468,10 +477,36 @@ wxString EditorPanel::formatEncoding() const
     return "Windows-1252";
 }
 
-void EditorPanel::setFont(const wxString& faceName, int size)
+const EditorOverridesModel& EditorPanel::getOverrides() const
 {
-    _editor->StyleSetFont(wxSTC_STYLE_DEFAULT, buildFont(faceName, size));
-    applyColours();
+    return _overrides;
+}
+
+void EditorPanel::setOverrides(const EditorOverridesModel& overrides, const SettingsModel& settings)
+{
+    _overrides = overrides;
+    applySettings(settings);
+}
+
+void EditorPanel::applySettings(const SettingsModel& settings)
+{
+    const wxFont font = FontUtil::buildEditorFont(settings.fontFace, settings.fontSize);
+    if(font.GetFaceName() != _editor->StyleGetFaceName(wxSTC_STYLE_DEFAULT) ||
+       font.GetPointSize() != _editor->StyleGetSize(wxSTC_STYLE_DEFAULT))
+    {
+        _editor->StyleSetFont(wxSTC_STYLE_DEFAULT, font);
+
+        // Its StyleClearAll() copies the default style's font to the other styles.
+        applyColours();
+    }
+
+    const EditorSettingsModel resolved = SettingsManager::resolveEditorSettings(settings, _overrides);
+    const int wrapMode = resolved.useWordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE;
+    if(wrapMode != _editor->GetWrapMode())
+    {
+        _editor->SetWrapMode(wrapMode);
+    }
+    _setLineNumberWidth(resolved.showLineNumbers ? _getLineNumberWidth() : 0);
 }
 
 void EditorPanel::applyColours()
@@ -506,11 +541,6 @@ void EditorPanel::applyColours()
     Refresh();
 
     _updateLineNumberWidth();
-}
-
-void EditorPanel::showLineNumbers(bool showLineNumbers)
-{
-    _setLineNumberWidth(showLineNumbers ? _getLineNumberWidth() : 0);
 }
 
 // Room for the last line's number, and at least three digits so the margin doesn't grow while a short file is typed.
