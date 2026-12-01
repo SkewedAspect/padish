@@ -375,65 +375,6 @@ export function buildWin7SetupDisc(guest : Guest) : string
     return iso;
 }
 
-interface ToolDownload
-{
-    // The archive's name in the guest's C:\tools.
-    file : string;
-    url : string;
-    sha256 : string;
-}
-
-const WIN7_CMAKE : ToolDownload = {
-    file: 'cmake.zip',
-    url: 'https://github.com/Kitware/CMake/releases/download/v4.2.8/cmake-4.2.8-windows-x86_64.zip',
-    sha256: 'd33720a4e03114ae7c964c184e88f68a640be419f973bf4fb685f0900d1864ee',
-};
-
-const WIN7_TOOLS : ToolDownload[] = [
-    WIN7_CMAKE,
-    {
-        file: 'mingw64.tar.zst',
-        url: 'https://github.com/redpanda-cpp/mingw-lite/releases/download/16.2.0-r1/mingw64-msvcrt-16.2.0-r1.tar.zst',
-        sha256: '384dc4a6fa5b1c42f08d6683a226568fcb39ea0ff9783e70ff2863cb65b3d30f',
-    },
-    {
-        file: 'ninja.zip',
-        url: 'https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip',
-        sha256: '07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65',
-    },
-];
-
-export interface GuestFile
-{
-    file : string;
-    path : string;
-}
-
-// CMake 4.2.8 is the last release that runs on Windows 7. The guest can't be trusted to reach GitHub, so the archives
-// are downloaded here. PowerShell 2.0 can't unpack them, so cmake.exe also goes in on its own as unpack-cmake.exe.
-// Windows 7 doesn't trust the CAs GitHub uses now, so the Mac's root certificates go in as roots.pem for FetchContent.
-export function getWin7ProvisionFiles() : GuestFile[]
-{
-    const archives = WIN7_TOOLS.map((tool) => ({
-        file: tool.file,
-        path: getCachedDownload(tool.url, { sha256: tool.sha256 }),
-    }));
-
-    const unpacker = join(stateDir, 'cache', 'unpack-cmake.exe');
-    if(!existsSync(unpacker))
-    {
-        const cmakeZip = getCachedDownload(WIN7_CMAKE.url, { sha256: WIN7_CMAKE.sha256 });
-        execFileSync('sh', [ '-c', 'unzip -p "$1" "*/bin/cmake.exe" > "$2.part" && mv "$2.part" "$2"', 'sh',
-            cmakeZip, unpacker ]);
-    }
-
-    const roots = join(stateDir, 'cache', 'roots.pem');
-    writeFileSync(roots, execFileSync('security',
-        [ 'find-certificate', '-a', '-p', '/System/Library/Keychains/SystemRootCertificates.keychain' ]));
-
-    return [ { file: 'unpack-cmake.exe', path: unpacker }, { file: 'roots.pem', path: roots }, ...archives ];
-}
-
 export function removeSetupMedia(guest : Guest) : void
 {
     rmSync(join(stateDir, guest.name), { recursive: true, force: true });

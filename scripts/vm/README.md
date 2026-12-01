@@ -54,7 +54,7 @@ node scripts/vm/vm.ts <command> [args]
 | `snapshot <guest> list` | List snapshots |
 | `snapshot <guest> create <name>` | Take a snapshot |
 | `snapshot <guest> restore <name>` | Go back to a snapshot |
-| `provision <guest>` | Install padish's build tools |
+| `provision <guest>` | Install padish's build tools (ubuntu, win11, win10) |
 | `sync <guest>` | Replace `~/padish` in the guest with this working tree, minus ignored files |
 | `build <guest>` | `sync`, then configure, build and test in `~/padish-build` |
 | `ssh-config` | Print the path of the generated `ssh_config` |
@@ -63,10 +63,10 @@ node scripts/vm/vm.ts <command> [args]
 
 | Guest | OS | Arch | Speed | Access | SSH port | Toolchain |
 |-------|----|------|-------|--------|----------|-----------|
-| `ubuntu` | Ubuntu 26.04 | arm64 | native | SSH, bash | 2226 | distro GCC, plus the XP cross compiler |
+| `ubuntu` | Ubuntu 26.04 | arm64 | native | SSH, bash | 2226 | distro GCC, plus the Windows 7 and XP cross compilers |
 | `win11` | Windows 11 ARM | arm64 | native | SSH, PowerShell | 2211 | llvm-mingw (clang), CMake, Ninja |
 | `win10` | Windows 10 | x64 | emulated, slow | SSH, PowerShell | 2210 | llvm-mingw (clang), CMake, Ninja |
-| `win7` | Windows 7 SP1 | x64 | emulated | SSH, PowerShell | 2207 | mingw-lite GCC 16 (msvcrt), CMake 4.2.8, Ninja |
+| `win7` | Windows 7 SP1 | x64 | emulated | SSH, PowerShell | 2207 | none; test only |
 | `xp` | Windows XP SP3 | x86 (32-bit) | emulated | QEMU guest agent | none | none; test only |
 
 The SSH ports listen on 127.0.0.1 only. Each guest has a user `dev`. On Ubuntu `dev` logs in with the key only and has
@@ -77,11 +77,8 @@ once and kept in the Keychain (service `padish-vm`, account `dev`):
 security find-generic-password -s padish-vm -a dev -w
 ```
 
-`provision` on win11 and win10 downloads its tools in the guest and checks each against a pinned SHA-256. Windows 7
-can't reach GitHub reliably, so for win7 the tool archives are downloaded on the Mac and copied in, along with a lone
-`cmake.exe` that unpacks them, since PowerShell 2.0 can't. Windows 7 doesn't trust the CAs GitHub uses, so
-`provision` also adds the Mac's root certificates to the guest's trusted roots. CMake 4.2.8 is the last release that
-runs on Windows 7. Exact versions and URLs are in `provision/` and `media.ts`.
+`provision` on win11 and win10 downloads its tools in the guest and checks each against a pinned SHA-256. Exact
+versions and URLs are in `provision/`.
 
 ## Building in a guest
 
@@ -105,13 +102,22 @@ To use plain `ssh` or `scp`, point them at the generated config. Hosts are named
 ssh -F "$(node scripts/vm/vm.ts ssh-config)" padish-win11
 ```
 
-## Windows XP
+## Windows 7 and XP
 
-padish isn't built on XP. `provision ubuntu` installs mingw-lite's XP build of GCC in `/opt/mingw-xp`, with a CMake
-toolchain file at `/opt/mingw-xp/toolchain.cmake`. XP binaries are cross-compiled in the ubuntu guest and copied to XP
-to run. The XP guest has no SSH server, so `ssh`, `provision`, `sync` and `build` don't work on it. `exec`, `push` and
-`pull` go through the guest agent and copy one file per call; give the XP side as a full Windows path, and give
-`pull` a local file name.
+padish isn't built on Windows 7 or XP, so `provision`, `sync` and `build` don't work on win7 and xp. `provision ubuntu`
+installs two mingw-lite builds of GCC 16, each with a CMake toolchain file:
+
+| Target | Toolchain file | Compiler | `_WIN32_WINNT` |
+|--------|----------------|----------|----------------|
+| Windows 7 | `/opt/mingw-win7/toolchain.cmake` | x86_64, msvcrt | `0x0601` |
+| Windows XP | `/opt/mingw-xp/toolchain.cmake` | i686, msvcrt | `0x0501` |
+
+mingw-lite's headers default to the Windows 10 API level, so the toolchain files set `_WIN32_WINNT` to the target's.
+
+Binaries are cross-compiled in the ubuntu guest and copied to the test guest to run. `push` and `pull` go through the
+guest agent on both and copy one file per call: XP has no SSH server, and Windows 7's `sftp-server` never answers, so
+`scp` hangs there. Give the guest side as a full Windows path, and give `pull` a local file name. On win7, `ssh` runs
+programs; on XP, `exec` does.
 
 ```sh
 node scripts/vm/vm.ts sync ubuntu
@@ -124,13 +130,14 @@ node scripts/vm/vm.ts push xp xp-out/padishTests.exe 'C:\padish\padishTests.exe'
 node scripts/vm/vm.ts exec xp 'C:\padish\padishTests.exe'
 ```
 
-`padish-xp` and `xp-out` are example names. `C:\padish` exists on the XP guest from its install.
+`padish-xp` and `xp-out` are example names. `C:\padish` exists on both test guests from their install. For Windows 7,
+use `/opt/mingw-win7/toolchain.cmake`, then `push win7` and `ssh win7 'C:\padish\padishTests.exe'`.
 
 ## Files and state
 
 State lives outside the repo, in `~/Library/Application Support/padish-vm`:
 
-- `cache/`: downloads (the Ubuntu cloud image, UTM guest tools, Windows 7 updates and tools)
+- `cache/`: downloads (the Ubuntu cloud image, UTM guest tools, Windows 7 updates)
 - `<guest>/`: generated install discs. They contain the guest password, so `create` deletes them once the guest is
   installed, and `delete` removes any that are left.
 - `ssh_config` and `known_hosts`

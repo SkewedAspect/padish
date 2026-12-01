@@ -34,6 +34,12 @@ export type GuestInstall =
     | { kind : 'windows7' }
     | { kind : 'windowsXP' };
 
+export interface GuestBuild
+{
+    // Passed to CMake when the guest's default compiler isn't the one to build with.
+    compilers ?: { c : string; cxx : string };
+}
+
 export interface Guest
 {
     name : string;
@@ -57,8 +63,8 @@ export interface Guest
     access : GuestAccess;
     install : GuestInstall;
 
-    // Passed to CMake when the guest's default compiler isn't the one to build with.
-    compilers ?: { c : string; cxx : string };
+    // Guests without it don't build padish; they run what the ubuntu guest cross-compiles.
+    build ?: GuestBuild;
 }
 
 export const guests : Guest[] = [
@@ -80,6 +86,7 @@ export const guests : Guest[] = [
         rtcLocalTime: false,
         access: { kind: 'ssh', port: 2226, shell: 'bash', files: 'scp' },
         install: { kind: 'cloudImage' },
+        build: {},
     },
     {
         name: 'win11',
@@ -105,7 +112,7 @@ export const guests : Guest[] = [
             productKey: { generic: 'VK7JG-NPHTM-C97JM-9MPGT-3V66T' },
             pressKeyToBoot: true,
         },
-        compilers: { c: 'clang', cxx: 'clang++' },
+        build: { compilers: { c: 'clang', cxx: 'clang++' } },
     },
     {
         name: 'win10',
@@ -132,7 +139,7 @@ export const guests : Guest[] = [
             productKey: { keychainAccount: 'win10-product-key' },
             pressKeyToBoot: true,
         },
-        compilers: { c: 'clang', cxx: 'clang++' },
+        build: { compilers: { c: 'clang', cxx: 'clang++' } },
     },
     {
         name: 'win7',
@@ -153,7 +160,6 @@ export const guests : Guest[] = [
         rtcLocalTime: true,
         access: { kind: 'ssh', port: 2207, shell: 'powershell', files: 'agent' },
         install: { kind: 'windows7' },
-        compilers: { c: 'gcc', cxx: 'g++' },
     },
     {
         name: 'xp',

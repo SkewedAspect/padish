@@ -8,7 +8,7 @@ import { join, resolve, win32 } from 'node:path';
 
 // Models
 import type { AsValue } from './applescript.ts';
-import type { Guest, SSHAccess } from './guests.ts';
+import type { Guest, GuestBuild, SSHAccess } from './guests.ts';
 
 // Resource Access
 import * as utm from './utm.ts';
@@ -17,7 +17,7 @@ import * as utm from './utm.ts';
 import { asEnum, asFile } from './applescript.ts';
 import { findGuest, guests } from './guests.ts';
 import { buildUbuntuSeed, buildWin7SetupDisc, buildWindowsSetupDisc, buildXPInstallISO, getUbuntuImage,
-    getWin7ProvisionFiles, loadLocalConfig, removeSetupMedia, sshKey, stateDir } from './media.ts';
+    loadLocalConfig, removeSetupMedia, sshKey, stateDir } from './media.ts';
 
 const usage = `Usage: node scripts/vm/vm.ts <command> [args]
 
@@ -32,7 +32,7 @@ const usage = `Usage: node scripts/vm/vm.ts <command> [args]
   screenshot <guest> [file.png]     Save the guest's display
   keys <guest> <text>               Type text into the guest; "\\n" is Return
   snapshot <guest> list|create <name>|restore <name>
-  provision <guest>                 Install padish's build tools
+  provision <guest>                 Install padish's build tools (ubuntu, win11, win10)
   sync <guest>                      Replace ~/padish in the guest with this working tree (minus ignored files)
   build <guest>                     sync, then configure, build and test in ~/padish-build
   ssh-config                        Print the ssh_config path, for: ssh -F <path> padish-win11
@@ -55,6 +55,16 @@ function getSSHAccess(guest : Guest) : SSHAccess
     }
 
     return guest.access;
+}
+
+function getBuildSettings(guest : Guest) : GuestBuild
+{
+    if(!guest.build)
+    {
+        throw new Error(`${ guest.name } doesn't build padish; cross-compile in ubuntu and push the result to it`);
+    }
+
+    return guest.build;
 }
 
 function writeSSHConfig() : void
@@ -284,22 +294,13 @@ function pull(guest : Guest, remote : string, local : string) : number
 
 function provision(guest : Guest) : number
 {
+    getBuildSettings(guest);
     const access = getSSHAccess(guest);
     const here = import.meta.dirname;
     if(access.shell === 'bash')
     {
         const copied = push(guest, join(here, 'provision', 'ubuntu.sh'), 'padish-provision.sh');
         return copied || ssh(guest, [ 'bash', 'padish-provision.sh' ]);
-    }
-
-    if(guest.install.kind === 'windows7')
-    {
-        const made = ssh(guest, [ 'New-Item -ItemType Directory -Force C:\\tools | Out-Null' ]);
-        const copied = made || getWin7ProvisionFiles().reduce((failed, tool) =>
-            failed || push(guest, tool.path, `C:\\tools\\${ tool.file }`), 0);
-        const script = copied || push(guest, join(here, 'provision', 'win7.ps1'), 'padish-provision.ps1');
-        return script || ssh(guest, [ 'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass',
-            '-File', 'padish-provision.ps1' ]);
     }
 
     const arch = guest.architecture === 'aarch64' ? 'arm64' : 'x64';
@@ -320,6 +321,7 @@ function buildPowerShellScript(body : string) : string
 // tar keeps the Mac's modification times, so an unchanged file doesn't make ninja rebuild in the guest.
 function sync(guest : Guest) : number
 {
+    getBuildSettings(guest);
     const access = getSSHAccess(guest);
     const listed = execFileSync('git', [ 'ls-files', '-z', '--cached', '--others', '--exclude-standard' ],
         { cwd: repoRoot, encoding: 'utf8' }).split('\0');
@@ -342,12 +344,13 @@ function sync(guest : Guest) : number
 
 function build(guest : Guest) : number
 {
+    const settings = getBuildSettings(guest);
     const access = getSSHAccess(guest);
     const synced = sync(guest);
     if(synced !== 0) { return synced; }
 
-    const compilers = guest.compilers
-        ? ` -DCMAKE_C_COMPILER=${ guest.compilers.c } -DCMAKE_CXX_COMPILER=${ guest.compilers.cxx }`
+    const compilers = settings.compilers
+        ? ` -DCMAKE_C_COMPILER=${ settings.compilers.c } -DCMAKE_CXX_COMPILER=${ settings.compilers.cxx }`
         : '';
     const steps = [
         `cmake -S padish -B padish-build -G Ninja -DCMAKE_BUILD_TYPE=Release${ compilers }`,
