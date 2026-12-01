@@ -22,6 +22,7 @@ wxBitmap drawTab(wxAuiNotebook* notebook, size_t index)
 {
     wxAuiTabArt* art = notebook->GetArtProvider();
 
+#if wxCHECK_VERSION(3, 3, 0)
     wxAuiTabContainerButton closeButton;
     closeButton.id = wxAUI_BUTTON_CLOSE;
     closeButton.curState = wxAUI_BUTTON_STATE_NORMAL;
@@ -45,6 +46,32 @@ wxBitmap drawTab(wxAuiNotebook* notebook, size_t index)
         art->DrawBackground(dc, notebook, rect);
         art->DrawPageTab(dc, notebook, page, rect);
     }
+#else
+    // wxWidgets 3.2's tab art takes the close button's state instead of reading the page's buttons, and reports where
+    // it drew through the out parameters.
+    wxAuiNotebookPage page;
+    page.caption = notebook->GetPageText(index);
+    page.active = true;
+
+    wxClientDC measuringDC(notebook);
+    int extent = 0;
+    const wxSize tabSize =
+        art->GetTabSize(measuringDC, notebook, page.caption, page.bitmap, true, wxAUI_BUTTON_STATE_NORMAL, &extent);
+
+    const wxRect rect(0, 0, tabSize.GetWidth(), std::max(tabSize.GetHeight(), notebook->GetTabCtrlHeight()));
+
+    // 3.2 has no CreateWithLogicalSize(). With the content scale factor, which is 1 on Windows, where logical pixels
+    // are physical ones, the DIP size is the logical size.
+    wxBitmap image;
+    image.CreateWithDIPSize(rect.GetSize(), notebook->GetContentScaleFactor());
+    {
+        wxMemoryDC dc(image);
+        art->DrawBackground(dc, notebook, rect);
+        wxRect tabRect;
+        wxRect buttonRect;
+        art->DrawTab(dc, notebook, page, rect, wxAUI_BUTTON_STATE_NORMAL, &tabRect, &buttonRect, &extent);
+    }
+#endif
     return image;
 }
 

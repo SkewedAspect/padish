@@ -80,6 +80,7 @@ add_executable(padish WIN32 MACOSX_BUNDLE
     src/clients/editorPanel.cpp
     src/clients/findDialog.cpp
     src/clients/fontDialog.cpp
+    src/clients/nativeTabArt.cpp
     src/clients/sessionKeeper.cpp
     src/clients/settingsWindow.cpp
     src/clients/tabGhostFrame.cpp

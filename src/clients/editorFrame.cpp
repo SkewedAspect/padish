@@ -27,6 +27,7 @@
 #include "clients/appIcon.h"
 #include "clients/editorFrame.h"
 #include "clients/fontDialog.h"
+#include "clients/nativeTabArt.h"
 
 // Managers
 #include "managers/document.h"
@@ -325,6 +326,10 @@ void EditorFrame::_buildNotebook()
         style |= static_cast<unsigned int>(option);
     }
     _notebook = new wxAuiNotebook(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, static_cast<long>(style));
+
+#if !wxCHECK_VERSION(3, 3, 0)
+    _notebook->SetArtProvider(new NativeTabArt);
+#endif
 
     auto* sizer = new wxBoxSizer(wxVERTICAL);
     sizer->Add(_notebook, wxSizerFlags(1).Expand());

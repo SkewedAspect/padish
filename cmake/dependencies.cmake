@@ -33,9 +33,20 @@ set(wxUSE_WEBVIEW OFF CACHE BOOL "")
 set(wxUSE_XML OFF CACHE BOOL "")
 set(wxUSE_XRC OFF CACHE BOOL "")
 
+# wxWidgets 3.3 needs Windows 7. 3.2 still runs on XP, and padish checks wxCHECK_VERSION before using anything newer.
+option(PADISH_WX_3_2 "Build against wxWidgets 3.2, for Windows XP" OFF)
+
+if(PADISH_WX_3_2)
+    set(PADISH_WX_URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.2.12/wxWidgets-3.2.12.tar.bz2)
+    set(PADISH_WX_SHA256 a62719bb5e1dcc41c1a6fc1eecd499c7ee8521f70402c7b1bb3342a1e16344e0)
+else()
+    set(PADISH_WX_URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.3.4/wxWidgets-3.3.4.tar.bz2)
+    set(PADISH_WX_SHA256 815c16cafa4fcbfcf25c5c0a3418309c62257b8a3b6f91d85a1367a134f98c98)
+endif()
+
 FetchContent_Declare(wxWidgets
-    URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.3.4/wxWidgets-3.3.4.tar.bz2
-    URL_HASH SHA256=815c16cafa4fcbfcf25c5c0a3418309c62257b8a3b6f91d85a1367a134f98c98
+    URL ${PADISH_WX_URL}
+    URL_HASH SHA256=${PADISH_WX_SHA256}
     SYSTEM
     EXCLUDE_FROM_ALL
 )
@@ -74,8 +85,11 @@ FetchContent_Declare(pcre2
 
 FetchContent_MakeAvailable(wxWidgets doctest pcre2)
 
-# wxWidgets' copy of Lexilla calls atoi() in lexlib/OptionSet.h without including <cstdlib>, and the libc++ in
-# Clang 23 no longer pulls it in through other headers. Lexilla fixed this upstream in #391.
-target_compile_options(wxlexilla PRIVATE -include cstdlib)
+# wxWidgets 3.3's copy of Lexilla calls atoi() in lexlib/OptionSet.h without including <cstdlib>, and the libc++ in
+# Clang 23 no longer pulls it in through other headers. Lexilla fixed this upstream in #391. 3.2 builds its lexers
+# into wxscintilla and has no wxlexilla target.
+if(TARGET wxlexilla)
+    target_compile_options(wxlexilla PRIVATE -include cstdlib)
+endif()
 
 #-----------------------------------------------------------------------------------------------------------------------
