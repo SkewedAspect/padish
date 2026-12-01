@@ -1,0 +1,20 @@
+#cloud-config
+#-----------------------------------------------------------------------------------------------------------------------
+# padish Ubuntu guest
+#-----------------------------------------------------------------------------------------------------------------------
+
+users:
+  - name: dev
+    groups: [ sudo ]
+    shell: /bin/bash
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+      - {{SSH_KEY}}
+ssh_pwauth: false
+package_update: true
+packages:
+  - qemu-guest-agent
+runcmd:
+  - [ systemctl, enable, --now, qemu-guest-agent ]
+
+#-----------------------------------------------------------------------------------------------------------------------
