@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 #include <wx/aui/auibook.h>
 #include <wx/frame.h>
@@ -17,6 +18,7 @@
 
 // Models
 #include "models/find.h"
+#include "models/session.h"
 #include "models/settings.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -24,12 +26,28 @@
 // Sent to every top-level window after the settings change. The new settings are in wxConfig::Get().
 wxDECLARE_EVENT(EVT_SETTINGS_CHANGED, wxCommandEvent);
 
+// Sent up to the app when what the session holds changes: EVT_SAVE_SESSION_SOON has it saved within a few seconds, and
+// EVT_SAVE_SESSION at once.
+wxDECLARE_EVENT(EVT_SAVE_SESSION, wxCommandEvent);
+wxDECLARE_EVENT(EVT_SAVE_SESSION_SOON, wxCommandEvent);
+
 // A window holding one or more documents in tabs. It always has at least one tab: closing the last one closes it.
 class EditorFrame : public wxFrame
 {
 public:
     // A window holding the given tab, dragged out of another window, or one new tab when there's none.
     explicit EditorFrame(EditorPanel* movedPanel = nullptr);
+
+    // A window from the session, with its size, position and status bar but no tabs yet. restoreTab() adds them, and
+    // showRestoredTab() finishes it.
+    explicit EditorFrame(const SessionWindowModel& window);
+
+    void restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
+                    const std::optional<std::string>& unsavedText);
+    void showRestoredTab(int tabID);
+
+    SessionWindowModel buildSessionWindow() const;
+    std::vector<EditorPanel*> listPanels() const;
 
     // Opens the file in the current tab when it holds an untitled, unedited document, and in a new tab otherwise.
     // Returns false when it couldn't, after saying why.
@@ -52,6 +70,7 @@ private:
     // What this window sets for itself from the View menu. Empty means it follows the settings.
     std::optional<bool> _showStatusBar;
 
+    void _buildWindow();
     void _buildNotebook();
     void _buildMenuBar();
     void _buildStatusBar(const SettingsModel& settings);
@@ -60,7 +79,6 @@ private:
     EditorPanel* _getActivePanel() const;
     EditorPanel* _findPanel(const wxObject* editor) const;
     EditorPanel* _findModifiedPanel() const;
-    std::vector<EditorPanel*> _listPanels() const;
     void _showPanel(EditorPanel* panel);
 
     void _closePanel(EditorPanel* panel);
@@ -90,6 +108,7 @@ private:
     void _updatePosition();
     void _updateDocumentStatus();
     void _onActivePanelChanged();
+    void _sendSessionEvent(wxEventType type);
 
     static EditorPanel* _showOpenDocument(const wxString& path);
     bool _showLoadProblem(const wxString& path, const DocumentLoadResult& loaded);

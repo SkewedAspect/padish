@@ -6,9 +6,12 @@
 #include <cerrno>
 #include <climits>
 #include <cstddef>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <utility>
+#include <wx/dir.h>
 #include <wx/file.h>
+#include <wx/filefn.h>
 #include <wx/filename.h>
 #include <wx/log.h>
 
@@ -100,7 +103,7 @@ FileLoadResult FileResourceAccess::load(const wxString& path)
     return { std::move(bytes), std::nullopt };
 }
 
-FileSaveResult FileResourceAccess::save(const wxString& path, const std::string& bytes)
+FileSaveResult FileResourceAccess::save(const wxString& path, std::string_view bytes)
 {
     // Declared first so it outlives the wxTempFile, whose destructor can log too.
     const wxLogNull noLog;
@@ -165,6 +168,55 @@ bool FileResourceAccess::isSameFile(const wxString& first, const wxString& secon
         return false;
     }
     return firstInfo.st_dev == secondInfo.st_dev && firstInfo.st_ino == secondInfo.st_ino;
+}
+
+bool FileResourceAccess::createFolder(const wxString& path)
+{
+    const wxLogNull noLog;
+    return wxFileName::Mkdir(path, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+}
+
+std::vector<wxString> FileResourceAccess::listFiles(const wxString& folder)
+{
+    const wxLogNull noLog;
+
+    std::vector<wxString> names;
+    if(!wxDir::Exists(folder))
+    {
+        return names;
+    }
+    const wxDir dir(folder);
+    wxString name;
+    for(bool found = dir.GetFirst(&name, wxEmptyString, wxDIR_FILES | wxDIR_HIDDEN); found; found = dir.GetNext(&name))
+    {
+        names.push_back(name);
+    }
+    return names;
+}
+
+bool FileResourceAccess::deleteFile(const wxString& path)
+{
+    const wxLogNull noLog;
+    return wxRemoveFile(path);
+}
+
+// flock() rather than wxSingleInstanceChecker, which on macOS and Linux treats a lock file left by a crash as held
+// whenever its process ID belongs to a running process. After a restart that can be any program. The system releases
+// a flock() lock when its process ends, so a crash leaves nothing behind.
+std::unique_ptr<wxFile> FileResourceAccess::lockFile(const wxString& path)
+{
+    const wxLogNull noLog;
+
+    auto file = std::make_unique<wxFile>();
+    if(!file->Open(path, wxFile::write_append))
+    {
+        return nullptr;
+    }
+    if(flock(file->fd(), LOCK_EX | LOCK_NB) != 0)
+    {
+        return nullptr;
+    }
+    return file;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

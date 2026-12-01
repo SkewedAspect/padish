@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <initializer_list>
+#include <map>
 #include <string>
 #include <vector>
 #include <wx/app.h>
@@ -123,11 +124,71 @@ std::vector<wxString> formatRecentFileLabels(const std::vector<wxString>& paths)
     }
     return labels;
 }
+
+// wxWidgets 3.3 renamed GeometrySerializer to GeometryStore, deprecating the old name, and padish also builds with 3.2.
+#if wxCHECK_VERSION(3, 3, 0)
+using GeometryStoreBase = wxTopLevelWindow::GeometryStore;
+#else
+using GeometryStoreBase = wxTopLevelWindow::GeometrySerializer;
+#endif
+
+// A window's size, position and state, as the fields wxWidgets saves on this platform.
+class GeometryRecord : public GeometryStoreBase
+{
+public:
+    explicit GeometryRecord(std::map<wxString, int>* fields) : _fields(fields) { }
+
+#if wxCHECK_VERSION(3, 3, 0)
+    bool SaveValue(const wxString& name, int value) override
+    {
+        return _save(name, value);
+    }
+
+    bool RestoreValue(const wxString& name, int* value) const override
+    {
+        return _restore(name, value);
+    }
+#else
+    bool SaveField(const wxString& name, int value) const override
+    {
+        return _save(name, value);
+    }
+
+    bool RestoreField(const wxString& name, int* value) override
+    {
+        return _restore(name, value);
+    }
+#endif
+
+private:
+    std::map<wxString, int>* _fields;
+
+    bool _save(const wxString& name, int value) const
+    {
+        (*_fields)[name] = value;
+        return true;
+    }
+
+    bool _restore(const wxString& name, int* value) const
+    {
+        const auto field = _fields->find(name);
+        if(field == _fields->end())
+        {
+            return false;
+        }
+        *value = field->second;
+        return true;
+    }
+};
 }
 
 // The event type's initializer, wxNewEventType(), only increments a counter.
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 wxDEFINE_EVENT(EVT_SETTINGS_CHANGED, wxCommandEvent);
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+wxDEFINE_EVENT(EVT_SAVE_SESSION, wxCommandEvent);
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+wxDEFINE_EVENT(EVT_SAVE_SESSION_SOON, wxCommandEvent);
 
 //----------------------------------------------------------------------------------------------------------------------
 // Construction
@@ -135,6 +196,32 @@ wxDEFINE_EVENT(EVT_SETTINGS_CHANGED, wxCommandEvent);
 
 EditorFrame::EditorFrame(EditorPanel* movedPanel)
     : wxFrame(nullptr, wxID_ANY, "Padish", wxDefaultPosition, wxSize(800, 600))
+{
+    _buildWindow();
+    if(movedPanel == nullptr)
+    {
+        _addPanel();
+        return;
+    }
+    _addMovedPanel(movedPanel);
+}
+
+EditorFrame::EditorFrame(const SessionWindowModel& window)
+    : wxFrame(nullptr, wxID_ANY, "Padish", wxDefaultPosition, wxSize(800, 600)),
+      _showStatusBar(window.showStatusBar)
+{
+    _buildWindow();
+
+    // wxWidgets leaves a window where it is when the saved position is on no display.
+    std::map<wxString, int> geometry = window.geometry;
+
+    // wxWidgets 3.2 takes the record by non-const reference.
+    // NOLINTNEXTLINE(misc-const-correctness)
+    GeometryRecord record(&geometry);
+    RestoreToGeometry(record);
+}
+
+void EditorFrame::_buildWindow()
 {
     SetIcons(AppIcon::load());
 
@@ -164,7 +251,7 @@ EditorFrame::EditorFrame(EditorPanel* movedPanel)
     Bind(wxEVT_SYS_COLOUR_CHANGED,
          [this](wxSysColourChangedEvent& event)
          {
-             for(EditorPanel* panel : _listPanels())
+             for(EditorPanel* panel : listPanels())
              {
                  panel->applyColours();
              }
@@ -193,18 +280,27 @@ EditorFrame::EditorFrame(EditorPanel* movedPanel)
             _updateTabLabel(panel);
         }
         _updateTitle();
+
+        // Saving, or changing a saved document, decides whether the session needs its text. Scintilla reports leaving
+        // the save point in the middle of an insert, before the text is in place, so the session waits until it's done.
+        CallAfter([this] { _sendSessionEvent(EVT_SAVE_SESSION); });
     };
     Bind(wxEVT_STC_SAVEPOINTREACHED, onSavePoint);
     Bind(wxEVT_STC_SAVEPOINTLEFT, onSavePoint);
-    Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent&) { _updatePosition(); });
-    Bind(EVT_DOCUMENT_SAVED_AS, [](wxCommandEvent& event) { _addRecentFile(event.GetString()); });
+    Bind(wxEVT_STC_UPDATEUI,
+         [this](wxStyledTextEvent& event)
+         {
+             _updatePosition();
 
-    if(movedPanel == nullptr)
-    {
-        _addPanel();
-        return;
-    }
-    _addMovedPanel(movedPanel);
+             // The event's flags say what changed, and Scintilla also sets this one when it restyles the text. They're
+             // signed ints, so they're compared as unsigned bits.
+             const auto updated = static_cast<unsigned int>(event.GetUpdated());
+             if((updated & static_cast<unsigned int>(wxSTC_UPDATE_CONTENT)) != 0)
+             {
+                 _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+             }
+         });
+    Bind(EVT_DOCUMENT_SAVED_AS, [](wxCommandEvent& event) { _addRecentFile(event.GetString()); });
 }
 
 void EditorFrame::_buildNotebook()
@@ -549,6 +645,49 @@ void EditorFrame::_buildStatusBar(const SettingsModel& settings)
 }
 
 //----------------------------------------------------------------------------------------------------------------------
+// Session
+//----------------------------------------------------------------------------------------------------------------------
+
+void EditorFrame::restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
+                             const std::optional<std::string>& unsavedText)
+{
+    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+
+    // The notebook deletes its pages.
+    auto* panel = new EditorPanel(_notebook, settings, tab.tabID);
+    _notebook->AddPage(panel, panel->getDisplayName(), false);
+    panel->restoreTab(tab, saved, unsavedText, settings);
+    _updateTabLabel(panel);
+}
+
+// Shows the first tab when none has the ID.
+void EditorFrame::showRestoredTab(int tabID)
+{
+    const std::vector<EditorPanel*> panels = listPanels();
+    const auto isShown = [tabID](const EditorPanel* panel)
+    {
+        return panel->getTabID() == tabID;
+    };
+    const auto shown = std::find_if(panels.begin(), panels.end(), isShown);
+    _showPanel(shown != panels.end() ? *shown : panels.front());
+    _updateTabBarHeight();
+}
+
+SessionWindowModel EditorFrame::buildSessionWindow() const
+{
+    SessionWindowModel window;
+    GeometryRecord record(&window.geometry);
+    SaveGeometry(record);
+    window.showStatusBar = _showStatusBar;
+    for(const EditorPanel* panel : listPanels())
+    {
+        window.tabs.push_back(panel->buildSessionTab());
+    }
+    window.activeTabID = _getActivePanel()->getTabID();
+    return window;
+}
+
+//----------------------------------------------------------------------------------------------------------------------
 // Tabs
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -570,7 +709,7 @@ EditorPanel* EditorFrame::_getActivePanel() const
 
 EditorPanel* EditorFrame::_findPanel(const wxObject* editor) const
 {
-    for(EditorPanel* panel : _listPanels())
+    for(EditorPanel* panel : listPanels())
     {
         if(panel->getEditor() == editor)
         {
@@ -582,7 +721,7 @@ EditorPanel* EditorFrame::_findPanel(const wxObject* editor) const
 
 EditorPanel* EditorFrame::_findModifiedPanel() const
 {
-    for(EditorPanel* panel : _listPanels())
+    for(EditorPanel* panel : listPanels())
     {
         if(panel->getEditor()->GetModify())
         {
@@ -592,7 +731,7 @@ EditorPanel* EditorFrame::_findModifiedPanel() const
     return nullptr;
 }
 
-std::vector<EditorPanel*> EditorFrame::_listPanels() const
+std::vector<EditorPanel*> EditorFrame::listPanels() const
 {
     std::vector<EditorPanel*> panels;
     panels.reserve(_notebook->GetPageCount());
@@ -626,14 +765,19 @@ void EditorFrame::_closePanel(EditorPanel* panel)
         return;
     }
 
+    // Closing the last tab closes the window. The session stops holding the tab's text as soon as it's gone, so text
+    // the user chose not to save doesn't come back.
     if(_notebook->GetPageCount() == 1)
     {
         Destroy();
-        return;
     }
-    _notebook->DeletePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
-    _updateTabBarHeight();
-    _onActivePanelChanged();
+    else
+    {
+        _notebook->DeletePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
+        _updateTabBarHeight();
+        _onActivePanelChanged();
+    }
+    _sendSessionEvent(EVT_SAVE_SESSION);
 }
 
 // Asks about each tab with unsaved changes, showing it first. A tab answered Save or Don't Save closes at once, so
@@ -684,6 +828,8 @@ void EditorFrame::_onTabDragStarted(int page)
 // The notebook moves a tab dropped on another window's tab bar itself, before this runs.
 void EditorFrame::_onTabDragDone()
 {
+    _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+
     EditorPanel* panel = _draggedPanel;
     _draggedPanel = nullptr;
     _closeTabGhost();
@@ -828,7 +974,7 @@ EditorPanel* EditorFrame::_showOpenDocument(const wxString& path)
         {
             continue;
         }
-        for(EditorPanel* panel : frame->_listPanels())
+        for(EditorPanel* panel : frame->listPanels())
         {
             const wxString& openPath = panel->getDocument().path;
             if(!openPath.empty() && DocumentManager::isSameFile(openPath, path))
@@ -886,14 +1032,25 @@ void EditorFrame::_onOpen()
     }
 }
 
+// A close that can't be vetoed comes from quitting, which has already saved the session with this window in it.
 void EditorFrame::_onClose(wxCloseEvent& event)
 {
-    if(event.CanVeto() && !_confirmClosePanels())
+    if(!event.CanVeto())
     {
-        event.Veto();
+        Destroy();
         return;
     }
-    Destroy();
+    if(_confirmClosePanels())
+    {
+        Destroy();
+    }
+    else
+    {
+        event.Veto();
+    }
+
+    // Tabs answered Save or Don't Save have closed even when a later one was cancelled.
+    _sendSessionEvent(EVT_SAVE_SESSION);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -1093,7 +1250,7 @@ void EditorFrame::_applySettings(const SettingsModel& settings)
 {
     _updateStatusBar(settings);
     _updateTabBarHeight();
-    for(EditorPanel* panel : _listPanels())
+    for(EditorPanel* panel : listPanels())
     {
         panel->applySettings(settings);
     }
@@ -1196,6 +1353,14 @@ void EditorFrame::_onActivePanelChanged()
     _updatePosition();
     _updateDocumentStatus();
     panel->getEditor()->SetFocus();
+    _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+}
+
+void EditorFrame::_sendSessionEvent(wxEventType type)
+{
+    wxCommandEvent event(type);
+    event.SetEventObject(this);
+    ProcessWindowEvent(event);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

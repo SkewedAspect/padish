@@ -140,6 +140,8 @@ private:
     wxFileDataObject* _files;
     wxTextDataObject* _text;
 };
+
+int nextTabID = 1;
 }
 
 // The event type's initializer, wxNewEventType(), only increments a counter.
@@ -150,8 +152,12 @@ wxDEFINE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 // Construction
 //----------------------------------------------------------------------------------------------------------------------
 
-EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings) : wxPanel(parent, wxID_ANY)
+EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, std::optional<int> tabID)
+    : wxPanel(parent, wxID_ANY),
+      _tabID(tabID.value_or(nextTabID))
 {
+    startTabIDsAbove(_tabID);
+
     // wxWidgets gives controls a theme border by default, which GTK draws as a dark frame around the text.
     _editor = new wxStyledTextCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
 
@@ -226,6 +232,16 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings) : wxPa
                   });
 }
 
+void EditorPanel::startTabIDsAbove(int tabID)
+{
+    nextTabID = std::max(nextTabID, tabID + 1);
+}
+
+int EditorPanel::getTabID() const
+{
+    return _tabID;
+}
+
 wxStyledTextCtrl* EditorPanel::getEditor() const
 {
     return _editor;
@@ -272,25 +288,72 @@ void EditorPanel::showDocument(const DocumentLoadResult& loaded)
 void EditorPanel::reloadDocument(const DocumentLoadResult& loaded)
 {
     _document = loaded.document;
-
-    const TextChange change = DocumentManager::findChange(_getText(), loaded.text);
-    if(change.beforeEnd > change.start || change.afterEnd > change.start)
-    {
-        const std::string_view inserted =
-            std::string_view(loaded.text).substr(change.start, change.afterEnd - change.start);
-
-        // Scintilla records a target replace as one undo step.
-        _editor->SetTargetRange(static_cast<int>(change.start), static_cast<int>(change.beforeEnd));
-        _editor->ReplaceTargetRaw(inserted.data(), static_cast<int>(inserted.size()));
-    }
+    _replaceChangedText(loaded.text);
     _editor->SetSavePoint();
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
 }
 
-std::string_view EditorPanel::_getText() const
+// Replaces only the part of the text that differs, as one undo step.
+void EditorPanel::_replaceChangedText(std::string_view text)
+{
+    const TextChange change = DocumentManager::findChange(getText(), text);
+    if(change.beforeEnd == change.start && change.afterEnd == change.start)
+    {
+        return;
+    }
+
+    // Scintilla records a target replace as one undo step.
+    const std::string_view inserted = text.substr(change.start, change.afterEnd - change.start);
+    _editor->SetTargetRange(static_cast<int>(change.start), static_cast<int>(change.beforeEnd));
+    _editor->ReplaceTargetRaw(inserted.data(), static_cast<int>(inserted.size()));
+}
+
+std::string_view EditorPanel::getText() const
 {
     // GetCharacterPointer() reads Scintilla's buffer in place, where GetTextRaw() would copy it once more first.
     return { _editor->GetCharacterPointer(), static_cast<std::size_t>(_editor->GetLength()) };
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Session
+//----------------------------------------------------------------------------------------------------------------------
+
+SessionTabModel EditorPanel::buildSessionTab() const
+{
+    SessionTabModel tab;
+    tab.tabID = _tabID;
+    tab.path = _document.path;
+    tab.anchor = static_cast<std::size_t>(_editor->GetAnchor());
+    tab.caret = static_cast<std::size_t>(_editor->GetCurrentPos());
+    tab.firstVisibleLine = static_cast<std::size_t>(_editor->DocLineFromVisible(_editor->GetFirstVisibleLine()));
+    tab.zoom = _editor->GetZoom();
+    tab.overrides = _overrides;
+    if(_editor->GetModify())
+    {
+        tab.unsaved = UnsavedDocumentModel{ _document.encoding, _document.lineEnding };
+    }
+    return tab;
+}
+
+void EditorPanel::restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
+                             const std::optional<std::string>& unsavedText, const SettingsModel& settings)
+{
+    showDocument(saved);
+    if(tab.unsaved && unsavedText)
+    {
+        _document.encoding = tab.unsaved->encoding;
+        _document.lineEnding = tab.unsaved->lineEnding;
+        _editor->SetEOLMode(getEOLMode(_document.lineEnding));
+        _replaceChangedText(*unsavedText);
+    }
+
+    // Wrapping and zoom change how many lines fit above the first visible one, so they come first. Selecting scrolls
+    // to the caret, so the scroll position comes last. Until Scintilla has wrapped the lines above, each is one line on
+    // screen, and it keeps the same line at the top as it wraps them.
+    setOverrides(tab.overrides, settings);
+    _editor->SetZoom(tab.zoom);
+    _editor->SetSelection(static_cast<int>(tab.anchor), static_cast<int>(tab.caret));
+    _editor->SetFirstVisibleLine(_editor->VisibleFromDocLine(static_cast<int>(tab.firstVisibleLine)));
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -322,7 +385,7 @@ bool EditorPanel::_saveTo(const wxString& path)
     DocumentModel document = _document;
     document.path = path;
 
-    DocumentSaveResult saved = DocumentManager::save(document, std::string(_getText()));
+    DocumentSaveResult saved = DocumentManager::save(document, std::string(getText()));
     if(saved.unencodable)
     {
         if(!_confirmSaveAsUTF8(*saved.unencodable))
@@ -330,7 +393,7 @@ bool EditorPanel::_saveTo(const wxString& path)
             return false;
         }
         document.encoding = Encoding::UTF8;
-        saved = DocumentManager::save(document, std::string(_getText()));
+        saved = DocumentManager::save(document, std::string(getText()));
     }
 
     if(saved.systemErrorCode)
@@ -399,9 +462,8 @@ SearchResult EditorPanel::find(const FindOptions& options, FindDirection directi
 {
     const SearchResult result =
         direction == FindDirection::NEXT
-            ? DocumentManager::findNext(_getText(), static_cast<std::size_t>(_editor->GetSelectionEnd()), options)
-            : DocumentManager::findPrevious(_getText(), static_cast<std::size_t>(_editor->GetSelectionStart()),
-                                            options);
+            ? DocumentManager::findNext(getText(), static_cast<std::size_t>(_editor->GetSelectionEnd()), options)
+            : DocumentManager::findPrevious(getText(), static_cast<std::size_t>(_editor->GetSelectionStart()), options);
     if(result.status == SearchStatus::FOUND)
     {
         _select(result.match.start, result.match.end);
@@ -413,7 +475,7 @@ SearchResult EditorPanel::replace(const FindOptions& options)
 {
     const auto start = static_cast<std::size_t>(_editor->GetSelectionStart());
     const auto end = static_cast<std::size_t>(_editor->GetSelectionEnd());
-    const ReplaceResult result = DocumentManager::findReplacement(_getText(), start, end, options);
+    const ReplaceResult result = DocumentManager::findReplacement(getText(), start, end, options);
     if(result.status == SearchStatus::INVALID_PATTERN || result.status == SearchStatus::TOO_COMPLEX)
     {
         return { result.status, {}, result.patternError };
@@ -431,7 +493,7 @@ SearchResult EditorPanel::replace(const FindOptions& options)
 
 SearchResult EditorPanel::replaceAll(const FindOptions& options)
 {
-    const ReplaceResult result = DocumentManager::listReplacements(_getText(), options);
+    const ReplaceResult result = DocumentManager::listReplacements(getText(), options);
 
     // From the last match back, so the offsets of the ones still to replace stay right.
     _editor->BeginUndoAction();

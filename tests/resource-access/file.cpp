@@ -4,12 +4,17 @@
 // Permissions and symlinks are set up with POSIX calls, so these tests run on macOS and Linux only.
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
 #include <cerrno>
 #include <doctest/doctest.h>
+#include <memory>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vector>
 #include <wx/dir.h>
+#include <wx/file.h>
+#include <wx/filename.h>
 
 // Resource Access
 #include "resource-access/file.h"
@@ -241,6 +246,66 @@ TEST_CASE("isSameFile tells files apart, and matches a missing file only by its 
     CHECK_FALSE(FileResourceAccess::isSameFile(folder.getPath("first.txt"), folder.getPath("second.txt")));
     CHECK_FALSE(FileResourceAccess::isSameFile(folder.getPath("first.txt"), folder.getPath("missing.txt")));
     CHECK(FileResourceAccess::isSameFile(folder.getPath("missing.txt"), folder.getPath("missing.txt")));
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Folders
+//----------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("createFolder creates the folders above it, and accepts a folder that exists")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("one/two");
+
+    CHECK(FileResourceAccess::createFolder(path));
+    CHECK(wxDir::Exists(path));
+    CHECK(FileResourceAccess::createFolder(path));
+}
+
+TEST_CASE("listFiles names the files in a folder, hidden ones included, but not its folders")
+{
+    const TemporaryFolder folder;
+    createFile(folder.getPath("first.txt"), "one");
+    createFile(folder.getPath(".hidden"), "two");
+    mkdir(folder.getPath("folder").fn_str(), 0755);
+
+    std::vector<wxString> names = FileResourceAccess::listFiles(folder.getRootPath());
+    std::sort(names.begin(), names.end());
+    CHECK(names == std::vector<wxString>{ ".hidden", "first.txt" });
+    CHECK(FileResourceAccess::listFiles(folder.getPath("missing")).empty());
+}
+
+TEST_CASE("deleteFile removes a file and reports a missing one")
+{
+    const TemporaryFolder folder;
+    createFile(folder.getPath("file.txt"), "text");
+
+    CHECK(FileResourceAccess::deleteFile(folder.getPath("file.txt")));
+    CHECK_FALSE(wxFileName::FileExists(folder.getPath("file.txt")));
+    CHECK_FALSE(FileResourceAccess::deleteFile(folder.getPath("file.txt")));
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Locking
+//----------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("lockFile refuses a file another lock holds, until that lock is released")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("lock");
+
+    std::unique_ptr<wxFile> first = FileResourceAccess::lockFile(path);
+    CHECK(first != nullptr);
+    CHECK(FileResourceAccess::lockFile(path) == nullptr);
+
+    first.reset();
+    CHECK(FileResourceAccess::lockFile(path) != nullptr);
+}
+
+TEST_CASE("lockFile fails in a folder that doesn't exist")
+{
+    const TemporaryFolder folder;
+    CHECK(FileResourceAccess::lockFile(folder.getPath("missing/lock")) == nullptr);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

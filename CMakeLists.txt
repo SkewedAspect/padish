@@ -59,6 +59,7 @@ add_library(padishCore STATIC
     src/engines/search.cpp
     src/engines/textDiff.cpp
     src/managers/document.cpp
+    src/managers/session.cpp
     src/managers/settings.cpp
     src/resource-access/file.cpp
 )
@@ -79,6 +80,7 @@ add_executable(padish MACOSX_BUNDLE
     src/clients/editorPanel.cpp
     src/clients/findDialog.cpp
     src/clients/fontDialog.cpp
+    src/clients/sessionKeeper.cpp
     src/clients/settingsWindow.cpp
     src/clients/tabGhostFrame.cpp
     src/utils/app.cpp
@@ -131,6 +133,7 @@ if(PADISH_BUILD_TESTS)
         tests/engines/search.cpp
         tests/engines/textDiff.cpp
         tests/managers/document.cpp
+        tests/managers/session.cpp
         tests/managers/settings.cpp
         tests/resource-access/file.cpp
     )

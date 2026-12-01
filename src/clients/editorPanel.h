@@ -5,6 +5,8 @@
 #pragma once
 
 #include <cstddef>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <wx/event.h>
 #include <wx/panel.h>
@@ -17,6 +19,7 @@
 #include "models/document.h"
 #include "models/editorSettings.h"
 #include "models/find.h"
+#include "models/session.h"
 #include "models/settings.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -29,12 +32,20 @@ wxDECLARE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 class EditorPanel : public wxPanel
 {
 public:
-    EditorPanel(wxWindow* parent, const SettingsModel& settings);
+    // A tab restored from the session keeps its ID, and a new one takes the next.
+    EditorPanel(wxWindow* parent, const SettingsModel& settings, std::optional<int> tabID = std::nullopt);
 
+    // New tabs take IDs above this one. A tab's ID names its text file in the session.
+    static void startTabIDsAbove(int tabID);
+
+    int getTabID() const;
     wxStyledTextCtrl* getEditor() const;
     const DocumentModel& getDocument() const;
     wxString getDisplayName() const;
     bool isReusable() const;
+
+    // Scintilla's own buffer, valid until the text changes.
+    std::string_view getText() const;
 
     void showDocument(const DocumentLoadResult& loaded);
 
@@ -42,6 +53,13 @@ public:
     // Scintilla's undo history keeps both the removed and the inserted text, and the caret and view stay where they
     // are when the change is elsewhere.
     void reloadDocument(const DocumentLoadResult& loaded);
+
+    SessionTabModel buildSessionTab() const;
+
+    // Shows the saved version, then the unsaved text over it as one undo step, so the tab shows as changed and Undo
+    // goes back to the saved version. Then the tab's own settings, zoom, selection and scroll position.
+    void restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
+                    const std::optional<std::string>& unsavedText, const SettingsModel& settings);
 
     bool save();
     bool saveAs();
@@ -70,12 +88,12 @@ public:
     void applyColours();
 
 private:
+    int _tabID;
     wxStyledTextCtrl* _editor = nullptr;
     DocumentModel _document;
     EditorOverridesModel _overrides;
 
-    // Scintilla's own buffer, valid until the text changes.
-    std::string_view _getText() const;
+    void _replaceChangedText(std::string_view text);
     bool _saveTo(const wxString& path);
     void _select(std::size_t start, std::size_t end);
     bool _confirmSaveAsUTF8(const UnencodableCharacter& unencodable);

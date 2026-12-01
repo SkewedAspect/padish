@@ -5,13 +5,19 @@
 #include <clocale>
 #include <memory>
 #include <wx/app.h>
+#include <wx/config.h>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
+#include <wx/log.h>
 #include <wx/stdpaths.h>
 
 // Clients
 #include "clients/editorFrame.h"
+#include "clients/sessionKeeper.h"
 #include "clients/settingsWindow.h"
+
+// Managers
+#include "managers/settings.h"
 
 // Utils
 #include "utils/app.h"
@@ -40,7 +46,8 @@ public:
         // wxWidgets' default settings file on macOS is ~/Library/Preferences/padish Preferences, a Classic Mac OS name
         // in a folder macOS keeps for preference lists named by bundle ID. wxWidgets creates the folder when it first
         // saves, and takes ownership of the config, deleting it when the app exits.
-        const wxFileName settingsPath(wxStandardPaths::Get().GetUserDataDir(), "settings.ini");
+        const wxString dataFolder = wxStandardPaths::Get().GetUserDataDir();
+        const wxFileName settingsPath(dataFolder, "settings.ini");
         auto config = std::make_unique<wxFileConfig>(wxEmptyString, wxEmptyString, settingsPath.GetFullPath(),
                                                      wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
 
@@ -73,15 +80,32 @@ public:
             },
             wxID_PREFERENCES);
 
-        // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
-        auto* frame = new EditorFrame();
-        frame->Show();
+        // The editor windows send these up as their documents change.
+        _sessionKeeper = std::make_unique<SessionKeeper>(dataFolder);
+        Bind(EVT_SAVE_SESSION, [this](wxCommandEvent&) { _sessionKeeper->save(); });
+        Bind(EVT_SAVE_SESSION_SOON, [this](wxCommandEvent&) { _sessionKeeper->saveSoon(); });
+
+        EditorFrame* frame = _sessionKeeper->restore(SettingsManager::load(*wxConfig::Get()).restoreSession);
+        if(frame == nullptr)
+        {
+            // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
+            frame = new EditorFrame();
+            frame->Show();
+        }
 
         for(int index = 1; index < argc; ++index)
         {
             frame->openFile(argv[index]);
         }
         return true;
+    }
+
+    int OnExit() override
+    {
+        // The session's config writes its file again as it goes, and logs when it can't.
+        const wxLogNull noLog;
+        _sessionKeeper.reset();
+        return wxApp::OnExit();
     }
 
 #ifdef __WXOSX__
@@ -107,9 +131,24 @@ public:
 private:
     SettingsWindow _settingsWindow;
 
+    // Created in OnInit(), once wxWidgets can make its timer.
+    std::unique_ptr<SessionKeeper> _sessionKeeper;
+
     // Stops at the first window the user keeps open. Returns false if any window stayed open.
     bool _closeAllWindows()
     {
+        // Unless Restore Session is No Documents, unsaved changes wait in the session instead of being asked about, and
+        // the windows close without asking.
+        const RestoreSession choice = SettingsManager::load(*wxConfig::Get()).restoreSession;
+        if(choice != RestoreSession::NO_DOCUMENTS && _sessionKeeper->saveForQuit())
+        {
+            for(EditorFrame* frame = _findOpenFrame(); frame != nullptr; frame = _findOpenFrame())
+            {
+                frame->Close(true);
+            }
+            return true;
+        }
+
         // An unsaved-changes prompt runs a modal event loop, which can delete windows closed before it, find dialogs
         // included. So the list is searched again for each window instead of copied once.
         for(EditorFrame* frame = _findOpenFrame(); frame != nullptr; frame = _findOpenFrame())

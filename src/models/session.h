@@ -1,0 +1,64 @@
+//----------------------------------------------------------------------------------------------------------------------
+// Session
+//----------------------------------------------------------------------------------------------------------------------
+
+#pragma once
+
+#include <cstddef>
+#include <map>
+#include <optional>
+#include <vector>
+#include <wx/string.h>
+
+// Models
+#include "models/document.h"
+#include "models/editorSettings.h"
+
+//----------------------------------------------------------------------------------------------------------------------
+
+// A document with changes that aren't saved to its file. Its text is kept in a file of its own, named by the tab's ID.
+struct UnsavedDocumentModel
+{
+    Encoding encoding = Encoding::UTF8;
+    LineEnding lineEnding = LineEnding::NONE;
+};
+
+struct SessionTabModel
+{
+    // Names the tab's text file, so it's unique among the session's tabs.
+    int tabID = 0;
+
+    // Empty for a document that hasn't been saved yet.
+    wxString path;
+
+    // Byte offsets into the text.
+    std::size_t anchor = 0;
+    std::size_t caret = 0;
+
+    // A line of the document, not of the screen, so it stays right when the window's width wraps lines differently.
+    std::size_t firstVisibleLine = 0;
+
+    int zoom = 0;
+    EditorOverridesModel overrides;
+    std::optional<UnsavedDocumentModel> unsaved;
+};
+
+struct SessionWindowModel
+{
+    // wxTopLevelWindow's saved geometry, whose field names differ between platforms.
+    std::map<wxString, int> geometry;
+
+    // Empty when the window follows the settings.
+    std::optional<bool> showStatusBar;
+
+    std::vector<SessionTabModel> tabs;
+    int activeTabID = 0;
+};
+
+// The windows from back to front.
+struct SessionModel
+{
+    std::vector<SessionWindowModel> windows;
+};
+
+//----------------------------------------------------------------------------------------------------------------------

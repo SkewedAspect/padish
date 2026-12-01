@@ -150,10 +150,10 @@ less code.
 | Layer | Directory | Holds |
 |-------|-----------|-------|
 | Clients | `src/clients/` | The wxApp, windows, menus, dialogs, the Scintilla control |
-| Managers | `src/managers/` | Coordination of engines and resource access: `DocumentManager`, `SettingsManager` |
+| Managers | `src/managers/` | Coordination of engines and resource access: `DocumentManager`, `SessionManager`, `SettingsManager` |
 | Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion, searching and replacing, finding where two texts differ |
 | Resource Access | `src/resource-access/` | All I/O: `FileResourceAccess` |
-| Models | `src/models/` | Plain data passed between layers: `DocumentModel`, `SettingsModel` |
+| Models | `src/models/` | Plain data passed between layers: `DocumentModel`, `SessionModel`, `SettingsModel` |
 | Utils | `src/utils/` | Helpers any layer may call, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone: `AppUtil`, `ColourUtil`, `FontUtil`, `SpinCtrlUtil` |
 
 - Clients call managers. Managers call engines and resource access. Engines and resource access call neither each
@@ -162,8 +162,9 @@ less code.
 - Managers never touch Scintilla or other UI.
 - Derive facts instead of storing copies. The modified flag comes from Scintilla's save point.
 
-One recorded exception: `SettingsManager` uses wxWidgets' `wxConfig` directly as its resource access, because a class
-around it would only pass calls through. It takes a `wxConfigBase&` so tests can pass a temporary `wxFileConfig`.
+One recorded exception: `SettingsManager` and `SessionManager` use wxWidgets' `wxConfig` directly as their resource
+access, because a class around it would only pass calls through. They take a `wxConfigBase&` so tests can pass a
+temporary `wxFileConfig`.
 
 ## Tests
 
