@@ -155,8 +155,8 @@ TEST_CASE("save writes through a chain of symlinks and keeps the links")
 {
     const TemporaryFolder folder;
     createFile(folder.getPath("target.txt"), "old");
-    symlink("target.txt", folder.getPath("first.txt").fn_str());
-    symlink("first.txt", folder.getPath("second.txt").fn_str());
+    REQUIRE(symlink("target.txt", folder.getPath("first.txt").fn_str()) == 0);
+    REQUIRE(symlink("first.txt", folder.getPath("second.txt").fn_str()) == 0);
 
     const FileSaveResult saved = FileResourceAccess::save(folder.getPath("second.txt"), "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
@@ -170,12 +170,12 @@ TEST_CASE("save writes through symlinks whose targets have non-ASCII names")
     const TemporaryFolder folder;
     const wxString sameFolderTarget = folder.getPath(wxString::FromUTF8("caf\xC3\xA9.txt"));
     createFile(sameFolderTarget, "old");
-    symlink("caf\xC3\xA9.txt", folder.getPath("first.txt").fn_str());
+    REQUIRE(symlink("caf\xC3\xA9.txt", folder.getPath("first.txt").fn_str()) == 0);
 
     const wxString otherFolder = folder.getPath(wxString::FromUTF8("dossier-\xC3\xA9"));
     mkdir(otherFolder.fn_str(), 0755);
     createFile(otherFolder + "/cible.txt", "old");
-    symlink("dossier-\xC3\xA9/cible.txt", folder.getPath("second.txt").fn_str());
+    REQUIRE(symlink("dossier-\xC3\xA9/cible.txt", folder.getPath("second.txt").fn_str()) == 0);
 
     CHECK_FALSE(FileResourceAccess::save(folder.getPath("first.txt"), "new").systemErrorCode.has_value());
     CHECK_FALSE(FileResourceAccess::save(folder.getPath("second.txt"), "new").systemErrorCode.has_value());
@@ -191,7 +191,7 @@ TEST_CASE("save writes through symlinks whose targets have non-ASCII names")
 TEST_CASE("save through a symlink to a missing file creates the file and keeps the link")
 {
     const TemporaryFolder folder;
-    symlink("missing.txt", folder.getPath("link.txt").fn_str());
+    REQUIRE(symlink("missing.txt", folder.getPath("link.txt").fn_str()) == 0);
 
     const FileSaveResult saved = FileResourceAccess::save(folder.getPath("link.txt"), "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
@@ -202,8 +202,8 @@ TEST_CASE("save through a symlink to a missing file creates the file and keeps t
 TEST_CASE("save refuses a symlink loop and leaves the links as they were")
 {
     const TemporaryFolder folder;
-    symlink("second.txt", folder.getPath("first.txt").fn_str());
-    symlink("first.txt", folder.getPath("second.txt").fn_str());
+    REQUIRE(symlink("second.txt", folder.getPath("first.txt").fn_str()) == 0);
+    REQUIRE(symlink("first.txt", folder.getPath("second.txt").fn_str()) == 0);
 
     const FileSaveResult saved = FileResourceAccess::save(folder.getPath("first.txt"), "new");
     CHECK(saved.systemErrorCode == ELOOP);
@@ -228,8 +228,8 @@ TEST_CASE("isSameFile matches different paths to one file")
     const wxString path = folder.getPath("file.txt");
     createFile(path, "text");
     mkdir(folder.getPath("folder").fn_str(), 0755);
-    symlink(folder.getRootPath().fn_str(), folder.getPath("link").fn_str());
-    link(path.fn_str(), folder.getPath("hard.txt").fn_str());
+    REQUIRE(symlink(folder.getRootPath().fn_str(), folder.getPath("link").fn_str()) == 0);
+    REQUIRE(link(path.fn_str(), folder.getPath("hard.txt").fn_str()) == 0);
 
     CHECK(FileResourceAccess::isSameFile(path, path));
     CHECK(FileResourceAccess::isSameFile(path, folder.getPath("folder/../file.txt")));

@@ -6,14 +6,22 @@
 #include <cerrno>
 #include <climits>
 #include <cstddef>
-#include <sys/file.h>
-#include <sys/stat.h>
+#include <cstdint>
+#include <optional>
 #include <utility>
 #include <wx/dir.h>
 #include <wx/file.h>
 #include <wx/filefn.h>
 #include <wx/filename.h>
 #include <wx/log.h>
+
+#ifdef _WIN32
+#include <io.h>
+#include <wx/msw/wrapwin.h>
+#else
+#include <sys/file.h>
+#include <sys/stat.h>
+#endif
 
 // Resource Access
 #include "resource-access/file.h"
@@ -59,6 +67,48 @@ wxString resolveSymlinks(const wxString& path)
     }
     return name.GetFullPath();
 }
+
+// Every path to a file, through links or not, leads to the same volume and the same number on it.
+struct FileIdentity
+{
+    std::uint64_t volume = 0;
+    std::uint64_t index = 0;
+};
+
+#ifdef _WIN32
+// Windows' stat() always reports 0 for st_ino, so the number comes from the file's handle. Backup semantics let
+// CreateFileW open a folder as well. ReFS would need GetFileInformationByHandleEx's 128-bit ID, which XP doesn't have.
+std::optional<FileIdentity> readFileIdentity(const wxString& path)
+{
+    const HANDLE handle =
+        CreateFileW(path.wc_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if(handle == INVALID_HANDLE_VALUE)
+    {
+        return std::nullopt;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool isRead = GetFileInformationByHandle(handle, &info) != 0;
+    CloseHandle(handle);
+    if(!isRead)
+    {
+        return std::nullopt;
+    }
+    return FileIdentity{ info.dwVolumeSerialNumber,
+                         (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32U) | info.nFileIndexLow };
+}
+#else
+std::optional<FileIdentity> readFileIdentity(const wxString& path)
+{
+    // `struct` is needed because stat is also a function.
+    struct stat info{};
+    if(stat(path.fn_str(), &info) != 0)
+    {
+        return std::nullopt;
+    }
+    return FileIdentity{ static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino) };
+}
+#endif
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -160,14 +210,10 @@ bool FileResourceAccess::isSameFile(const wxString& first, const wxString& secon
         return true;
     }
 
-    // `struct` is needed because stat is also a function.
-    struct stat firstInfo{};
-    struct stat secondInfo{};
-    if(stat(first.fn_str(), &firstInfo) != 0 || stat(second.fn_str(), &secondInfo) != 0)
-    {
-        return false;
-    }
-    return firstInfo.st_dev == secondInfo.st_dev && firstInfo.st_ino == secondInfo.st_ino;
+    const std::optional<FileIdentity> firstIdentity = readFileIdentity(first);
+    const std::optional<FileIdentity> secondIdentity = readFileIdentity(second);
+    return firstIdentity && secondIdentity && firstIdentity->volume == secondIdentity->volume &&
+           firstIdentity->index == secondIdentity->index;
 }
 
 bool FileResourceAccess::createFolder(const wxString& path)
@@ -200,9 +246,9 @@ bool FileResourceAccess::deleteFile(const wxString& path)
     return wxRemoveFile(path);
 }
 
-// flock() rather than wxSingleInstanceChecker, which on macOS and Linux treats a lock file left by a crash as held
-// whenever its process ID belongs to a running process. After a restart that can be any program. The system releases
-// a flock() lock when its process ends, so a crash leaves nothing behind.
+// A lock on the open file rather than wxSingleInstanceChecker, which on macOS and Linux treats a lock file left by a
+// crash as held whenever its process ID belongs to a running process. After a restart that can be any program. The
+// system releases flock() and LockFileEx() locks when their process ends, so a crash leaves nothing behind.
 std::unique_ptr<wxFile> FileResourceAccess::lockFile(const wxString& path)
 {
     const wxLogNull noLog;
@@ -212,10 +258,20 @@ std::unique_ptr<wxFile> FileResourceAccess::lockFile(const wxString& path)
     {
         return nullptr;
     }
+#ifdef _WIN32
+    // Locks the first byte, which LockFileEx() allows past the end of the empty file.
+    auto* const handle = reinterpret_cast<HANDLE>(_get_osfhandle(file->fd()));
+    OVERLAPPED start{};
+    if(LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &start) == 0)
+    {
+        return nullptr;
+    }
+#else
     if(flock(file->fd(), LOCK_EX | LOCK_NB) != 0)
     {
         return nullptr;
     }
+#endif
     return file;
 }
 
