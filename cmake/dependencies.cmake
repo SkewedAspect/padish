@@ -74,4 +74,8 @@ FetchContent_Declare(pcre2
 
 FetchContent_MakeAvailable(wxWidgets doctest pcre2)
 
+# wxWidgets' copy of Lexilla calls atoi() in lexlib/OptionSet.h without including <cstdlib>, and the libc++ in
+# Clang 23 no longer pulls it in through other headers. Lexilla fixed this upstream in #391.
+target_compile_options(wxlexilla PRIVATE -include cstdlib)
+
 #-----------------------------------------------------------------------------------------------------------------------
