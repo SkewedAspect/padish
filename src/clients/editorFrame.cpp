@@ -234,7 +234,8 @@ void EditorFrame::_buildWindow()
 
     // The editor keeps keyboard focus while its window is in the background, so Scintilla would keep blinking the
     // caret, waking padish twice a second. Without focus it stops the timer and hides the caret, as macOS editors do
-    // in inactive windows.
+    // in inactive windows. There's no watching files in the background either: a window's shown tab looks at its file
+    // as the window comes to the front.
     Bind(wxEVT_ACTIVATE,
          [this](wxActivateEvent& event)
          {
@@ -242,6 +243,10 @@ void EditorFrame::_buildWindow()
              if(panel != nullptr)
              {
                  panel->getEditor()->SetSTCFocus(event.GetActive());
+             }
+             if(event.GetActive())
+             {
+                 _checkDiskSoon();
              }
              event.Skip();
          });
@@ -519,7 +524,8 @@ void EditorFrame::_buildMenuBar()
         [this](wxUpdateUIEvent& event)
         {
             const EditorPanel* panel = _getActivePanel();
-            event.Enable(panel != nullptr && !panel->getDocument().path.empty() && _findWindowInFront() == nullptr);
+            event.Enable(panel != nullptr && !panel->getDocument().path.empty() && panel->getEditor()->GetModify() &&
+                         _findWindowInFront() == nullptr);
         },
         RELOAD_FROM_DISK);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _reloadFromDisk(_getActivePanel()); }, RELOAD_FROM_DISK);
@@ -719,11 +725,11 @@ EditorPanel* EditorFrame::_findPanel(const wxObject* editor) const
     return nullptr;
 }
 
-EditorPanel* EditorFrame::_findModifiedPanel() const
+EditorPanel* EditorFrame::_findUnsavedPanel() const
 {
     for(EditorPanel* panel : listPanels())
     {
-        if(panel->getEditor()->GetModify())
+        if(panel->hasUnsavedText())
         {
             return panel;
         }
@@ -756,7 +762,7 @@ void EditorFrame::_closePanel(EditorPanel* panel)
     {
         return;
     }
-    if(panel->getEditor()->GetModify())
+    if(panel->hasUnsavedText())
     {
         _showPanel(panel);
     }
@@ -784,7 +790,7 @@ void EditorFrame::_closePanel(EditorPanel* panel)
 // a Cancel for a later tab doesn't leave it open to be asked about again. Returns false when the window should stay.
 bool EditorFrame::_confirmClosePanels()
 {
-    for(EditorPanel* panel = _findModifiedPanel(); panel != nullptr; panel = _findModifiedPanel())
+    for(EditorPanel* panel = _findUnsavedPanel(); panel != nullptr; panel = _findUnsavedPanel())
     {
         _showPanel(panel);
         Raise();
@@ -1020,6 +1026,45 @@ void EditorFrame::_reloadFromDisk(EditorPanel* panel)
     _updateTabLabel(panel);
     _updateTitle();
     _updateDocumentStatus();
+}
+
+// Waits until the event that activated the window or showed the tab is done. A window that isn't active, because it's
+// behind another or has a dialog open over it, such as the question before closing, is checked when it's activated.
+void EditorFrame::_checkDiskSoon()
+{
+    CallAfter(
+        [this]
+        {
+            EditorPanel* panel = _getActivePanel();
+            if(panel != nullptr && IsActive() && !wxTheApp->IsScheduledForDestruction(this))
+            {
+                _checkDisk(panel);
+            }
+        });
+}
+
+// A file without unsaved changes is reloaded without asking, since Undo brings the old text back.
+void EditorFrame::_checkDisk(EditorPanel* panel)
+{
+    const DiskCheckResult checked = DocumentManager::checkDisk(panel->getDocument());
+    if(checked.status == DiskStatus::UNCHANGED)
+    {
+        return;
+    }
+
+    // Taken before any question, so a check while it's open finds nothing new.
+    panel->setStamp(checked.stamp);
+    _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+
+    if(checked.status == DiskStatus::MISSING)
+    {
+        panel->showMissingFile();
+        return;
+    }
+    if(!panel->getEditor()->GetModify() || panel->confirmReload())
+    {
+        _reloadFromDisk(panel);
+    }
 }
 
 void EditorFrame::_onOpen()
@@ -1354,6 +1399,7 @@ void EditorFrame::_onActivePanelChanged()
     _updateDocumentStatus();
     panel->getEditor()->SetFocus();
     _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+    _checkDiskSoon();
 }
 
 void EditorFrame::_sendSessionEvent(wxEventType type)

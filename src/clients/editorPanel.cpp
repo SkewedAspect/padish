@@ -60,6 +60,21 @@ int getEOLMode(LineEnding lineEnding)
     return wxSTC_EOL_LF;
 }
 
+// Where a position in the text before a replace is in the text after it. Nothing when the text it was in is gone.
+std::optional<int> findNewPosition(const TextChange& change, int position)
+{
+    const auto offset = static_cast<std::size_t>(position);
+    if(offset <= change.start)
+    {
+        return position;
+    }
+    if(offset >= change.beforeEnd)
+    {
+        return static_cast<int>(offset - change.beforeEnd + change.afterEnd);
+    }
+    return std::nullopt;
+}
+
 // Files dropped on the editor open as they would from File > Open. Dropped text goes to Scintilla the way
 // wxStyledTextCtrl's own drop target, which this one replaces, passes it on.
 class EditorDropTarget : public wxDropTarget
@@ -266,6 +281,11 @@ bool EditorPanel::isReusable() const
     return _document.path.empty() && !_editor->GetModify();
 }
 
+bool EditorPanel::hasUnsavedText() const
+{
+    return _editor->GetModify() || (!_document.path.empty() && !DocumentManager::fileExists(_document.path));
+}
+
 //----------------------------------------------------------------------------------------------------------------------
 // Opening
 //----------------------------------------------------------------------------------------------------------------------
@@ -287,25 +307,69 @@ void EditorPanel::showDocument(const DocumentLoadResult& loaded)
 
 void EditorPanel::reloadDocument(const DocumentLoadResult& loaded)
 {
+    const int caret = _editor->GetCurrentPos();
+    const int caretLine = _editor->LineFromPosition(caret);
+    const int caretColumn = _editor->GetColumn(caret);
+    const int firstVisibleLine = _editor->DocLineFromVisible(_editor->GetFirstVisibleLine());
+    const int firstVisiblePosition = _editor->PositionFromLine(firstVisibleLine);
+
     _document = loaded.document;
-    _replaceChangedText(loaded.text);
+    const TextChange change = _replaceChangedText(loaded.text);
     _editor->SetSavePoint();
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
+
+    // Scintilla moves a position inside the replaced text, or at its end, to the start of the replacement, which can be
+    // far up a file another program rewrote. Elsewhere it gets them right, and the selection stays.
+    const std::optional<int> newCaret = findNewPosition(change, caret);
+    const int caretTarget = newCaret ? *newCaret : _editor->FindColumn(caretLine, caretColumn);
+    if(caretTarget != _editor->GetCurrentPos())
+    {
+        _editor->GotoPos(caretTarget);
+    }
+    const std::optional<int> newFirstVisible = findNewPosition(change, firstVisiblePosition);
+    const int firstVisibleTarget = newFirstVisible ? _editor->LineFromPosition(*newFirstVisible) : firstVisibleLine;
+    if(firstVisibleTarget != _editor->DocLineFromVisible(_editor->GetFirstVisibleLine()))
+    {
+        _editor->SetFirstVisibleLine(_editor->VisibleFromDocLine(firstVisibleTarget));
+    }
 }
 
 // Replaces only the part of the text that differs, as one undo step.
-void EditorPanel::_replaceChangedText(std::string_view text)
+TextChange EditorPanel::_replaceChangedText(std::string_view text)
 {
     const TextChange change = DocumentManager::findChange(getText(), text);
     if(change.beforeEnd == change.start && change.afterEnd == change.start)
     {
-        return;
+        return change;
     }
 
     // Scintilla records a target replace as one undo step.
     const std::string_view inserted = text.substr(change.start, change.afterEnd - change.start);
     _editor->SetTargetRange(static_cast<int>(change.start), static_cast<int>(change.beforeEnd));
     _editor->ReplaceTargetRaw(inserted.data(), static_cast<int>(inserted.size()));
+    return change;
+}
+
+void EditorPanel::setStamp(const std::optional<FileStamp>& stamp)
+{
+    _document.stamp = stamp;
+}
+
+bool EditorPanel::confirmReload()
+{
+    wxMessageDialog dialog(this, wxString::Format(L"“%s” changed on disk.", getDisplayName()), "Padish",
+                           wxYES_NO | wxICON_WARNING);
+    dialog.SetExtendedMessage(L"Reloading replaces your unsaved changes with the file’s text. Undo brings them back.");
+    dialog.SetYesNoLabels("Reload", "Keep My Version");
+    return dialog.ShowModal() == wxID_YES;
+}
+
+void EditorPanel::showMissingFile()
+{
+    wxMessageDialog dialog(this, wxString::Format(L"“%s” was deleted or moved.", getDisplayName()), "Padish",
+                           wxOK | wxICON_WARNING);
+    dialog.SetExtendedMessage(L"Its text is still open. Saving it creates the file again.");
+    dialog.ShowModal();
 }
 
 std::string_view EditorPanel::getText() const
@@ -328,7 +392,8 @@ SessionTabModel EditorPanel::buildSessionTab() const
     tab.firstVisibleLine = static_cast<std::size_t>(_editor->DocLineFromVisible(_editor->GetFirstVisibleLine()));
     tab.zoom = _editor->GetZoom();
     tab.overrides = _overrides;
-    if(_editor->GetModify())
+    tab.stamp = _document.stamp;
+    if(hasUnsavedText())
     {
         tab.unsaved = UnsavedDocumentModel{ _document.encoding, _document.lineEnding };
     }
@@ -341,6 +406,8 @@ void EditorPanel::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
     showDocument(saved);
     if(tab.unsaved && unsavedText)
     {
+        // The unsaved text goes with the file as the tab last saw it, so a change made since shows up when checked.
+        _document.stamp = tab.stamp;
         _document.encoding = tab.unsaved->encoding;
         _document.lineEnding = tab.unsaved->lineEnding;
         _editor->SetEOLMode(getEOLMode(_document.lineEnding));
@@ -365,6 +432,17 @@ bool EditorPanel::save()
     if(_document.path.empty())
     {
         return saveAs();
+    }
+
+    // Save As asks before replacing a file in its own dialog. A file that's gone is written again without a question.
+    const DiskCheckResult checked = DocumentManager::checkDisk(_document);
+    if(checked.status == DiskStatus::CHANGED)
+    {
+        if(!_confirmSaveOverChange())
+        {
+            return false;
+        }
+        _document.stamp = checked.stamp;
     }
     return _saveTo(_document.path);
 }
@@ -404,6 +482,7 @@ bool EditorPanel::_saveTo(const wxString& path)
     }
 
     const bool isNewPath = path != _document.path;
+    document.stamp = saved.stamp;
     _document = std::move(document);
     _editor->SetSavePoint();
 
@@ -433,17 +512,31 @@ bool EditorPanel::_confirmSaveAsUTF8(const UnencodableCharacter& unencodable)
     return dialog.ShowModal() == wxID_YES;
 }
 
+bool EditorPanel::_confirmSaveOverChange()
+{
+    wxMessageDialog dialog(this, wxString::Format(L"“%s” changed on disk.", getDisplayName()), "Padish",
+                           wxYES_NO | wxICON_WARNING);
+    dialog.SetExtendedMessage(wxString(L"Another program changed the file since Padish opened or saved it. ") +
+                              L"Saving replaces those changes.");
+    dialog.SetYesNoLabels("Save Anyway", "Cancel");
+    return dialog.ShowModal() == wxID_YES;
+}
+
 bool EditorPanel::confirmClose()
 {
-    if(!_editor->GetModify())
+    if(!hasUnsavedText())
     {
         return true;
     }
 
-    wxMessageDialog dialog(this,
-                           wxString::Format(L"Do you want to save the changes you made to “%s”?", getDisplayName()),
-                           "Padish", wxYES_NO | wxCANCEL | wxICON_WARNING);
-    dialog.SetExtendedMessage(L"Your changes will be lost if you don’t save them.");
+    // A file that's gone may have no changes at all, but its text is still all that's left of it.
+    const bool isModified = _editor->GetModify();
+    const wxString message =
+        isModified ? wxString::Format(L"Do you want to save the changes you made to “%s”?", getDisplayName())
+                   : wxString::Format(L"“%s” was deleted or moved. Do you want to save it?", getDisplayName());
+    wxMessageDialog dialog(this, message, "Padish", wxYES_NO | wxCANCEL | wxICON_WARNING);
+    dialog.SetExtendedMessage(isModified ? L"Your changes will be lost if you don’t save them."
+                                         : L"Its text will be lost if you don’t save it.");
     dialog.SetYesNoCancelLabels("Save", L"Don’t Save", "Cancel");
 
     const int answer = dialog.ShowModal();

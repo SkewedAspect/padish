@@ -68,17 +68,26 @@ wxString resolveSymlinks(const wxString& path)
     return name.GetFullPath();
 }
 
-// Every path to a file, through links or not, leads to the same volume and the same number on it.
-struct FileIdentity
+// What the system reports about the file at the end of any symlinks. Every path to one file, through links or not,
+// leads to the same volume and the same index on it.
+struct FileDetails
 {
     std::uint64_t volume = 0;
     std::uint64_t index = 0;
+    std::int64_t modified = 0;
+    std::uint64_t size = 0;
 };
 
 #ifdef _WIN32
-// Windows' stat() always reports 0 for st_ino, so the number comes from the file's handle. Backup semantics let
+// Joins the two halves Windows reports a 64-bit number in.
+std::uint64_t joinHalves(DWORD high, DWORD low)
+{
+    return (static_cast<std::uint64_t>(high) << 32U) | low;
+}
+
+// Windows' stat() always reports 0 for st_ino, so the details come from the file's handle. Backup semantics let
 // CreateFileW open a folder as well. ReFS would need GetFileInformationByHandleEx's 128-bit ID, which XP doesn't have.
-std::optional<FileIdentity> readFileIdentity(const wxString& path)
+std::optional<FileDetails> readFileDetails(const wxString& path)
 {
     const HANDLE handle =
         CreateFileW(path.wc_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -94,11 +103,15 @@ std::optional<FileIdentity> readFileIdentity(const wxString& path)
     {
         return std::nullopt;
     }
-    return FileIdentity{ info.dwVolumeSerialNumber,
-                         (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32U) | info.nFileIndexLow };
+    return FileDetails{
+        info.dwVolumeSerialNumber,
+        joinHalves(info.nFileIndexHigh, info.nFileIndexLow),
+        static_cast<std::int64_t>(joinHalves(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime)),
+        joinHalves(info.nFileSizeHigh, info.nFileSizeLow),
+    };
 }
 #else
-std::optional<FileIdentity> readFileIdentity(const wxString& path)
+std::optional<FileDetails> readFileDetails(const wxString& path)
 {
     // `struct` is needed because stat is also a function.
     struct stat info{};
@@ -106,7 +119,19 @@ std::optional<FileIdentity> readFileIdentity(const wxString& path)
     {
         return std::nullopt;
     }
-    return FileIdentity{ static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino) };
+#ifdef __APPLE__
+    const timespec& modified = info.st_mtimespec;
+#else
+    const timespec& modified = info.st_mtim;
+#endif
+    constexpr std::int64_t nanosecondsPerSecond = 1000000000;
+    return FileDetails{
+        static_cast<std::uint64_t>(info.st_dev),
+        static_cast<std::uint64_t>(info.st_ino),
+        (static_cast<std::int64_t>(modified.tv_sec) * nanosecondsPerSecond) +
+            static_cast<std::int64_t>(modified.tv_nsec),
+        static_cast<std::uint64_t>(info.st_size),
+    };
 }
 #endif
 }
@@ -210,10 +235,20 @@ bool FileResourceAccess::isSameFile(const wxString& first, const wxString& secon
         return true;
     }
 
-    const std::optional<FileIdentity> firstIdentity = readFileIdentity(first);
-    const std::optional<FileIdentity> secondIdentity = readFileIdentity(second);
-    return firstIdentity && secondIdentity && firstIdentity->volume == secondIdentity->volume &&
-           firstIdentity->index == secondIdentity->index;
+    const std::optional<FileDetails> firstDetails = readFileDetails(first);
+    const std::optional<FileDetails> secondDetails = readFileDetails(second);
+    return firstDetails && secondDetails && firstDetails->volume == secondDetails->volume &&
+           firstDetails->index == secondDetails->index;
+}
+
+std::optional<FileStamp> FileResourceAccess::getStamp(const wxString& path)
+{
+    const std::optional<FileDetails> details = readFileDetails(path);
+    if(!details)
+    {
+        return std::nullopt;
+    }
+    return FileStamp{ details->modified, details->size, details->index };
 }
 
 bool FileResourceAccess::createFolder(const wxString& path)

@@ -8,6 +8,9 @@
 #include <sys/stat.h>
 #include <utility>
 #include <vector>
+#include <wx/datetime.h>
+#include <wx/filefn.h>
+#include <wx/filename.h>
 
 // Managers
 #include "managers/document.h"
@@ -22,6 +25,24 @@
 
 // The s suffix makes a std::string that keeps embedded NUL bytes.
 using namespace std::string_literals;
+
+namespace
+{
+// Linux reads the time for a file's modification from a clock that moves in steps of a few milliseconds, so two writes
+// in a row can share it. A time years ago makes the next write change it.
+void setOldModifiedTime(const wxString& path)
+{
+    const wxDateTime old(1, wxDateTime::Jan, 2020);
+    REQUIRE(wxFileName(path).SetTimes(&old, &old, nullptr));
+}
+
+// The document as the user has seen it after a check.
+DocumentModel takeStamp(DocumentModel document, const DiskCheckResult& checked)
+{
+    document.stamp = checked.stamp;
+    return document;
+}
+}
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -106,6 +127,87 @@ TEST_CASE("save reports the system's error")
     const DocumentSaveResult saved = DocumentManager::save(document, "new");
     CHECK(saved.systemErrorCode == EACCES);
     CHECK_FALSE(saved.unencodable.has_value());
+    CHECK_FALSE(saved.stamp.has_value());
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Changes on disk
+//----------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("checkDisk finds a file rewritten in place, even at the same size")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("notes.txt");
+    createFile(path, "first");
+    setOldModifiedTime(path);
+
+    const DocumentModel document = DocumentManager::load(path).document;
+    CHECK(DocumentManager::checkDisk(document).status == DiskStatus::UNCHANGED);
+
+    createFile(path, "other");
+    const DiskCheckResult sameSize = DocumentManager::checkDisk(document);
+    CHECK(sameSize.status == DiskStatus::CHANGED);
+    CHECK(DocumentManager::checkDisk(takeStamp(document, sameSize)).status == DiskStatus::UNCHANGED);
+
+    setOldModifiedTime(path);
+    const DocumentModel seen = takeStamp(document, DocumentManager::checkDisk(document));
+    createFile(path, "longer text");
+    setOldModifiedTime(path);
+    const DiskCheckResult longer = DocumentManager::checkDisk(seen);
+    CHECK(longer.status == DiskStatus::CHANGED);
+    REQUIRE(longer.stamp.has_value());
+    CHECK(longer.stamp->size == 11);
+}
+
+TEST_CASE("checkDisk finds a file replaced by another renamed over it")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("notes.txt");
+    const wxString replacement = folder.getPath("replacement.txt");
+    createFile(path, "same");
+    createFile(replacement, "same");
+    setOldModifiedTime(path);
+    setOldModifiedTime(replacement);
+
+    const DocumentModel document = DocumentManager::load(path).document;
+    REQUIRE(wxRenameFile(replacement, path));
+    CHECK(DocumentManager::checkDisk(document).status == DiskStatus::CHANGED);
+}
+
+TEST_CASE("checkDisk reports a deleted file once, and finds it again when it comes back")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("notes.txt");
+    createFile(path, "text");
+
+    const DocumentModel document = DocumentManager::load(path).document;
+    REQUIRE(wxRemoveFile(path));
+    const DiskCheckResult missing = DocumentManager::checkDisk(document);
+    CHECK(missing.status == DiskStatus::MISSING);
+    CHECK_FALSE(missing.stamp.has_value());
+
+    const DocumentModel seen = takeStamp(document, missing);
+    CHECK(DocumentManager::checkDisk(seen).status == DiskStatus::UNCHANGED);
+
+    createFile(path, "back");
+    CHECK(DocumentManager::checkDisk(seen).status == DiskStatus::CHANGED);
+}
+
+TEST_CASE("checkDisk finds a saved file unchanged, and an untitled document always")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("notes.txt");
+    createFile(path, "old");
+    setOldModifiedTime(path);
+
+    DocumentModel document = DocumentManager::load(path).document;
+    const DocumentSaveResult saved = DocumentManager::save(document, "new");
+    REQUIRE(saved.stamp.has_value());
+    CHECK(DocumentManager::checkDisk(document).status == DiskStatus::CHANGED);
+
+    document.stamp = saved.stamp;
+    CHECK(DocumentManager::checkDisk(document).status == DiskStatus::UNCHANGED);
+    CHECK(DocumentManager::checkDisk(DocumentModel{}).status == DiskStatus::UNCHANGED);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

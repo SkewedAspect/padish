@@ -78,7 +78,7 @@ private:
     EditorPanel* _addPanel();
     EditorPanel* _getActivePanel() const;
     EditorPanel* _findPanel(const wxObject* editor) const;
-    EditorPanel* _findModifiedPanel() const;
+    EditorPanel* _findUnsavedPanel() const;
     void _showPanel(EditorPanel* panel);
 
     void _closePanel(EditorPanel* panel);
@@ -113,6 +113,8 @@ private:
     static EditorPanel* _showOpenDocument(const wxString& path);
     bool _showLoadProblem(const wxString& path, const DocumentLoadResult& loaded);
     void _reloadFromDisk(EditorPanel* panel);
+    void _checkDiskSoon();
+    void _checkDisk(EditorPanel* panel);
     void _onOpen();
     void _onClose(wxCloseEvent& event);
 

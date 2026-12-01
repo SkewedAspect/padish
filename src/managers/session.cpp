@@ -5,11 +5,14 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
+#include <wx/arrstr.h>
 #include <wx/log.h>
 
 // Managers
@@ -43,6 +46,9 @@ constexpr const char* LINE_ENDING_KEY = "lineEnding";
 
 // The length and hash of the text as its file was last written. A save writes the text again only when they differ.
 constexpr const char* TEXT_STAMP_KEY = "textStamp";
+
+// The tab's FileStamp, its numbers joined by colons.
+constexpr const char* FILE_STAMP_KEY = "fileStamp";
 
 wxString getWindowGroup(std::size_t index)
 {
@@ -157,6 +163,31 @@ std::size_t readSize(const wxConfigBase& config, const wxString& key)
     return value < 0 ? 0 : static_cast<std::size_t>(value);
 }
 
+// Not wxString::Format(): Windows XP's C library doesn't know printf's ll size.
+wxString formatFileStamp(const FileStamp& stamp)
+{
+    return std::to_string(stamp.modified) + ":" + std::to_string(stamp.size) + ":" + std::to_string(stamp.index);
+}
+
+// Anything but three numbers reads as no stamp.
+std::optional<FileStamp> readFileStamp(const wxConfigBase& config, const wxString& key)
+{
+    const wxArrayString parts = wxSplit(config.Read(key, wxEmptyString), ':', '\0');
+    wxLongLong_t modified = 0;
+    wxULongLong_t size = 0;
+    wxULongLong_t index = 0;
+    if(parts.size() != 3 || !parts[0].ToLongLong(&modified) || !parts[1].ToULongLong(&size) ||
+       !parts[2].ToULongLong(&index))
+    {
+        return std::nullopt;
+    }
+    return FileStamp{
+        static_cast<std::int64_t>(modified),
+        static_cast<std::uint64_t>(size),
+        static_cast<std::uint64_t>(index),
+    };
+}
+
 std::map<wxString, int> readGeometry(const wxConfigBase& config, const wxString& group)
 {
     std::map<wxString, int> geometry;
@@ -187,6 +218,7 @@ SessionTabModel readTab(const wxConfigBase& config, const wxString& group)
     tab.zoom = static_cast<int>(config.ReadLong(group + "/" + ZOOM_KEY, 0));
     tab.overrides.useWordWrap = readOptionalBool(config, group + "/" + USE_WORD_WRAP_KEY);
     tab.overrides.showLineNumbers = readOptionalBool(config, group + "/" + SHOW_LINE_NUMBERS_KEY);
+    tab.stamp = readFileStamp(config, group + "/" + FILE_STAMP_KEY);
 
     const wxString unsavedGroup = group + "/" + UNSAVED_GROUP;
     if(config.HasGroup(unsavedGroup))
@@ -253,6 +285,10 @@ void writeTab(wxConfigBase& config, const wxString& group, const SessionTabModel
     config.Write(group + "/" + ZOOM_KEY, tab.zoom);
     writeOptionalBool(config, group + "/" + USE_WORD_WRAP_KEY, tab.overrides.useWordWrap);
     writeOptionalBool(config, group + "/" + SHOW_LINE_NUMBERS_KEY, tab.overrides.showLineNumbers);
+    if(tab.stamp)
+    {
+        config.Write(group + "/" + FILE_STAMP_KEY, formatFileStamp(*tab.stamp));
+    }
 
     if(tab.unsaved)
     {

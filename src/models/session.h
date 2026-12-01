@@ -41,6 +41,10 @@ struct SessionTabModel
     int zoom = 0;
     EditorOverridesModel overrides;
     std::optional<UnsavedDocumentModel> unsaved;
+
+    // The file as the tab last saw it. A tab with unsaved changes takes it back, so a change made while padish was
+    // closed shows up at the first check.
+    std::optional<FileStamp> stamp;
 };
 
 struct SessionWindowModel

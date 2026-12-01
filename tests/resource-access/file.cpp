@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <doctest/doctest.h>
 #include <memory>
+#include <optional>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -246,6 +247,23 @@ TEST_CASE("isSameFile tells files apart, and matches a missing file only by its 
     CHECK_FALSE(FileResourceAccess::isSameFile(folder.getPath("first.txt"), folder.getPath("second.txt")));
     CHECK_FALSE(FileResourceAccess::isSameFile(folder.getPath("first.txt"), folder.getPath("missing.txt")));
     CHECK(FileResourceAccess::isSameFile(folder.getPath("missing.txt"), folder.getPath("missing.txt")));
+}
+
+TEST_CASE("getStamp reads the file at the end of a symlink, and gives nothing for a missing file")
+{
+    const TemporaryFolder folder;
+    createFile(folder.getPath("target.txt"), "text");
+    REQUIRE(symlink("target.txt", folder.getPath("link.txt").fn_str()) == 0);
+
+    const std::optional<FileStamp> target = FileResourceAccess::getStamp(folder.getPath("target.txt"));
+    const std::optional<FileStamp> link = FileResourceAccess::getStamp(folder.getPath("link.txt"));
+    REQUIRE(target.has_value());
+    REQUIRE(link.has_value());
+    CHECK(target->size == 4);
+    CHECK(link->modified == target->modified);
+    CHECK(link->size == target->size);
+    CHECK(link->index == target->index);
+    CHECK_FALSE(FileResourceAccess::getStamp(folder.getPath("missing.txt")).has_value());
 }
 
 //----------------------------------------------------------------------------------------------------------------------

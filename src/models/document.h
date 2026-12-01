@@ -5,9 +5,24 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <wx/string.h>
 
 //----------------------------------------------------------------------------------------------------------------------
+
+// What the system reports about a file, to tell whether another program has changed it. A program that saves by
+// writing a new file and renaming it over the old one changes the index, even within the same moment and size.
+struct FileStamp
+{
+    // In the system's own units, so it's only compared.
+    std::int64_t modified = 0;
+
+    std::uint64_t size = 0;
+
+    // The inode on macOS and Linux, the file index on Windows.
+    std::uint64_t index = 0;
+};
 
 enum class Encoding
 {
@@ -36,6 +51,10 @@ struct DocumentModel
 
     // As detected when the file was opened.
     LineEnding lineEnding = LineEnding::NONE;
+
+    // The file as padish last read, wrote or checked it. Empty when it was missing then, and for a document without a
+    // file.
+    std::optional<FileStamp> stamp;
 };
 
 struct UnencodableCharacter

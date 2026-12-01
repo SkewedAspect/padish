@@ -44,6 +44,9 @@ public:
     wxString getDisplayName() const;
     bool isReusable() const;
 
+    // Changes not saved to the file, or a file that's gone, so the text is only here. Looks at the disk each time.
+    bool hasUnsavedText() const;
+
     // Scintilla's own buffer, valid until the text changes.
     std::string_view getText() const;
 
@@ -51,8 +54,17 @@ public:
 
     // Replaces the text with the file's as one undo step and marks it saved. Only the part that differs is replaced:
     // Scintilla's undo history keeps both the removed and the inserted text, and the caret and view stay where they
-    // are when the change is elsewhere.
+    // are when the change is elsewhere. When it covers them, they stay on the same line numbers.
     void reloadDocument(const DocumentLoadResult& loaded);
+
+    // The file as the user has now seen it, after another program changed or removed it.
+    void setStamp(const std::optional<FileStamp>& stamp);
+
+    // Asks whether to reload a file that changed on disk while the tab has unsaved changes.
+    bool confirmReload();
+
+    // Says the file was deleted or moved, and that its text is still open.
+    void showMissingFile();
 
     SessionTabModel buildSessionTab() const;
 
@@ -61,10 +73,11 @@ public:
     void restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
                     const std::optional<std::string>& unsavedText, const SettingsModel& settings);
 
+    // Asks first when another program changed the file since the tab last read or wrote it.
     bool save();
     bool saveAs();
 
-    // Asks about unsaved changes. Returns false when the document should stay open.
+    // Asks about unsaved text. Returns false when the document should stay open.
     bool confirmClose();
 
     // Searches from the selection and selects the match.
@@ -93,10 +106,11 @@ private:
     DocumentModel _document;
     EditorOverridesModel _overrides;
 
-    void _replaceChangedText(std::string_view text);
+    TextChange _replaceChangedText(std::string_view text);
     bool _saveTo(const wxString& path);
     void _select(std::size_t start, std::size_t end);
     bool _confirmSaveAsUTF8(const UnencodableCharacter& unencodable);
+    bool _confirmSaveOverChange();
 
     int _getLineNumberWidth() const;
     void _updateLineNumberWidth();

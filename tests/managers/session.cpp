@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <doctest/doctest.h>
 #include <map>
 #include <memory>
@@ -62,6 +63,7 @@ SessionModel buildSession()
     saved.firstVisibleLine = 2;
     saved.zoom = -1;
     saved.overrides.useWordWrap = true;
+    saved.stamp = FileStamp{ 1764547200123456789, 12, 987654 };
 
     SessionTabModel untitled;
     untitled.tabID = 5;
@@ -79,6 +81,9 @@ SessionModel buildSession()
     edited.path = wxString::FromUTF8("/folder/\xC3\xA9" "dited.txt");
     edited.caret = 7;
     edited.unsaved = UnsavedDocumentModel{ Encoding::WINDOWS_1252, LineEnding::LF };
+
+    // A file modified before 1970, and the largest numbers a size and index can hold.
+    edited.stamp = FileStamp{ -1, UINT64_MAX, UINT64_MAX };
 
     SessionWindowModel second;
     second.tabs = { edited };
@@ -102,6 +107,13 @@ void checkSame(const SessionTabModel& actual, const SessionTabModel& expected)
     CHECK(actual.zoom == expected.zoom);
     CHECK(actual.overrides.useWordWrap == expected.overrides.useWordWrap);
     CHECK(actual.overrides.showLineNumbers == expected.overrides.showLineNumbers);
+    REQUIRE(actual.stamp.has_value() == expected.stamp.has_value());
+    if(actual.stamp)
+    {
+        CHECK(actual.stamp->modified == expected.stamp->modified);
+        CHECK(actual.stamp->size == expected.stamp->size);
+        CHECK(actual.stamp->index == expected.stamp->index);
+    }
     REQUIRE(actual.unsaved.has_value() == expected.unsaved.has_value());
     if(actual.unsaved)
     {

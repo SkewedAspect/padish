@@ -2,11 +2,13 @@
 // Session Keeper
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 #include <wx/app.h>
 #include <wx/filename.h>
 #include <wx/log.h>
@@ -215,14 +217,19 @@ bool SessionKeeper::_write()
 {
     SessionModel session;
     std::map<int, std::string_view> texts;
+
+    // Whether a tab's text is unsaved depends on its file, which can go or come back at any moment, so the texts follow
+    // what the tabs' models say. buildSessionWindow() lists the tabs in the window's order.
     const auto addWindow = [&session, &texts](const EditorFrame* frame)
     {
         session.windows.push_back(frame->buildSessionWindow());
-        for(const EditorPanel* panel : frame->listPanels())
+        const std::vector<SessionTabModel>& tabs = session.windows.back().tabs;
+        const std::vector<EditorPanel*> panels = frame->listPanels();
+        for(std::size_t index = 0; index < panels.size(); ++index)
         {
-            if(panel->getEditor()->GetModify())
+            if(tabs[index].unsaved)
             {
-                texts[panel->getTabID()] = panel->getText();
+                texts[tabs[index].tabID] = panels[index]->getText();
             }
         }
     };

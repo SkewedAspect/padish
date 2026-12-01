@@ -24,6 +24,15 @@ namespace
 {
 // wxStyledTextCtrl addresses text with int positions.
 constexpr std::size_t MAX_TEXT_SIZE = INT_MAX;
+
+bool isSameStamp(const std::optional<FileStamp>& first, const std::optional<FileStamp>& second)
+{
+    if(!first || !second)
+    {
+        return !first && !second;
+    }
+    return first->modified == second->modified && first->size == second->size && first->index == second->index;
+}
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -31,6 +40,9 @@ constexpr std::size_t MAX_TEXT_SIZE = INT_MAX;
 DocumentLoadResult DocumentManager::load(const wxString& path)
 {
     DocumentLoadResult result;
+
+    // Taken before reading, so a change made during the read shows up at the next check.
+    const std::optional<FileStamp> stamp = FileResourceAccess::getStamp(path);
 
     FileLoadResult file = FileResourceAccess::load(path);
     if(file.systemErrorCode)
@@ -50,6 +62,7 @@ DocumentLoadResult DocumentManager::load(const wxString& path)
     result.document.path = path;
     result.document.encoding = decoded.encoding;
     result.document.lineEnding = LineEndingEngine::detect(decoded.text);
+    result.document.stamp = stamp;
     result.text = std::move(decoded.text);
     return result;
 }
@@ -67,7 +80,30 @@ DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::str
 
     const FileSaveResult file = FileResourceAccess::save(document.path, encoded.bytes);
     result.systemErrorCode = file.systemErrorCode;
+    if(!file.systemErrorCode)
+    {
+        result.stamp = FileResourceAccess::getStamp(document.path);
+    }
     return result;
+}
+
+DiskCheckResult DocumentManager::checkDisk(const DocumentModel& document)
+{
+    if(document.path.empty())
+    {
+        return {};
+    }
+
+    const std::optional<FileStamp> stamp = FileResourceAccess::getStamp(document.path);
+    if(isSameStamp(stamp, document.stamp))
+    {
+        return { DiskStatus::UNCHANGED, stamp };
+    }
+    if(!stamp)
+    {
+        return { DiskStatus::MISSING, std::nullopt };
+    }
+    return { DiskStatus::CHANGED, stamp };
 }
 
 bool DocumentManager::fileExists(const wxString& path)

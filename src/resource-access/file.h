@@ -12,6 +12,9 @@
 #include <wx/file.h>
 #include <wx/string.h>
 
+// Models
+#include "models/document.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 struct FileLoadResult
@@ -43,6 +46,9 @@ bool exists(const wxString& path);
 // True when both paths lead to one file: through symlinks, hard links, `..`, or another case on a file system that
 // ignores case. A missing file only matches its own path.
 bool isSameFile(const wxString& first, const wxString& second);
+
+// The stamp of the file at the end of any symlinks. Empty when the system can't find the file or read its details.
+std::optional<FileStamp> getStamp(const wxString& path);
 
 // Creates the folders above it too. True when the folder exists afterwards.
 bool createFolder(const wxString& path);

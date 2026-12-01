@@ -39,6 +39,24 @@ struct DocumentSaveResult
 
     // The document's encoding has no bytes for this character. Nothing was written.
     std::optional<UnencodableCharacter> unencodable;
+
+    // The file as it was written.
+    std::optional<FileStamp> stamp;
+};
+
+enum class DiskStatus
+{
+    UNCHANGED,
+    CHANGED,
+    MISSING,
+};
+
+struct DiskCheckResult
+{
+    DiskStatus status = DiskStatus::UNCHANGED;
+
+    // The file as it is now, which the document takes once the change has been dealt with. Empty when it's missing.
+    std::optional<FileStamp> stamp;
 };
 
 namespace DocumentManager
@@ -47,6 +65,10 @@ DocumentLoadResult load(const wxString& path);
 
 // The text is taken by value so a UTF-8 document's text becomes the file's bytes without a copy.
 DocumentSaveResult save(const DocumentModel& document, std::string text);
+
+// Compares the document's file with its stamp. A file that was already missing at the last check counts as unchanged
+// while it stays missing, so its absence is reported once. A document without a file is always unchanged.
+DiskCheckResult checkDisk(const DocumentModel& document);
 
 // As FileResourceAccess describes them.
 bool fileExists(const wxString& path);
