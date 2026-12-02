@@ -165,9 +165,9 @@ private:
     }
 
     // macOS's own About panel shows only a name, version, copyright and description, the description in a scrolling
-    // view, and wxWidgets uses it only for info with nothing more. So there the licences are the description. Elsewhere
-    // a licence gets a view of its own: GTK's About box has a License button, and wxWidgets' own dialog, which Windows
-    // gets, a collapsible pane.
+    // view, and wxWidgets uses it only for info with nothing more. So there the licences are the description, and the
+    // project's page is in the Help menu alone. Elsewhere a licence gets a view of its own: GTK's About box has a
+    // License button, and wxWidgets' own dialog, which Windows gets, a collapsible pane. Both show the page as a link.
     void _showAbout() const
     {
         wxAboutDialogInfo info;
@@ -178,6 +178,7 @@ private:
         info.SetDescription(AppUtil::getLicences());
 #else
         info.SetLicence(AppUtil::getLicences());
+        info.SetWebSite(AppUtil::getHomepage());
 #endif
         wxAboutBox(info, _findFrontFrame());
     }

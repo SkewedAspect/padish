@@ -4,7 +4,7 @@
 
 cmake_minimum_required(VERSION 3.28)
 
-project(padish VERSION 0.0.0 LANGUAGES C CXX)
+project(padish VERSION 0.0.0 HOMEPAGE_URL "https://github.com/Morgul/padish" LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -68,6 +68,7 @@ add_library(padishCore STATIC
     src/managers/theme.cpp
     src/resource-access/file.cpp
     src/utils/config.cpp
+    src/utils/url.cpp
 )
 target_link_libraries(padishCore PUBLIC wx::base PRIVATE pcre2-8-static)
 
@@ -245,6 +246,7 @@ if(PADISH_BUILD_TESTS)
         tests/managers/settings.cpp
         tests/managers/theme.cpp
         tests/resource-access/file.cpp
+        tests/utils/url.cpp
     )
     target_link_libraries(padishTests PRIVATE padishCore doctest::doctest)
     target_include_directories(padishTests PRIVATE "${PROJECT_SOURCE_DIR}/tests" "${PROJECT_BINARY_DIR}/generated")

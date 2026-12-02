@@ -21,6 +21,12 @@ C++17 on wxWidgets, with Scintilla as the text control.
 
 Version 0.0.0, an early build. Only macOS on Apple Silicon is supported for now.
 
+## Reporting bugs
+
+Help > Report a Bug opens a new issue on GitHub with padish's version and the system it runs on filled in.
+Help > Padish on GitHub opens the project's page, which About Padish also links to on Windows and Linux. Both
+addresses come from `HOMEPAGE_URL` in `CMakeLists.txt`, and the issue's form is `.github/ISSUE_TEMPLATE/bug.yml`.
+
 ## Themes
 
 padish highlights syntax with a theme you choose in Settings: one theme for light mode and one for dark mode.

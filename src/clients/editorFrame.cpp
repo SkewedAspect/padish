@@ -75,6 +75,8 @@ enum MenuCommand
     INDENT_USING_SPACES,
     USE_DEFAULT_SETTINGS,
     AUTOMATIC_LANGUAGE,
+    PROJECT_PAGE,
+    REPORT_BUG,
 
     // Open Recent's files take the IDs from here up to RECENT_FILE_LAST, so this stays the last command.
     RECENT_FILE,
@@ -479,9 +481,12 @@ void EditorFrame::_buildMenuBar()
     viewMenu->Append(NEXT_TAB, "Show &Next Tab\tCtrl+Shift+]");
     viewMenu->Append(PREVIOUS_TAB, "Show &Previous Tab\tCtrl+Shift+[");
 
-    // On macOS, wxWidgets moves About to the app menu, and macOS gives the menu titled Help its search field. PadishApp
-    // shows the About box.
+    // On macOS, wxWidgets moves About to the app menu and hides the separator before it, and macOS gives the menu
+    // titled Help its search field. PadishApp shows the About box.
     auto* helpMenu = new wxMenu();
+    helpMenu->Append(PROJECT_PAGE, "Padish on &GitHub");
+    helpMenu->Append(REPORT_BUG, "&Report a Bug...");
+    helpMenu->AppendSeparator();
     helpMenu->Append(wxID_ABOUT, "&About Padish");
 
     // The menu bar owns its menus and the frame owns the menu bar.
@@ -493,6 +498,9 @@ void EditorFrame::_buildMenuBar()
     menuBar->Append(helpMenu, "&Help");
     SetMenuBar(menuBar);
 
+    // wxWidgets reports a browser that fails to open.
+    Bind(wxEVT_MENU, [](wxCommandEvent&) { wxLaunchDefaultBrowser(AppUtil::getHomepage()); }, PROJECT_PAGE);
+    Bind(wxEVT_MENU, [](wxCommandEvent&) { wxLaunchDefaultBrowser(AppUtil::getBugReportUrl()); }, REPORT_BUG);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _addPanel(); }, NEW_TAB);
     // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
     Bind(wxEVT_MENU, [](wxCommandEvent&) { (new EditorFrame())->Show(); }, wxID_NEW);

@@ -1,0 +1,32 @@
+name: Bug report
+description: Something padish does wrong.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How to make it happen again, if you know. Attach a sample file if the problem needs one.
+      placeholder: |
+        1. Open a Markdown file
+        2. Choose View > Language > Automatic
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Padish version
+      description: Help > Report a Bug fills this in. Otherwise About Padish shows it.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The operating system and its version. Help > Report a Bug fills this in.
