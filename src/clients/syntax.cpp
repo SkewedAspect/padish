@@ -713,7 +713,11 @@ Lexer getLexer(Language language)
         case Language::MAKEFILE:
             return buildLexer("makefile", MAKEFILE_STYLES);
         case Language::MARKDOWN:
-            return buildLexer("markdown", MARKDOWN_STYLES);
+        {
+            Lexer lexer = buildLexer("markdown", MARKDOWN_STYLES);
+            lexer.properties = { { "lexer.markdown.header.eolfill", "1" } };
+            return lexer;
+        }
         case Language::PERL:
             return buildLexer("perl", PERL_STYLES, { { 0, listWords(PERL_KEYWORDS) } });
         case Language::PHP:
