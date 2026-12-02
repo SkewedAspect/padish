@@ -7,6 +7,9 @@
 // Utils
 #include "utils/app.h"
 
+// Generated
+#include "about.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 // wxWidgets 3.3 turns tabbing off in its app delegate's applicationWillFinishLaunching:, which AppKit doesn't call for
@@ -21,6 +24,21 @@ void AppUtil::disableWindowTabbing([[maybe_unused]] wxApp& app)
 wxString AppUtil::getDataFolder()
 {
     return wxStandardPaths::Get().GetUserDataDir();
+}
+
+wxString AppUtil::getVersion()
+{
+    return wxString::FromUTF8(PADISH_VERSION);
+}
+
+wxString AppUtil::getCopyright()
+{
+    return wxString::FromUTF8(PADISH_COPYRIGHT);
+}
+
+wxString AppUtil::getLicences()
+{
+    return wxString::FromUTF8(PADISH_LICENCES);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

@@ -4,6 +4,7 @@
 
 #include <clocale>
 #include <memory>
+#include <wx/aboutdlg.h>
 #include <wx/app.h>
 #include <wx/config.h>
 #include <wx/fileconf.h>
@@ -78,6 +79,7 @@ public:
                 }
             },
             wxID_PREFERENCES);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { _showAbout(); }, wxID_ABOUT);
 
         // The editor windows send these up as their documents change.
         _sessionKeeper = std::make_unique<SessionKeeper>(dataFolder);
@@ -158,6 +160,24 @@ private:
             }
         }
         return true;
+    }
+
+    // macOS's own About panel shows only a name, version, copyright and description, the description in a scrolling
+    // view, and wxWidgets uses it only for info with nothing more. So there the licences are the description. Elsewhere
+    // a licence gets a view of its own: GTK's About box has a License button, and wxWidgets' own dialog, which Windows
+    // gets, a collapsible pane.
+    void _showAbout() const
+    {
+        wxAboutDialogInfo info;
+        info.SetName(GetAppDisplayName());
+        info.SetVersion(AppUtil::getVersion());
+        info.SetCopyright(AppUtil::getCopyright());
+#ifdef __WXOSX__
+        info.SetDescription(AppUtil::getLicences());
+#else
+        info.SetLicence(AppUtil::getLicences());
+#endif
+        wxAboutBox(info, _findFrontFrame());
     }
 
     // A frame that already closed stays in wxTopLevelWindows until the next idle event.

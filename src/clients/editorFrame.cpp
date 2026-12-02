@@ -481,12 +481,18 @@ void EditorFrame::_buildMenuBar()
     viewMenu->Append(NEXT_TAB, "Show &Next Tab\tCtrl+Shift+]");
     viewMenu->Append(PREVIOUS_TAB, "Show &Previous Tab\tCtrl+Shift+[");
 
+    // On macOS, wxWidgets moves About to the app menu, and macOS gives the menu titled Help its search field. PadishApp
+    // shows the About box.
+    auto* helpMenu = new wxMenu();
+    helpMenu->Append(wxID_ABOUT, "&About Padish");
+
     // The menu bar owns its menus and the frame owns the menu bar.
     auto* menuBar = new wxMenuBar();
     menuBar->Append(fileMenu, "&File");
     menuBar->Append(editMenu, "&Edit");
     menuBar->Append(formatMenu, "F&ormat");
     menuBar->Append(viewMenu, "&View");
+    menuBar->Append(helpMenu, "&Help");
     SetMenuBar(menuBar);
 
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _addPanel(); }, NEW_TAB);

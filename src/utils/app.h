@@ -17,6 +17,15 @@ void disableWindowTabbing(wxApp& app);
 
 // Where padish keeps its settings, session and themes: ~/Library/Application Support/padish on macOS.
 wxString getDataFolder();
+
+// The project's version, such as 0.0.0.
+wxString getVersion();
+
+// LICENSE's copyright line.
+wxString getCopyright();
+
+// LICENSE followed by THIRD_PARTY_NOTICES.md: the licences a copy of padish carries.
+wxString getLicences();
 }
 
 //----------------------------------------------------------------------------------------------------------------------

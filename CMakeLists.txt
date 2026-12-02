@@ -153,9 +153,12 @@ set_target_properties(padish PROPERTIES
 if(APPLE)
     set_target_properties(padish PROPERTIES OUTPUT_NAME "Padish")
 
-    # scripts/makeMacIcon.sh makes the icon from resources/padish.svg.
-    target_sources(padish PRIVATE resources/macos/padish.icns)
-    set_source_files_properties(resources/macos/padish.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    # scripts/makeMacIcon.sh makes the icon from resources/padish.svg. The licences go beside it, for anyone who
+    # looks inside the bundle.
+    target_sources(padish PRIVATE resources/macos/padish.icns LICENSE THIRD_PARTY_NOTICES.md)
+    set_source_files_properties(resources/macos/padish.icns LICENSE THIRD_PARTY_NOTICES.md
+        PROPERTIES MACOSX_PACKAGE_LOCATION Resources
+    )
 endif()
 
 # macOS takes the app's icon from the bundle. Other systems take it from each window, so the SVG is compiled in for
@@ -178,6 +181,26 @@ foreach(ICON_FILE IN LISTS PADISH_ICON_FILES)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ICON_FILE}")
 endforeach()
 configure_file(resources/builtInIcons.h.in "${PROJECT_BINARY_DIR}/generated/builtInIcons.h" @ONLY)
+
+# The About box shows the version, LICENSE's copyright line, and LICENSE followed by THIRD_PARTY_NOTICES.md, compiled
+# in as escaped bytes.
+file(STRINGS "${PROJECT_SOURCE_DIR}/LICENSE" PADISH_COPYRIGHT REGEX "^Copyright " LIMIT_COUNT 1)
+string(HEX "${PADISH_COPYRIGHT}" PADISH_COPYRIGHT_HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "\\\\x\\1" PADISH_COPYRIGHT_ESCAPED "${PADISH_COPYRIGHT_HEX}")
+file(READ "${PROJECT_SOURCE_DIR}/LICENSE" PADISH_LICENSE_HEX HEX)
+file(READ "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md" PADISH_NOTICES_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "\\\\x\\1" PADISH_LICENCES_ESCAPED
+    "${PADISH_LICENSE_HEX}0a${PADISH_NOTICES_HEX}"
+)
+configure_file(resources/about.h.in "${PROJECT_BINARY_DIR}/generated/about.h" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${PROJECT_SOURCE_DIR}/LICENSE"
+    "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
+)
+
+# Finder's Get Info shows it, with the sign the About box also puts in place of (c).
+string(REPLACE "(c)" "©" PADISH_BUNDLE_COPYRIGHT "${PADISH_COPYRIGHT}")
+set_target_properties(padish PROPERTIES MACOSX_BUNDLE_COPYRIGHT "${PADISH_BUNDLE_COPYRIGHT}")
 
 target_include_directories(padish PRIVATE "${PROJECT_BINARY_DIR}/generated")
 

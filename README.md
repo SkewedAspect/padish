@@ -111,4 +111,8 @@ Style and architecture rules are in [docs/conventions.md](docs/conventions.md).
 ## License
 
 MIT. See [LICENSE](LICENSE). The licences of third-party material padish includes are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). About Padish (in the app menu on macOS, the Help menu elsewhere)
+shows both, and the Mac app also carries them in `Padish.app/Contents/Resources`.
+
+THIRD_PARTY_NOTICES.md is shown as written, so it stays readable as plain text: licence texts are indented rather than
+fenced, and it has no link markup.
