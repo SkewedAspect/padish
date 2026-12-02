@@ -110,6 +110,10 @@ public:
     // The one place a tab's settings reach Scintilla. It changes only what differs: each of Scintilla's style setters
     // wraps the whole document again.
     void applySettings(const SettingsModel& settings);
+
+    const ThemeModel& getTheme() const;
+
+    // Applies the theme even when it's the tab's own, because what it leaves out comes from the system's colours.
     void applyTheme(const ThemeModel& theme);
 
 private:

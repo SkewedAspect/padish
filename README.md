@@ -21,6 +21,11 @@ C++17 on wxWidgets, with Scintilla as the text control.
 
 Version 0.0.0, an early build. Only macOS on Apple Silicon is supported for now.
 
+## Themes
+
+padish highlights syntax with a theme you choose in Settings: one theme for light mode and one for dark mode.
+[docs/themes.md](docs/themes.md) lists the built-in themes and describes how to write your own.
+
 ## Building
 
 Prerequisites:
@@ -80,4 +85,5 @@ Style and architecture rules are in [docs/conventions.md](docs/conventions.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The licences of third-party material padish includes are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

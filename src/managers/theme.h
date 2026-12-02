@@ -5,18 +5,27 @@
 #pragma once
 
 #include <vector>
+#include <wx/string.h>
 
 // Models
 #include "models/theme.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
+// Themes are named by their files: the built-in ones compiled into padish, and the user's *.ini files in the themes
+// folder. A user's theme replaces a built-in one with the same name.
 namespace ThemeManager
 {
-std::vector<ThemeModel> listBuiltInThemes();
+wxString getThemesFolder(const wxString& dataFolder);
 
-// Padish Dark for a dark background, Padish Light otherwise.
-ThemeModel loadDefaultTheme(bool hasDarkBackground);
+// True when the folder exists afterwards.
+bool createThemesFolder(const wxString& themesFolder);
+
+// Every theme, sorted by name.
+std::vector<ThemeModel> loadAll(const wxString& themesFolder);
+
+// Padish Dark or Padish Light, for a dark background or a light one, when there's no theme with the name.
+ThemeModel loadTheme(const wxString& themesFolder, const wxString& name, bool hasDarkBackground);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

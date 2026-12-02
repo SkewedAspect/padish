@@ -707,6 +707,11 @@ void EditorPanel::applySettings(const SettingsModel& settings)
     _setLineNumberWidth(resolved.showLineNumbers ? _getLineNumberWidth() : 0);
 }
 
+const ThemeModel& EditorPanel::getTheme() const
+{
+    return _theme;
+}
+
 void EditorPanel::applyTheme(const ThemeModel& theme)
 {
     _theme = theme;

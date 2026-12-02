@@ -74,8 +74,14 @@ padish_configure_target(padishCore)
 
 # The built-in themes are compiled in, each as a string of escaped bytes, and named by their file names.
 set(PADISH_THEME_FILES
+    "resources/themes/Gruvbox Dark.ini"
+    "resources/themes/Gruvbox Light.ini"
     "resources/themes/Padish Dark.ini"
     "resources/themes/Padish Light.ini"
+    "resources/themes/Solarized Dark.ini"
+    "resources/themes/Solarized Light.ini"
+    "resources/themes/Tomorrow Night.ini"
+    "resources/themes/Tomorrow.ini"
 )
 set(PADISH_THEME_TEXTS "")
 set(PADISH_THEME_ENTRIES "")

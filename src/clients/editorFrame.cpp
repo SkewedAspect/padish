@@ -37,6 +37,7 @@
 #include "managers/theme.h"
 
 // Utils
+#include "utils/app.h"
 #include "utils/dialog.h"
 #include "utils/font.h"
 
@@ -83,9 +84,11 @@ constexpr int LANGUAGE_FIRST = RECENT_FILE_LAST + 1;
 
 // Picked by how dark the window background is rather than by the system's setting: on Windows, an app stays light until
 // it asks for dark mode.
-ThemeModel loadTheme()
+ThemeModel loadTheme(const SettingsModel& settings)
 {
-    return ThemeManager::loadDefaultTheme(wxSystemSettings::GetAppearance().IsUsingDarkBackground());
+    const bool hasDarkBackground = wxSystemSettings::GetAppearance().IsUsingDarkBackground();
+    return ThemeManager::loadTheme(ThemeManager::getThemesFolder(AppUtil::getDataFolder()),
+                                   hasDarkBackground ? settings.darkTheme : settings.lightTheme, hasDarkBackground);
 }
 
 // Format > Line Endings' items, with the line ending each converts to and Scintilla's mode for giving it to new lines.
@@ -288,7 +291,7 @@ void EditorFrame::_buildWindow()
     Bind(wxEVT_SYS_COLOUR_CHANGED,
          [this](wxSysColourChangedEvent& event)
          {
-             const ThemeModel theme = loadTheme();
+             const ThemeModel theme = loadTheme(SettingsManager::load(*wxConfig::Get()));
              for(EditorPanel* panel : listPanels())
              {
                  panel->applyTheme(theme);
@@ -767,7 +770,7 @@ void EditorFrame::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
     const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
 
     // The notebook deletes its pages.
-    auto* panel = new EditorPanel(_notebook, settings, loadTheme(), tab.tabID);
+    auto* panel = new EditorPanel(_notebook, settings, loadTheme(settings), tab.tabID);
     _notebook->AddPage(panel, panel->getDisplayName(), false);
     panel->restoreTab(tab, saved, unsavedText, settings);
     _updateTabLabel(panel);
@@ -807,7 +810,8 @@ SessionWindowModel EditorFrame::buildSessionWindow() const
 EditorPanel* EditorFrame::_addPanel()
 {
     // The notebook deletes its pages.
-    auto* panel = new EditorPanel(_notebook, SettingsManager::load(*wxConfig::Get()), loadTheme());
+    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+    auto* panel = new EditorPanel(_notebook, settings, loadTheme(settings));
     _notebook->AddPage(panel, panel->getDisplayName(), true);
     _updateTabBarHeight();
     _onActivePanelChanged();
@@ -1402,8 +1406,15 @@ void EditorFrame::_applySettings(const SettingsModel& settings)
 {
     _updateStatusBar(settings);
     _updateTabBarHeight();
+
+    // Applying a theme wraps the whole document again, so a tab whose theme is the same keeps its styles.
+    const ThemeModel theme = loadTheme(settings);
     for(EditorPanel* panel : listPanels())
     {
+        if(panel->getTheme() != theme)
+        {
+            panel->applyTheme(theme);
+        }
         panel->applySettings(settings);
     }
 }

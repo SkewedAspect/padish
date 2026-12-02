@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <tuple>
 #include <wx/string.h>
 
 // Models
@@ -47,5 +48,28 @@ struct ThemeModel
     // A role the theme doesn't style is plain text.
     std::map<Role, RoleStyle> roles;
 };
+
+inline bool operator==(const RGBColour& first, const RGBColour& second)
+{
+    return std::tie(first.red, first.green, first.blue) == std::tie(second.red, second.green, second.blue);
+}
+
+inline bool operator==(const RoleStyle& first, const RoleStyle& second)
+{
+    return std::tie(first.colour, first.bold, first.italic) == std::tie(second.colour, second.bold, second.italic);
+}
+
+inline bool operator==(const ThemeModel& first, const ThemeModel& second)
+{
+    return std::tie(first.name, first.background, first.text, first.caret, first.selection, first.lineNumberBackground,
+                    first.lineNumberText, first.roles) ==
+           std::tie(second.name, second.background, second.text, second.caret, second.selection,
+                    second.lineNumberBackground, second.lineNumberText, second.roles);
+}
+
+inline bool operator!=(const ThemeModel& first, const ThemeModel& second)
+{
+    return !(first == second);
+}
 
 //----------------------------------------------------------------------------------------------------------------------

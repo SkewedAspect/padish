@@ -9,7 +9,6 @@
 #include <wx/fileconf.h>
 #include <wx/filename.h>
 #include <wx/log.h>
-#include <wx/stdpaths.h>
 
 // Clients
 #include "clients/editorFrame.h"
@@ -46,7 +45,7 @@ public:
         // wxWidgets' default settings file on macOS is ~/Library/Preferences/padish Preferences, a Classic Mac OS name
         // in a folder macOS keeps for preference lists named by bundle ID. wxWidgets creates the folder when it first
         // saves, and takes ownership of the config, deleting it when the app exits.
-        const wxString dataFolder = wxStandardPaths::Get().GetUserDataDir();
+        const wxString dataFolder = AppUtil::getDataFolder();
         const wxFileName settingsPath(dataFolder, "settings.ini");
         auto config = std::make_unique<wxFileConfig>(wxEmptyString, wxEmptyString, settingsPath.GetFullPath(),
                                                      wxEmptyString, wxCONFIG_USE_LOCAL_FILE);

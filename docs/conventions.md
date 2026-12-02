@@ -149,11 +149,11 @@ less code.
 
 | Layer | Directory | Holds |
 |-------|-----------|-------|
-| Clients | `src/clients/` | The wxApp, windows, menus, dialogs, the Scintilla control |
-| Managers | `src/managers/` | Coordination of engines and resource access: `DocumentManager`, `SessionManager`, `SettingsManager` |
-| Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion, searching and replacing, finding where two texts differ |
+| Clients | `src/clients/` | The wxApp, windows, menus, dialogs, the Scintilla control, and `SyntaxStyler`, which sets Scintilla's lexer and applies themes |
+| Managers | `src/managers/` | Coordination of engines and resource access: `DocumentManager`, `SessionManager`, `SettingsManager`, `ThemeManager` |
+| Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion, searching and replacing, finding where two texts differ, language detection (`LanguageEngine`), theme parsing (`ThemeEngine`) |
 | Resource Access | `src/resource-access/` | All I/O: `FileResourceAccess` |
-| Models | `src/models/` | Plain data passed between layers: `DocumentModel`, `SessionModel`, `SettingsModel` |
+| Models | `src/models/` | Plain data passed between layers: `DocumentModel`, `SessionModel`, `SettingsModel`, `ThemeModel`, the `Language` enum |
 | Utils | `src/utils/` | Helpers any layer may call, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone: `AppUtil`, `ColourUtil`, `FontUtil`, `SpinCtrlUtil` |
 
 - Clients call managers. Managers call engines and resource access. Engines and resource access call neither each

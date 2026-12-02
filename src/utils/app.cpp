@@ -2,6 +2,8 @@
 // App Utilities
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <wx/stdpaths.h>
+
 // Utils
 #include "utils/app.h"
 
@@ -14,6 +16,11 @@ void AppUtil::disableWindowTabbing([[maybe_unused]] wxApp& app)
 #ifdef __WXOSX__
     app.OSXEnableAutomaticTabbing(false);
 #endif
+}
+
+wxString AppUtil::getDataFolder()
+{
+    return wxStandardPaths::Get().GetUserDataDir();
 }
 
 //----------------------------------------------------------------------------------------------------------------------

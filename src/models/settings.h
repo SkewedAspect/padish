@@ -30,6 +30,10 @@ struct SettingsModel
     bool showStatusBar = true;
     bool showTabBarWithOneTab = true;
     RestoreSession restoreSession = RestoreSession::UNSAVED_DOCUMENTS;
+
+    // Theme names, one for each of the system's light and dark modes.
+    wxString lightTheme = "Padish Light";
+    wxString darkTheme = "Padish Dark";
 };
 
 //----------------------------------------------------------------------------------------------------------------------

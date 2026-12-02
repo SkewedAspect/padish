@@ -33,6 +33,8 @@ void checkSame(const SettingsModel& actual, const SettingsModel& expected)
     CHECK(actual.showStatusBar == expected.showStatusBar);
     CHECK(actual.showTabBarWithOneTab == expected.showTabBarWithOneTab);
     CHECK(actual.restoreSession == expected.restoreSession);
+    CHECK(actual.lightTheme == expected.lightTheme);
+    CHECK(actual.darkTheme == expected.darkTheme);
 }
 }
 
@@ -55,6 +57,8 @@ TEST_CASE("saved settings load back the same")
     settings.showStatusBar = false;
     settings.showTabBarWithOneTab = false;
     settings.restoreSession = RestoreSession::ALL_DOCUMENTS;
+    settings.lightTheme = "Solarized Light";
+    settings.darkTheme = wxString::FromUTF8("Th\xC3\xA8me sombre");
 
     wxStringInputStream emptyStream("");
     wxFileConfig written(emptyStream);
@@ -98,13 +102,14 @@ TEST_CASE("save reports a settings file it can't write")
 
 TEST_CASE("load uses the default for a value padish doesn't accept")
 {
-    wxStringInputStream stream("fontSize=0\nrestoreSession=sometimes\nuseWordWrap=1\n");
+    wxStringInputStream stream("fontSize=0\nrestoreSession=sometimes\nuseWordWrap=1\nlightTheme=\n");
     const wxFileConfig config(stream);
 
     const SettingsModel loaded = SettingsManager::load(config);
     const SettingsModel defaults;
     CHECK(loaded.fontSize == defaults.fontSize);
     CHECK(loaded.restoreSession == defaults.restoreSession);
+    CHECK(loaded.lightTheme == defaults.lightTheme);
     CHECK(loaded.useWordWrap);
 }
 

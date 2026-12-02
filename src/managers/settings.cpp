@@ -20,6 +20,8 @@ constexpr const char* SHOW_LINE_NUMBERS_KEY = "showLineNumbers";
 constexpr const char* SHOW_STATUS_BAR_KEY = "showStatusBar";
 constexpr const char* SHOW_TAB_BAR_WITH_ONE_TAB_KEY = "showTabBarWithOneTab";
 constexpr const char* RESTORE_SESSION_KEY = "restoreSession";
+constexpr const char* LIGHT_THEME_KEY = "lightTheme";
+constexpr const char* DARK_THEME_KEY = "darkTheme";
 constexpr const char* RECENT_FILES_GROUP = "recentFiles";
 
 int readInt(const wxConfigBase& config, const char* key, int defaultValue, int min, int max)
@@ -30,6 +32,13 @@ int readInt(const wxConfigBase& config, const char* key, int defaultValue, int m
         return defaultValue;
     }
     return static_cast<int>(value);
+}
+
+// An empty name can't be a theme's, so it reads as the default.
+wxString readThemeName(const wxConfigBase& config, const char* key, const wxString& defaultValue)
+{
+    const wxString name = config.Read(key, defaultValue);
+    return name.empty() ? defaultValue : name;
 }
 
 // Stored by name, so reordering the enum can't change a saved choice.
@@ -96,6 +105,8 @@ SettingsModel SettingsManager::load(const wxConfigBase& config)
     settings.showStatusBar = config.ReadBool(SHOW_STATUS_BAR_KEY, defaults.showStatusBar);
     settings.showTabBarWithOneTab = config.ReadBool(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, defaults.showTabBarWithOneTab);
     settings.restoreSession = readRestoreSession(config, defaults.restoreSession);
+    settings.lightTheme = readThemeName(config, LIGHT_THEME_KEY, defaults.lightTheme);
+    settings.darkTheme = readThemeName(config, DARK_THEME_KEY, defaults.darkTheme);
     return settings;
 }
 
@@ -111,6 +122,8 @@ bool SettingsManager::save(wxConfigBase& config, const SettingsModel& settings)
     config.Write(SHOW_STATUS_BAR_KEY, settings.showStatusBar);
     config.Write(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, settings.showTabBarWithOneTab);
     config.Write(RESTORE_SESSION_KEY, formatRestoreSession(settings.restoreSession));
+    config.Write(LIGHT_THEME_KEY, settings.lightTheme);
+    config.Write(DARK_THEME_KEY, settings.darkTheme);
     return config.Flush();
 }
 

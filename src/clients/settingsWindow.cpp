@@ -3,13 +3,16 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <memory>
+#include <wx/artprov.h>
 #include <wx/button.h>
 #include <wx/checkbox.h>
+#include <wx/choice.h>
 #include <wx/config.h>
 #include <wx/panel.h>
 #include <wx/radiobut.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
+#include <wx/utils.h>
 
 // Clients
 #include "clients/editorFrame.h"
@@ -17,8 +20,14 @@
 
 // Managers
 #include "managers/settings.h"
+#include "managers/theme.h"
+
+// Models
+#include "models/theme.h"
 
 // Utils
+#include "utils/app.h"
+#include "utils/dialog.h"
 #include "utils/font.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -32,11 +41,14 @@ public:
 
 private:
     void _showSettings();
+    void _openThemesFolder();
 
     wxRadioButton* _allDocuments;
     wxRadioButton* _unsavedDocuments;
     wxRadioButton* _noDocuments;
     wxStaticText* _font;
+    wxChoice* _lightTheme;
+    wxChoice* _darkTheme;
     wxCheckBox* _useWordWrap;
     wxCheckBox* _showLineNumbers;
     wxCheckBox* _showStatusBar;
@@ -70,6 +82,12 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
                              wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
     auto* chooseFont = new wxButton(this, wxID_ANY, L"Choose…");
 
+    // A fixed width, as for the font, since a theme added to the folder while Settings is open joins the lists.
+    _lightTheme = new wxChoice(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(180, -1)));
+    _darkTheme = new wxChoice(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(180, -1)));
+    auto* openThemesFolder = new wxButton(this, wxID_ANY, "Open Themes Folder");
+    openThemesFolder->SetBitmap(wxArtProvider::GetBitmapBundle(wxART_FOLDER_OPEN, wxART_BUTTON));
+
     _useWordWrap = new wxCheckBox(this, wxID_ANY, "Word Wrap");
     _showLineNumbers = new wxCheckBox(this, wxID_ANY, "Line Numbers");
     _showStatusBar = new wxCheckBox(this, wxID_ANY, "Status Bar");
@@ -102,6 +120,12 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
     form->Add(restoreSession);
     form->Add(new wxStaticText(this, wxID_ANY, "Font:"), wxSizerFlags().Right().CentreVertical());
     form->Add(font);
+    form->Add(new wxStaticText(this, wxID_ANY, "Light Mode Theme:"), wxSizerFlags().Right().CentreVertical());
+    form->Add(_lightTheme);
+    form->Add(new wxStaticText(this, wxID_ANY, "Dark Mode Theme:"), wxSizerFlags().Right().CentreVertical());
+    form->Add(_darkTheme);
+    form->AddSpacer(0);
+    form->Add(openThemesFolder);
     form->Add(new wxStaticText(this, wxID_ANY, "Editor:"), wxSizerFlags().Right());
     form->Add(editor);
     form->Add(new wxStaticText(this, wxID_ANY, "Windows:"), wxSizerFlags().Right());
@@ -135,6 +159,22 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
 
     chooseFont->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EditorFrame::chooseFont(this); });
 
+    _lightTheme->Bind(wxEVT_CHOICE,
+                      [this](wxCommandEvent& event)
+                      {
+                          const wxString name = event.GetString();
+                          EditorFrame::changeSettings(this,
+                                                      [&name](SettingsModel& settings) { settings.lightTheme = name; });
+                      });
+    _darkTheme->Bind(wxEVT_CHOICE,
+                     [this](wxCommandEvent& event)
+                     {
+                         const wxString name = event.GetString();
+                         EditorFrame::changeSettings(this,
+                                                     [&name](SettingsModel& settings) { settings.darkTheme = name; });
+                     });
+    openThemesFolder->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { _openThemesFolder(); });
+
     _useWordWrap->Bind(wxEVT_CHECKBOX,
                        [this](wxCommandEvent& event)
                        {
@@ -165,9 +205,19 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
                                         { settings.showTabBarWithOneTab = showTabBarWithOneTab; });
                                 });
 
-    // A change can also come from Format > Font... while Settings is open. The panel lasts as long as its window, so
-    // the handler can't outlive it.
-    wxGetTopLevelParent(this)->Bind(EVT_SETTINGS_CHANGED, [this](wxCommandEvent&) { _showSettings(); });
+    // A change can also come from Format > Font... while Settings is open, and themes from the themes folder while
+    // another app is in front. The panel lasts as long as its window, so the handlers can't outlive it.
+    wxWindow* window = wxGetTopLevelParent(this);
+    window->Bind(EVT_SETTINGS_CHANGED, [this](wxCommandEvent&) { _showSettings(); });
+    window->Bind(wxEVT_ACTIVATE,
+                 [this](wxActivateEvent& event)
+                 {
+                     if(event.GetActive())
+                     {
+                         _showSettings();
+                     }
+                     event.Skip();
+                 });
 }
 
 void GeneralSettingsPanel::_showSettings()
@@ -189,10 +239,41 @@ void GeneralSettingsPanel::_showSettings()
     const wxFont font = FontUtil::buildEditorFont(settings.fontFace, settings.fontSize);
     _font->SetLabelText(wxString::Format("%s %d pt", font.GetFaceName(), settings.fontSize));
 
+    wxArrayString themeNames;
+    for(const ThemeModel& theme : ThemeManager::loadAll(ThemeManager::getThemesFolder(AppUtil::getDataFolder())))
+    {
+        themeNames.Add(theme.name);
+    }
+
+    // A saved theme that's gone shows as the default, which the windows use in its place.
+    const auto showTheme = [&themeNames](wxChoice* choice, const wxString& name, const wxString& defaultName)
+    {
+        choice->Set(themeNames);
+        const int index = choice->FindString(name, true);
+        choice->SetSelection(index != wxNOT_FOUND ? index : choice->FindString(defaultName, true));
+    };
+    const SettingsModel defaults;
+    showTheme(_lightTheme, settings.lightTheme, defaults.lightTheme);
+    showTheme(_darkTheme, settings.darkTheme, defaults.darkTheme);
+
     _useWordWrap->SetValue(settings.useWordWrap);
     _showLineNumbers->SetValue(settings.showLineNumbers);
     _showStatusBar->SetValue(settings.showStatusBar);
     _hideTabBarWithOneTab->SetValue(!settings.showTabBarWithOneTab);
+}
+
+void GeneralSettingsPanel::_openThemesFolder()
+{
+    const wxString themesFolder = ThemeManager::getThemesFolder(AppUtil::getDataFolder());
+    if(!ThemeManager::createThemesFolder(themesFolder))
+    {
+        DialogUtil::showError(this, L"Couldn’t create the themes folder.", themesFolder);
+        return;
+    }
+    if(!wxLaunchDefaultApplication(themesFolder))
+    {
+        DialogUtil::showError(this, L"Couldn’t open the themes folder.", themesFolder);
+    }
 }
 
 //----------------------------------------------------------------------------------------------------------------------
