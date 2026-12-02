@@ -90,6 +90,10 @@ LineEnding detectLineEnding(std::string_view text);
 // Sets the document's modeline from the text, and its language from the modeline, or else as LanguageEngine detects
 // it from the file name in the document's path, which is empty for a document that hasn't been saved.
 void detectLanguage(DocumentModel& document, std::string_view text);
+
+// The lines detectLanguage() reads, as ModelineEngine::buildExcerpt describes, so it can read them alone as a text
+// changes.
+std::string buildDetectionExcerpt(std::size_t lineCount, const LineReader& readLine);
 std::vector<Language> listLanguages();
 }
 

@@ -80,6 +80,7 @@ private:
     void _buildWindow();
     void _buildNotebook();
     void _buildMenuBar();
+    wxMenu* _buildLanguageMenu();
     void _buildStatusBar(const SettingsModel& settings);
 
     EditorPanel* _addPanel();

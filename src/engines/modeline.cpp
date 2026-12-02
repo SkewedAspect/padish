@@ -2,9 +2,12 @@
 // Modeline Engine
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -16,6 +19,13 @@
 namespace
 {
 constexpr std::size_t CHECKED_LINES = 5;
+
+// The blank lines an excerpt reads past while it looks for the Emacs line.
+constexpr std::size_t MAX_BLANK_LINES = 1000;
+
+// Stands in an excerpt for the lines it didn't read while looking for the Emacs line, so the Emacs line isn't taken
+// from the last lines. It isn't blank, and has no -*- or modeline.
+constexpr std::string_view UNREAD_LINES = "...\n";
 constexpr int MIN_WIDTH = 1;
 constexpr int MAX_WIDTH = 32;
 
@@ -494,6 +504,71 @@ ModelineModel ModelineEngine::parse(std::string_view text)
         }
     }
     return modeline;
+}
+
+std::string ModelineEngine::buildExcerpt(std::size_t lineCount, const LineReader& readLine)
+{
+    std::map<std::size_t, std::string> readLines;
+    const auto read = [&readLines, &readLine](std::size_t line) -> const std::string&
+    {
+        auto found = readLines.find(line);
+        if(found == readLines.end())
+        {
+            found = readLines.emplace(line, readLine(line, EXCERPT_LINE_LENGTH)).first;
+        }
+        return found->second;
+    };
+    const auto isBlank = [](std::string_view text)
+    {
+        return text.find_first_not_of(" \t\r\n") == std::string_view::npos;
+    };
+
+    std::set<std::size_t> lines;
+    for(std::size_t line = 0; line < std::min(lineCount, CHECKED_LINES); ++line)
+    {
+        lines.insert(line);
+    }
+
+    // Blank lines between the first five and the Emacs line are left out, since parse() skips them anyway.
+    std::size_t emacsLine = 0;
+    bool isEmacsLineUnread = false;
+    while(emacsLine < lineCount && isBlank(read(emacsLine)))
+    {
+        if(emacsLine == MAX_BLANK_LINES)
+        {
+            isEmacsLineUnread = true;
+            break;
+        }
+        ++emacsLine;
+    }
+    if(emacsLine < lineCount && !isEmacsLineUnread)
+    {
+        lines.insert(emacsLine);
+        const std::string& text = read(emacsLine);
+        const std::string_view start =
+            std::string_view(text).substr(std::min(text.find_first_not_of(" \t"), text.size()));
+        if((startsWith(start, "#!") || startsWith(start, "'\\\"")) && emacsLine + 1 < lineCount)
+        {
+            lines.insert(emacsLine + 1);
+        }
+    }
+
+    // One more than the last five, since a final line break leaves an empty last line, which parse() doesn't count.
+    for(std::size_t line = lineCount > CHECKED_LINES + 1 ? lineCount - CHECKED_LINES - 1 : 0; line < lineCount; ++line)
+    {
+        lines.insert(line);
+    }
+
+    std::string excerpt;
+    for(const std::size_t line : lines)
+    {
+        excerpt += read(line);
+        if(isEmacsLineUnread && line == CHECKED_LINES - 1)
+        {
+            excerpt += UNREAD_LINES;
+        }
+    }
+    return excerpt;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

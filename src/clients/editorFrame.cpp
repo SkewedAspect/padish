@@ -73,6 +73,8 @@ enum MenuCommand
     LINE_ENDING_CRLF,
     LINE_ENDING_CR,
     INDENT_USING_SPACES,
+    USE_DEFAULT_SETTINGS,
+    AUTOMATIC_LANGUAGE,
 
     // Open Recent's files take the IDs from here up to RECENT_FILE_LAST, so this stays the last command.
     RECENT_FILE,
@@ -337,6 +339,7 @@ void EditorFrame::_buildWindow()
              }
          });
     Bind(EVT_DOCUMENT_SAVED_AS, [](wxCommandEvent& event) { _addRecentFile(event.GetString()); });
+    Bind(EVT_LANGUAGE_DETECTED, [this](wxCommandEvent&) { _updateDocumentStatus(); });
 
     // Sent once for each undo and redo, after the tab has looked at its line endings again.
     Bind(wxEVT_STC_MODIFIED,
@@ -461,20 +464,15 @@ void EditorFrame::_buildMenuBar()
     lineEndingMenu->AppendRadioItem(LINE_ENDING_CRLF, "&CRLF (Windows)");
     lineEndingMenu->AppendRadioItem(LINE_ENDING_CR, "C&R (classic Mac OS)");
     formatMenu->AppendSubMenu(lineEndingMenu, "&Line Endings");
+    formatMenu->AppendSeparator();
+    formatMenu->Append(USE_DEFAULT_SETTINGS, "Use &Default Settings");
 
     auto* viewMenu = new wxMenu();
     viewMenu->Append(wxID_ZOOM_IN, "Zoom &In\tCtrl+=");
     viewMenu->Append(wxID_ZOOM_OUT, "Zoom &Out\tCtrl+-");
     viewMenu->Append(wxID_ZOOM_100, "&Actual Size\tCtrl+0");
     viewMenu->AppendSeparator();
-    auto* languageMenu = new wxMenu();
-    const std::vector<Language> languages = DocumentManager::listLanguages();
-    for(std::size_t index = 0; index < languages.size(); ++index)
-    {
-        languageMenu->AppendRadioItem(LANGUAGE_FIRST + static_cast<int>(index),
-                                      SyntaxStyler::getDisplayName(languages[index]));
-    }
-    viewMenu->AppendSubMenu(languageMenu, "Lan&guage");
+    viewMenu->AppendSubMenu(_buildLanguageMenu(), "Lan&guage");
     viewMenu->AppendCheckItem(LINE_NUMBERS, "&Line Numbers");
     viewMenu->AppendCheckItem(STATUS_BAR, "&Status Bar");
     viewMenu->AppendSeparator();
@@ -639,7 +637,8 @@ void EditorFrame::_buildMenuBar()
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _goToLine(); }, GO_TO_LINE);
 
     // Font, Word Wrap, Tab Width, Indent Using Spaces and Line Numbers set the active tab's own value and Status Bar
-    // this window's, none of them a default. Only the Settings window changes the default font.
+    // this window's, none of them a default. Only the Settings window changes the default font. Use Default Settings
+    // clears the tab's own values.
     Bind(
         wxEVT_MENU,
         [this](wxCommandEvent&)
@@ -780,8 +779,62 @@ void EditorFrame::_buildMenuBar()
         },
         STATUS_BAR);
 
-    // The checked language is the active tab's, chosen or detected. Choosing one keeps it for the tab, even when it's
-    // the language already shown.
+    Bind(
+        wxEVT_UPDATE_UI,
+        [this](wxUpdateUIEvent& event)
+        {
+            const EditorPanel* panel = _getActivePanel();
+            event.Enable(panel != nullptr && panel->getOverrides() != EditorOverridesModel{} &&
+                         _findWindowInFront() == nullptr);
+        },
+        USE_DEFAULT_SETTINGS);
+    Bind(
+        wxEVT_MENU, [this](wxCommandEvent&)
+        { _getActivePanel()->setOverrides(EditorOverridesModel{}, SettingsManager::load(*wxConfig::Get())); },
+        USE_DEFAULT_SETTINGS);
+
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(true); }, NEXT_TAB);
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(false); }, PREVIOUS_TAB);
+}
+
+// Check items, not radio items: while Automatic is checked, no language is.
+wxMenu* EditorFrame::_buildLanguageMenu()
+{
+    // The menu bar owns its menus, submenus included.
+    auto* languageMenu = new wxMenu();
+    languageMenu->AppendCheckItem(AUTOMATIC_LANGUAGE, "&Automatic");
+    languageMenu->AppendSeparator();
+    const std::vector<Language> languages = DocumentManager::listLanguages();
+    for(std::size_t index = 0; index < languages.size(); ++index)
+    {
+        languageMenu->AppendCheckItem(LANGUAGE_FIRST + static_cast<int>(index),
+                                      SyntaxStyler::getDisplayName(languages[index]));
+    }
+
+    // Automatic is checked while the active tab has no language chosen, and names the one it has instead. Choosing a
+    // language keeps it for the tab, even when it's the detected one.
+    Bind(
+        wxEVT_UPDATE_UI,
+        [this](wxUpdateUIEvent& event)
+        {
+            const EditorPanel* panel = _getActivePanel();
+            if(panel != nullptr)
+            {
+                event.SetText(
+                    wxString::Format("&Automatic (%s)", SyntaxStyler::getDisplayName(panel->getDetectedLanguage())));
+            }
+            event.Check(panel != nullptr && !panel->getChosenLanguage());
+            event.Enable(_findWindowInFront() == nullptr);
+        },
+        AUTOMATIC_LANGUAGE);
+    Bind(
+        wxEVT_MENU,
+        [this](wxCommandEvent&)
+        {
+            _getActivePanel()->setLanguage(std::nullopt);
+            _updateDocumentStatus();
+        },
+        AUTOMATIC_LANGUAGE);
     const int languageLast = LANGUAGE_FIRST + static_cast<int>(languages.size()) - 1;
     Bind(
         wxEVT_UPDATE_UI,
@@ -789,7 +842,7 @@ void EditorFrame::_buildMenuBar()
         {
             const EditorPanel* panel = _getActivePanel();
             const auto index = static_cast<std::size_t>(event.GetId() - LANGUAGE_FIRST);
-            event.Check(panel != nullptr && index < languages.size() && panel->getLanguage() == languages[index]);
+            event.Check(panel != nullptr && index < languages.size() && panel->getChosenLanguage() == languages[index]);
             event.Enable(_findWindowInFront() == nullptr);
         },
         LANGUAGE_FIRST, languageLast);
@@ -805,9 +858,7 @@ void EditorFrame::_buildMenuBar()
             }
         },
         LANGUAGE_FIRST, languageLast);
-
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(true); }, NEXT_TAB);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(false); }, PREVIOUS_TAB);
+    return languageMenu;
 }
 
 void EditorFrame::_buildStatusBar(const SettingsModel& settings)

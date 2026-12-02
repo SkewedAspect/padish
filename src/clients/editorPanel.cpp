@@ -148,9 +148,11 @@ private:
 int nextTabID = 1;
 }
 
-// The event type's initializer, wxNewEventType(), only increments a counter.
+// The event types' initializer, wxNewEventType(), only increments a counter.
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 wxDEFINE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+wxDEFINE_EVENT(EVT_LANGUAGE_DETECTED, wxCommandEvent);
 
 //----------------------------------------------------------------------------------------------------------------------
 // Construction
@@ -187,6 +189,19 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, ThemeM
                       if(_hasReplacedLineEndings)
                       {
                           _detectLineEnding();
+                      }
+                      event.Skip();
+                  });
+
+    // Typing or undoing a shebang or modeline changes what the tab detects. Scintilla also reports restyling as a
+    // change of content.
+    _editor->Bind(wxEVT_STC_UPDATEUI,
+                  [this](wxStyledTextEvent& event)
+                  {
+                      const auto updated = static_cast<unsigned int>(event.GetUpdated());
+                      if((updated & static_cast<unsigned int>(wxSTC_UPDATE_CONTENT)) != 0)
+                      {
+                          _detectAgainIfChanged();
                       }
                       event.Skip();
                   });
@@ -258,6 +273,7 @@ void EditorPanel::showDocument(const DocumentLoadResult& loaded)
     _editor->GotoPos(0);
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
     _hasReplacedLineEndings = false;
+    _detectionExcerpt = _readDetectionExcerpt();
     _updateLanguage();
 }
 
@@ -274,6 +290,7 @@ void EditorPanel::reloadDocument(const DocumentLoadResult& loaded)
     _editor->SetSavePoint();
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
     _hasReplacedLineEndings = true;
+    _detectionExcerpt = _readDetectionExcerpt();
     _updateLanguage();
 
     // Scintilla moves a position inside the replaced text, or at its end, to the start of the replacement, which can be
@@ -394,6 +411,7 @@ void EditorPanel::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
         _replaceChangedText(*unsavedText);
         _hasReplacedLineEndings = true;
         DocumentManager::detectLanguage(_document, *unsavedText);
+        _detectionExcerpt = _readDetectionExcerpt();
     }
     _chosenLanguage = tab.language;
     _updateLanguage();
@@ -470,6 +488,7 @@ bool EditorPanel::_saveTo(const wxString& path)
     if(isNewPath)
     {
         DocumentManager::detectLanguage(document, getText());
+        _detectionExcerpt = _readDetectionExcerpt();
     }
     _document = std::move(document);
     _editor->SetSavePoint();
@@ -653,7 +672,17 @@ Language EditorPanel::getLanguage() const
     return _chosenLanguage.value_or(_document.language);
 }
 
-void EditorPanel::setLanguage(Language language)
+Language EditorPanel::getDetectedLanguage() const
+{
+    return _document.language;
+}
+
+std::optional<Language> EditorPanel::getChosenLanguage() const
+{
+    return _chosenLanguage;
+}
+
+void EditorPanel::setLanguage(std::optional<Language> language)
 {
     _chosenLanguage = language;
     _updateLanguage();
@@ -664,6 +693,55 @@ void EditorPanel::_updateLanguage()
 {
     applyLanguage(getLanguage());
     _updateEditorSettings();
+}
+
+// GetTextRangeRaw() copies a range from wherever Scintilla holds it. Reading its buffer in place instead would first
+// move the gap where it inserts text to the end, which can mean moving most of a large file on every key press.
+std::string EditorPanel::_readDetectionExcerpt() const
+{
+    const auto readRange = [this](int from, int to)
+    {
+        if(from >= to)
+        {
+            return std::string();
+        }
+        const wxCharBuffer range = _editor->GetTextRangeRaw(from, to);
+        return std::string(range.data(), range.length());
+    };
+
+    const int lineCount = _editor->GetLineCount();
+    return DocumentManager::buildDetectionExcerpt(
+        static_cast<std::size_t>(lineCount),
+        [this, lineCount, &readRange](std::size_t line, std::size_t maxLength)
+        {
+            const auto lineNumber = static_cast<int>(line);
+            const int start = _editor->PositionFromLine(lineNumber);
+            const int end = _editor->GetLineEndPosition(lineNumber);
+            const int next = lineNumber + 1 < lineCount ? _editor->PositionFromLine(lineNumber + 1) : end;
+            return readRange(start, std::min(end, start + static_cast<int>(maxLength))) + readRange(end, next);
+        });
+}
+
+// Detects again from the excerpt alone, so a large file costs no more than a small one. A new language restyles the
+// text, which waits until Scintilla has finished painting, during which it sends the update.
+void EditorPanel::_detectAgainIfChanged()
+{
+    std::string excerpt = _readDetectionExcerpt();
+    if(excerpt == _detectionExcerpt)
+    {
+        return;
+    }
+    _detectionExcerpt = std::move(excerpt);
+    CallAfter(
+        [this]
+        {
+            DocumentManager::detectLanguage(_document, _detectionExcerpt);
+            _updateLanguage();
+
+            wxCommandEvent event(EVT_LANGUAGE_DETECTED);
+            event.SetEventObject(this);
+            ProcessWindowEvent(event);
+        });
 }
 
 //----------------------------------------------------------------------------------------------------------------------

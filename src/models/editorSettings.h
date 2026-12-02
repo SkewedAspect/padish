@@ -49,6 +49,18 @@ struct EditorOverridesModel
     std::optional<FontModel> font;
 };
 
+inline bool operator==(const EditorOverridesModel& first, const EditorOverridesModel& second)
+{
+    return first.useWordWrap == second.useWordWrap && first.showLineNumbers == second.showLineNumbers &&
+           first.tabWidth == second.tabWidth && first.indentUsingSpaces == second.indentUsingSpaces &&
+           first.font == second.font;
+}
+
+inline bool operator!=(const EditorOverridesModel& first, const EditorOverridesModel& second)
+{
+    return !(first == second);
+}
+
 // What a tab uses, once every level has been applied over the defaults.
 struct EditorSettingsModel
 {

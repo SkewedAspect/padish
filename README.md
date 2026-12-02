@@ -46,13 +46,26 @@ it:
    "Same as Editor".
 3. The file's modeline. padish reads vim modelines (`vim:`, `vi:` or `ex:`) in the first and last five lines, taking
    `ts`/`tabstop`, `sw`/`shiftwidth`, `et`/`noet` (`expandtab`), `wrap`/`nowrap`, and `ft`/`filetype` or
-   `syn`/`syntax`. It reads an Emacs `-*-` line on the first line, or on the second when the first starts with `#!`,
-   taking `mode`, `tab-width` and `indent-tabs-mode`.
+   `syn`/`syntax`. It reads an Emacs `-*-` line on the first line that isn't blank, or on the one after it when that
+   starts with `#!`, taking `mode`, `tab-width` and `indent-tabs-mode`.
 4. The tab. Word Wrap, Tab Width, Indent Using Spaces and Font in the Format menu, and Line Numbers in the View menu,
-   change only the current tab.
+   change only the current tab. Format > Use Default Settings clears them all, so the tab follows the levels before
+   it again. Zoom, line endings and the tab's language stay.
 
-A language chosen from View > Language also overrides one a modeline names. padish reads a modeline when it opens or
-reloads a file or saves it under a new name, not as you type, and never saves it in your settings.
+padish reads a modeline as you type or undo it, and when it opens or reloads a file or saves it under a new name. It
+never saves a modeline in your settings. A modeline more than 4 KB into its line is read when the file opens, but not
+as you type.
+
+## Languages
+
+A tab's language decides its highlighting and which language's settings it takes. It's the one chosen from View >
+Language, if any; else the one a modeline names; else the one the file's name gives (`CMakeLists.txt`, `.py`); else
+the one a shebang on the first line names (`#!/usr/bin/env python3`). A shebang typed into a tab counts as soon as
+it's typed, so an Untitled tab becomes a script without being saved first.
+
+View > Language > Automatic, the first item, clears the tab's choice and names the language padish finds without one.
+Choosing a language by name keeps it for the tab, through Save As and the next session, even when it's the language
+padish found.
 
 The Editor and Languages pages of Settings each end in a preview: a short sample shown the way a tab would show it,
 with the page's settings and the theme for the mode macOS is in.

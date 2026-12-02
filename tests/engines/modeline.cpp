@@ -5,11 +5,16 @@
 // lisp/files.el.
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <cstddef>
 #include <doctest/doctest.h>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
+#include <vector>
 
 // Engines
+#include "engines/language.h"
 #include "engines/modeline.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -24,6 +29,63 @@ std::string buildLines(int count)
         text += "line " + std::to_string(line) + "\n";
     }
     return text;
+}
+
+struct EditorLine
+{
+    std::string text;
+    std::string lineBreak;
+};
+
+// The lines as Scintilla splits them: a final line break is followed by an empty last line.
+std::vector<EditorLine> splitLines(std::string_view text)
+{
+    std::vector<EditorLine> lines(1);
+    for(std::size_t index = 0; index < text.size(); ++index)
+    {
+        const char character = text[index];
+        if(character == '\r' && index + 1 < text.size() && text[index + 1] == '\n')
+        {
+            lines.back().lineBreak = "\r\n";
+            ++index;
+            lines.emplace_back();
+        }
+        else if(character == '\r' || character == '\n')
+        {
+            lines.back().lineBreak = std::string(1, character);
+            lines.emplace_back();
+        }
+        else
+        {
+            lines.back().text += character;
+        }
+    }
+    return lines;
+}
+
+// Builds the text's excerpt and records which lines it read.
+std::string buildExcerpt(std::string_view text, std::set<std::size_t>* readLines = nullptr)
+{
+    const std::vector<EditorLine> lines = splitLines(text);
+    return ModelineEngine::buildExcerpt(lines.size(),
+                                        [&](std::size_t line, std::size_t maxLength)
+                                        {
+                                            if(readLines != nullptr)
+                                            {
+                                                readLines->insert(line);
+                                            }
+                                            const EditorLine& read = lines.at(line);
+                                            return read.text.substr(0, maxLength) + read.lineBreak;
+                                        });
+}
+
+void checkSameModeline(const ModelineModel& found, const ModelineModel& expected)
+{
+    CHECK(found.overrides.tabWidth == expected.overrides.tabWidth);
+    CHECK(found.overrides.indentUsingSpaces == expected.overrides.indentUsingSpaces);
+    CHECK(found.overrides.useWordWrap == expected.overrides.useWordWrap);
+    CHECK(found.indentWidth == expected.indentWidth);
+    CHECK(found.languageName == expected.languageName);
 }
 }
 
@@ -216,6 +278,73 @@ TEST_CASE("vim's modelines win over the Emacs line")
     const ModelineModel modeline = ModelineEngine::parse("# -*- mode: ruby; tab-width: 2 -*-\nx\n# vim: ts=8\n");
     CHECK(modeline.overrides.tabWidth == 8);
     CHECK(modeline.languageName == "ruby");
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Excerpts
+//----------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("an excerpt reads as the whole text does")
+{
+    const std::vector<std::string> texts = {
+        "",
+        "\n",
+        "int x;",
+        "# vim: ts=2 sw=2\n" + buildLines(10) + "# vim: ts=4\n",
+        buildLines(5) + "# vim: ts=3\n" + buildLines(6),
+        buildLines(6) + "# vim: ts=3\n" + buildLines(4),
+        buildLines(5) + "# vim: ts=3\n" + buildLines(4),
+        buildLines(5) + "# vim: ts=3\n" + buildLines(5) + "x",
+        "x\r\nx\r\n# vim: ts=4",
+        "x\r# vim: ts=4\rx\r",
+        "#!/usr/bin/env python3\n" + buildLines(30),
+        "\n\n\n\n\n\n\n  # -*- ruby -*-\n" + buildLines(30),
+        "\n\n\n\n\n\n#!/bin/sh\n# -*- mode: ruby; tab-width: 3 -*-\n" + buildLines(30),
+        "\n\n\n\n#!/bin/sh\n# -*- mode: ruby -*-\n" + buildLines(30),
+        "\n\n\n\n\n\n\nx = 1\n# -*- mode: ruby -*-\n" + buildLines(30),
+        "#!/bin/sh\n# -*- mode: perl -*-\n" + buildLines(30) + "# vim: ft=ruby ts=8\n",
+        "\n\n\n\n\n\n\n\n\n\n\n\n",
+    };
+    for(const std::string& text : texts)
+    {
+        INFO(text);
+        const std::string excerpt = buildExcerpt(text);
+        checkSameModeline(ModelineEngine::parse(excerpt), ModelineEngine::parse(text));
+        CHECK(LanguageEngine::detect("", excerpt) == LanguageEngine::detect("", text));
+    }
+}
+
+TEST_CASE("an excerpt reads only the first and last lines")
+{
+    std::set<std::size_t> readLines;
+    const std::string text = buildLines(10000) + "# vim: ts=3\n";
+    const std::string excerpt = buildExcerpt(text, &readLines);
+    CHECK(ModelineEngine::parse(excerpt).overrides.tabWidth == 3);
+    CHECK(readLines == std::set<std::size_t>{ 0, 1, 2, 3, 4, 9996, 9997, 9998, 9999, 10000, 10001 });
+}
+
+TEST_CASE("an excerpt cuts each line at EXCERPT_LINE_LENGTH bytes")
+{
+    const std::string longLine(ModelineEngine::EXCERPT_LINE_LENGTH, ' ');
+    const std::string text = "# " + longLine + "vim: ts=3\n" + buildLines(20);
+    CHECK(ModelineEngine::parse(text).overrides.tabWidth == 3);
+    const std::string excerpt = buildExcerpt(text);
+    CHECK(excerpt.find('\n') == ModelineEngine::EXCERPT_LINE_LENGTH);
+    CHECK_FALSE(ModelineEngine::parse(excerpt).overrides.tabWidth);
+}
+
+TEST_CASE("an excerpt leaves out an Emacs line after more than 1,000 blank lines")
+{
+    std::set<std::size_t> readLines;
+    const std::string text = std::string(1500, '\n') + "# -*- ruby -*-\n" + buildLines(20);
+    CHECK(ModelineEngine::parse(text).languageName == "ruby");
+    const std::string excerpt = buildExcerpt(text, &readLines);
+    CHECK_FALSE(ModelineEngine::parse(excerpt).languageName);
+    CHECK(readLines.size() < 1010);
+
+    // At 1,000 it's still found.
+    const std::string closer = std::string(1000, '\n') + "# -*- ruby -*-\n" + buildLines(20);
+    CHECK(ModelineEngine::parse(buildExcerpt(closer)).languageName == "ruby");
 }
 
 //----------------------------------------------------------------------------------------------------------------------

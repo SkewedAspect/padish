@@ -163,6 +163,11 @@ void DocumentManager::detectLanguage(DocumentModel& document, std::string_view t
         language.value_or(LanguageEngine::detect(wxFileName(document.path).GetFullName().utf8_string(), text));
 }
 
+std::string DocumentManager::buildDetectionExcerpt(std::size_t lineCount, const LineReader& readLine)
+{
+    return ModelineEngine::buildExcerpt(lineCount, readLine);
+}
+
 std::vector<Language> DocumentManager::listLanguages()
 {
     return LanguageEngine::listLanguages();

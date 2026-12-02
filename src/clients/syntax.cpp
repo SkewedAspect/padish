@@ -799,7 +799,7 @@ constexpr int SQUIGGLE_STYLE = wxSTC_INDIC_SQUIGGLEPIXMAP;
 constexpr int SQUIGGLE_STYLE = wxSTC_INDIC_SQUIGGLE;
 #endif
 
-// The indicators below wxSTC_INDIC_CONTAINER belong to lexers. Each role has its own, since an indicator has one colour.
+// Indicators below wxSTC_INDIC_CONTAINER belong to lexers. Each role has its own, since an indicator has one colour.
 int getSquiggleIndicator(Role role)
 {
     return wxSTC_INDIC_CONTAINER + static_cast<int>(role);

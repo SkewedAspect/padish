@@ -31,6 +31,10 @@
 // Sent up to the window after a document is saved under a new path, which is the event's string.
 wxDECLARE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 
+// Sent up to the window after a change to the text's first or last lines has been read for a shebang and modeline,
+// which may have changed the tab's language.
+wxDECLARE_EVENT(EVT_LANGUAGE_DETECTED, wxCommandEvent);
+
 // One document in a tab: the text, its file, and saving it. The editor's events propagate up to the window, which
 // keeps the title, tab labels and status bar up to date from them.
 class EditorPanel : public EditorView
@@ -98,11 +102,17 @@ public:
 
     wxString formatEncoding() const;
 
-    // The language chosen from View > Language, or else the one detected from the file.
+    // The language chosen from View > Language, or else the detected one.
     Language getLanguage() const;
 
-    // The tab keeps the chosen language until it closes, through Save As and in the session.
-    void setLanguage(Language language);
+    // The modeline's language, or else the one the file's name or shebang gives.
+    Language getDetectedLanguage() const;
+
+    std::optional<Language> getChosenLanguage() const;
+
+    // The tab keeps a chosen language, even the detected one, through Save As and in the session. Nothing goes back to
+    // the detected language.
+    void setLanguage(std::optional<Language> language);
 
     // What this tab sets for itself from the menus, over the defaults in the settings.
     const EditorOverridesModel& getOverrides() const;
@@ -132,7 +142,12 @@ private:
     // others back.
     bool _hasReplacedLineEndings = false;
 
+    // The lines the language and modeline were last detected from.
+    std::string _detectionExcerpt;
+
     void _updateLanguage();
+    std::string _readDetectionExcerpt() const;
+    void _detectAgainIfChanged();
     void _updateEditorSettings();
     TextChange _replaceChangedText(std::string_view text);
     void _detectLineEnding();
