@@ -10,8 +10,8 @@
 
 //----------------------------------------------------------------------------------------------------------------------
 
-// The defaults that tabs and windows follow, with one General page. On macOS and Linux the window applies each change
-// as it's made, with no OK button.
+// The defaults that tabs and windows follow, on three pages: General, Editor and Languages. On macOS and Linux the
+// window applies each change as it's made, with no OK button.
 class SettingsWindow
 {
 public:

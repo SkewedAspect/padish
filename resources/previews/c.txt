@@ -1,0 +1,9 @@
+#include <stdio.h>
+
+/* Prints each argument on its own line, numbered from 1, so a long command line is easier to read. */
+int main(int argc, char** argv)
+{
+	for(int index = 1; index < argc; ++index)
+		printf("%d: %s\n", index, argv[index]);
+	return 0;
+}

@@ -1,0 +1,9 @@
+/* The page's colours and spacing, kept in one place so a change of theme only touches this one file. */
+body {
+	margin: 0 auto;
+	max-width: 40em;
+	font-family: "Helvetica Neue", sans-serif;
+	color: #333333;
+}
+
+a:hover { text-decoration: underline; }

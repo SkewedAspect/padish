@@ -1,0 +1,8 @@
+// Greets everyone in the list after a short pause, because greeting everyone at once feels a bit rushed.
+const names = ["Ada", "Grace", "Linus"];
+
+function greet(name, delay = 500) {
+	setTimeout(() => console.log(`Hello, ${name}!`), delay);
+}
+
+names.forEach((name, index) => greet(name, index * 500));

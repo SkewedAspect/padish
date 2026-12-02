@@ -1,0 +1,8 @@
+# Settings for the greeter. A value that's missing falls back to its default, so this file can stay short.
+greeting:
+  name: world
+  repeat: 3
+#	YAML indents with spaces only, so this comment holds the one tab the file is allowed.
+window:
+  width: 640
+  height: 480

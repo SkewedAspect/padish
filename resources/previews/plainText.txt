@@ -1,0 +1,3 @@
+Padish shows each language with a short sample like this one.
+	This line starts with a tab, so it shows the tab width.
+This line is long enough to show what Word Wrap does when a line is wider than the window it's shown in.

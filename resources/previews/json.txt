@@ -1,0 +1,7 @@
+{
+	"name": "greeter",
+	"version": "1.0.0",
+	"description": "Greets whoever is named on the command line, or the whole world when nobody is named.",
+	"private": true,
+	"repeat": 3
+}

@@ -149,7 +149,7 @@ less code.
 
 | Layer | Directory | Holds |
 |-------|-----------|-------|
-| Clients | `src/clients/` | The wxApp, windows, menus, dialogs, the Scintilla control, and `SyntaxStyler`, which sets Scintilla's lexer and applies themes |
+| Clients | `src/clients/` | The wxApp, windows, menus, dialogs, `EditorView` (the Scintilla control as tabs and the Settings previews show it), and `SyntaxStyler`, which sets Scintilla's lexer and applies themes |
 | Managers | `src/managers/` | Coordination of engines and resource access: `DocumentManager`, `SessionManager`, `SettingsManager`, `ThemeManager` |
 | Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion, searching and replacing, finding where two texts differ, language detection (`LanguageEngine`), theme parsing (`ThemeEngine`), resolving a tab's editor settings (`EditorSettingsEngine`), reading vim and Emacs modelines (`ModelineEngine`) |
 | Resource Access | `src/resource-access/` | All I/O: `FileResourceAccess` |

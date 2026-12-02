@@ -3,6 +3,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <algorithm>
+#include <builtInPreviews.h>
 #include <initializer_list>
 #include <string_view>
 #include <wx/log.h>
@@ -173,6 +174,24 @@ EditorSettingsModel SettingsManager::resolveEditorSettings(const SettingsModel& 
     const EditorOverridesModel languageOverrides =
         found != settings.languageOverrides.end() ? found->second : EditorOverridesModel{};
     return EditorSettingsEngine::resolve(settings, languageOverrides, modeline, overrides);
+}
+
+EditorSettingsModel SettingsManager::resolveDefaultEditorSettings(const SettingsModel& settings)
+{
+    return EditorSettingsEngine::resolve(settings, {}, {}, {});
+}
+
+std::string_view SettingsManager::getPreviewSample(Language language)
+{
+    const std::string_view key = LanguageEngine::toKey(language);
+    for(const BuiltInPreview& preview : BUILT_IN_PREVIEWS)
+    {
+        if(std::string_view(preview.key) == key)
+        {
+            return preview.text;
+        }
+    }
+    return {};
 }
 
 //----------------------------------------------------------------------------------------------------------------------

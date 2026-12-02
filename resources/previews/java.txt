@@ -1,0 +1,9 @@
+// Greets whoever is named on the command line, or the whole world when nobody is, which is the usual fallback.
+public class Greeter
+{
+	public static void main(String[] args)
+	{
+		String name = args.length > 0 ? args[0] : "world";
+		System.out.println("Hello, " + name + "!");
+	}
+}

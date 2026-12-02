@@ -1,0 +1,9 @@
+#!/usr/bin/perl
+use strict;
+use warnings;
+
+# Greets whoever is named on the command line, or the whole world when nobody is, which is the usual fallback.
+my @names = @ARGV ? @ARGV : ("world");
+foreach my $name (@names) {
+	print "Hello, $name!\n";
+}

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Greets whoever is named on the command line, or the whole world when nobody is, which is the usual fallback.
+if [ $# -eq 0 ]; then
+	set -- world
+fi
+for name in "$@"; do
+	echo "Hello, $name!"
+done

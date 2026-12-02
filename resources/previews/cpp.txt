@@ -1,0 +1,10 @@
+#include <iostream>
+#include <string>
+
+// Greets whoever is named on the command line, or the whole world when nobody is, which is the usual fallback.
+int main(int argc, char** argv)
+{
+	const std::string name = argc > 1 ? argv[1] : "world";
+	std::cout << "Hello, " << name << "!" << std::endl;
+	return 0;
+}

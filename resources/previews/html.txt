@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<title>Padish</title>
+</head>
+<body>
+	<!-- The greeting below is the whole page, which makes it a short page but a very sincere one. -->
+	<p class="greeting">Hello, world!</p>
+</body>
+</html>

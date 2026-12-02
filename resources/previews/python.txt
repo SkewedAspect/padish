@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Greets everyone named on the command line."""
+import sys
+
+# Falls back to the whole world when nobody is named, which is the usual fallback for greeters of every kind.
+def greet(names, repeat=1):
+	for name in names or ["world"]:
+		print(f"Hello, {name}! " * repeat)
+
+greet(sys.argv[1:])

@@ -20,6 +20,7 @@
 #include "models/find.h"
 #include "models/session.h"
 #include "models/settings.h"
+#include "models/theme.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -59,6 +60,9 @@ public:
 
     // The font is one setting for every tab in every window.
     static void chooseFont(wxWindow* parent);
+
+    // The theme the settings choose for the mode the system is in now.
+    static ThemeModel loadTheme(const SettingsModel& settings);
 
 private:
     wxAuiNotebook* _notebook = nullptr;

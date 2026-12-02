@@ -1,0 +1,8 @@
+# Greets whoever is named on the command line, or the whole world when nobody is, which is the usual fallback.
+def greet(names, repeat: 1)
+	(names.empty? ? ["world"] : names).each do |name|
+		puts "Hello, #{name}! " * repeat
+	end
+end
+
+greet(ARGV)

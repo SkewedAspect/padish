@@ -13,9 +13,13 @@ colour, bold and italic of each kind of highlighted text. padish has 44 built-in
 
 ## Choosing a theme
 
-Open Settings (Padish > Settings…, or ⌘,). The General page has two lists: padish uses the Light Mode Theme while macOS
+Open Settings (Padish > Settings…, or ⌘,). The Editor page has two lists: padish uses the Light Mode Theme while macOS
 is in light mode and the Dark Mode Theme while it's in dark mode, and switches between them when macOS does. The
 defaults are Padish Light and Padish Dark. A theme you choose applies at once to every tab in every window.
+
+The preview at the bottom of the page shows the theme for the mode macOS is in now. To preview the other list's theme,
+switch macOS to that mode: the preview follows, as the windows do. A theme takes the colours it leaves out, such as
+Padish Light's background, from macOS, so the preview can't show another mode's theme the way that mode would.
 
 Both lists are in name order, ignoring case, with your own themes sorted in among the built-in ones. The Light Mode
 Theme list shows the themes for light mode and the Dark Mode Theme list the themes for dark mode, as each theme's file

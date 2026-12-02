@@ -1,0 +1,6 @@
+-- Greets everyone in the list, numbered from 1, which is conveniently where Lua starts counting anyway.
+local names = { "Ada", "Grace", "Linus" }
+
+for index, name in ipairs(names) do
+	print(string.format("%d: Hello, %s!", index, name))
+end

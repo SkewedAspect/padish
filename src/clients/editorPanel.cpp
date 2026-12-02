@@ -158,15 +158,12 @@ wxDEFINE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 //----------------------------------------------------------------------------------------------------------------------
 
 EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, ThemeModel theme, std::optional<int> tabID)
-    : wxPanel(parent, wxID_ANY),
+    : EditorView(parent, std::move(theme)),
       _tabID(tabID.value_or(nextTabID)),
-      _theme(std::move(theme)),
+      _editor(getEditor()),
       _settings(settings)
 {
     startTabIDsAbove(_tabID);
-
-    // wxWidgets gives controls a theme border by default, which GTK draws as a dark frame around the text.
-    _editor = new wxStyledTextCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
 
     // Takes over from wxStyledTextCtrl's own drop target, which accepts only text. The editor deletes the one it had
     // and owns this one.
@@ -177,57 +174,11 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, ThemeM
     // the last step of each undo and redo, which can bring back other line endings.
     _editor->SetModEventMask(wxSTC_LASTSTEPINUNDOREDO);
 
-    // Scintilla starts with a 16-pixel margin for markers such as bookmarks, which padish doesn't use.
-    _editor->SetMarginWidth(1, 0);
-
-    // Scintilla's default scroll width is 2000 pixels, so the horizontal scrollbar shows even on an empty document.
-    // Starting at 1 pixel and tracking the widest line drawn shows it only once a line is wider than the window.
-    _editor->SetScrollWidth(1);
-    _editor->SetScrollWidthTracking(true);
-
-    // Scintilla styles the text in idle time, about 20 ms at a time, so a large file can be scrolled and edited while
-    // it's lexed. With wxSTC_IDLESTYLING_AFTERVISIBLE it styles everything below the visible text in one go, which
-    // takes two seconds for a 100 MB Python file.
-    _editor->SetIdleStyling(wxSTC_IDLESTYLING_ALL);
-
-    // Scintilla has no top padding setting, so the panel provides it, painted in the editor's background colour.
-    const int padding = FromDIP(6);
-    _editor->SetMarginLeft(padding);
-
-    auto* sizer = new wxBoxSizer(wxVERTICAL);
-    sizer->Add(_editor, wxSizerFlags(1).Expand().Border(wxTOP, padding));
-    SetSizer(sizer);
-
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
 
     // applySettings() applies the theme only along with a different font.
     _updateLanguage();
     applySettings(settings);
-
-    // The part of the padding above the line number margin is painted in the margin's colour, so the margin runs to
-    // the top of the panel.
-    Bind(wxEVT_PAINT,
-         [this](wxPaintEvent&)
-         {
-             wxPaintDC dc(this);
-             dc.SetPen(*wxTRANSPARENT_PEN);
-             dc.SetBrush(wxBrush(_editor->StyleGetBackground(wxSTC_STYLE_LINENUMBER)));
-             dc.DrawRectangle(0, 0, _editor->GetMarginWidth(0), _editor->GetPosition().y);
-         });
-
-    // The line count changes as the text does, and zoom resizes the digits. The window needs both events too.
-    _editor->Bind(wxEVT_STC_UPDATEUI,
-                  [this](wxStyledTextEvent& event)
-                  {
-                      _updateLineNumberWidth();
-                      event.Skip();
-                  });
-    _editor->Bind(wxEVT_STC_ZOOM,
-                  [this](wxStyledTextEvent& event)
-                  {
-                      _updateLineNumberWidth();
-                      event.Skip();
-                  });
 
     // Only converting line endings and reloading replace them throughout, so other documents skip reading their whole
     // text after each undo. The window updates the status bar from the same event.
@@ -264,11 +215,6 @@ void EditorPanel::startTabIDsAbove(int tabID)
 int EditorPanel::getTabID() const
 {
     return _tabID;
-}
-
-wxStyledTextCtrl* EditorPanel::getEditor() const
-{
-    return _editor;
 }
 
 const DocumentModel& EditorPanel::getDocument() const
@@ -690,64 +636,14 @@ void EditorPanel::setOverrides(const EditorOverridesModel& overrides, const Sett
 void EditorPanel::applySettings(const SettingsModel& settings)
 {
     _settings = settings;
-    const wxFont font = FontUtil::buildEditorFont(settings.fontFace, settings.fontSize);
-    if(font.GetFaceName() != _editor->StyleGetFaceName(wxSTC_STYLE_DEFAULT) ||
-       font.GetPointSize() != _editor->StyleGetSize(wxSTC_STYLE_DEFAULT))
-    {
-        _editor->StyleSetFont(wxSTC_STYLE_DEFAULT, font);
-
-        // Its StyleClearAll() copies the default style's font to the other styles.
-        _applyTheme();
-    }
-
-    _applyEditorSettings();
+    applyFont(FontUtil::buildEditorFont(settings.fontFace, settings.fontSize));
+    _updateEditorSettings();
 }
 
-void EditorPanel::_applyEditorSettings()
+void EditorPanel::_updateEditorSettings()
 {
-    const EditorSettingsModel resolved =
-        SettingsManager::resolveEditorSettings(_settings, getLanguage(), _document.modeline, _overrides);
-    const int wrapMode = resolved.useWordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE;
-    if(wrapMode != _editor->GetWrapMode())
-    {
-        _editor->SetWrapMode(wrapMode);
-    }
-    _setLineNumberWidth(resolved.showLineNumbers ? _getLineNumberWidth() : 0);
-
-    if(resolved.tabWidth != _editor->GetTabWidth())
-    {
-        _editor->SetTabWidth(resolved.tabWidth);
-    }
-    if(resolved.indentWidth != _editor->GetIndent())
-    {
-        _editor->SetIndent(resolved.indentWidth);
-    }
-    if(resolved.indentUsingSpaces == _editor->GetUseTabs())
-    {
-        _editor->SetUseTabs(!resolved.indentUsingSpaces);
-    }
-}
-
-const ThemeModel& EditorPanel::getTheme() const
-{
-    return _theme;
-}
-
-void EditorPanel::applyTheme(const ThemeModel& theme)
-{
-    _theme = theme;
-    _applyTheme();
-}
-
-void EditorPanel::_applyTheme()
-{
-    SyntaxStyler::applyTheme(_editor, getLanguage(), _theme);
-
-    // The panel paints the padding above the editor.
-    SetBackgroundColour(_editor->StyleGetBackground(wxSTC_STYLE_DEFAULT));
-    Refresh();
-
-    _updateLineNumberWidth();
+    applyEditorSettings(
+        SettingsManager::resolveEditorSettings(_settings, getLanguage(), _document.modeline, _overrides));
 }
 
 Language EditorPanel::getLanguage() const
@@ -761,45 +657,11 @@ void EditorPanel::setLanguage(Language language)
     _updateLanguage();
 }
 
-// Setting a lexer styles the whole text again, so it only happens when the language changes. The settings follow the
-// language and the modeline, which can change without it.
+// The settings follow the language and the modeline, which can change without it.
 void EditorPanel::_updateLanguage()
 {
-    const Language language = getLanguage();
-    if(language != _styledLanguage)
-    {
-        _styledLanguage = language;
-        SyntaxStyler::setLanguage(_editor, language);
-        _applyTheme();
-    }
-    _applyEditorSettings();
-}
-
-// Room for the last line's number, and at least three digits so the margin doesn't grow while a short file is typed.
-int EditorPanel::_getLineNumberWidth() const
-{
-    const int lineCount = std::max(_editor->GetLineCount(), 999);
-    return _editor->TextWidth(wxSTC_STYLE_LINENUMBER, wxString::Format("_%d", lineCount));
-}
-
-void EditorPanel::_updateLineNumberWidth()
-{
-    if(_editor->GetMarginWidth(0) > 0)
-    {
-        _setLineNumberWidth(_getLineNumberWidth());
-    }
-}
-
-void EditorPanel::_setLineNumberWidth(int width)
-{
-    if(width == _editor->GetMarginWidth(0))
-    {
-        return;
-    }
-    _editor->SetMarginWidth(0, width);
-
-    // The padding above the editor carries on the margin's colour.
-    RefreshRect(wxRect(0, 0, GetClientSize().GetWidth(), _editor->GetPosition().y));
+    applyLanguage(getLanguage());
+    _updateEditorSettings();
 }
 
 //----------------------------------------------------------------------------------------------------------------------

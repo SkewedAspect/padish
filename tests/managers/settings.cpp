@@ -4,9 +4,11 @@
 // Each config reads and writes a string or a file in a temporary folder, so the tests can't touch the user's settings.
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
 #include <cstddef>
 #include <doctest/doctest.h>
 #include <initializer_list>
+#include <string_view>
 #include <sys/stat.h>
 #include <vector>
 #include <wx/fileconf.h>
@@ -15,6 +17,7 @@
 #include <wx/sstream.h>
 
 // Managers
+#include "managers/document.h"
 #include "managers/settings.h"
 
 // Test Support
@@ -201,6 +204,41 @@ TEST_CASE("resolveEditorSettings uses the overrides of the tab's language and no
 
     tab.tabWidth = 8;
     CHECK(SettingsManager::resolveEditorSettings(settings, Language::PYTHON, {}, tab).tabWidth == 8);
+}
+
+TEST_CASE("resolveDefaultEditorSettings leaves out every language's overrides")
+{
+    SettingsModel settings;
+    settings.useWordWrap = true;
+    settings.tabWidth = 4;
+    settings.languageOverrides[Language::PLAIN_TEXT].useWordWrap = false;
+    settings.languageOverrides[Language::PYTHON].tabWidth = 2;
+
+    const EditorSettingsModel resolved = SettingsManager::resolveDefaultEditorSettings(settings);
+    CHECK(resolved.useWordWrap);
+    CHECK(resolved.tabWidth == 4);
+    CHECK(resolved.indentWidth == 4);
+}
+
+TEST_CASE("getPreviewSample gives every language a sample with a tab and a line too long for the preview")
+{
+    for(const Language language : DocumentManager::listLanguages())
+    {
+        INFO(static_cast<int>(language));
+        const std::string_view sample = SettingsManager::getPreviewSample(language);
+        REQUIRE_FALSE(sample.empty());
+
+        // A tab shows the tab width, and a long line shows word wrap.
+        CHECK(sample.find('\t') != std::string_view::npos);
+        std::size_t longest = 0;
+        for(std::size_t start = 0; start < sample.size();)
+        {
+            const std::size_t end = std::min(sample.find('\n', start), sample.size());
+            longest = std::max(longest, end - start);
+            start = end + 1;
+        }
+        CHECK(longest >= 90);
+    }
 }
 
 //----------------------------------------------------------------------------------------------------------------------

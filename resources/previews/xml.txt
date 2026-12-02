@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Settings for the greeter. A value that's missing falls back to its default, so this file can stay short. -->
+<greeter repeat="3">
+	<name>world</name>
+	<window width="640" height="480"/>
+</greeter>

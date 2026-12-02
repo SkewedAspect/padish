@@ -9,8 +9,10 @@
 #include <string>
 #include <string_view>
 #include <wx/event.h>
-#include <wx/panel.h>
 #include <wx/stc/stc.h>
+
+// Clients
+#include "clients/editorView.h"
 
 // Managers
 #include "managers/document.h"
@@ -31,7 +33,7 @@ wxDECLARE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 
 // One document in a tab: the text, its file, and saving it. The editor's events propagate up to the window, which
 // keeps the title, tab labels and status bar up to date from them.
-class EditorPanel : public wxPanel
+class EditorPanel : public EditorView
 {
 public:
     // A tab restored from the session keeps its ID, and a new one takes the next.
@@ -42,7 +44,6 @@ public:
     static void startTabIDsAbove(int tabID);
 
     int getTabID() const;
-    wxStyledTextCtrl* getEditor() const;
     const DocumentModel& getDocument() const;
     wxString getDisplayName() const;
     bool isReusable() const;
@@ -107,47 +108,35 @@ public:
     const EditorOverridesModel& getOverrides() const;
     void setOverrides(const EditorOverridesModel& overrides, const SettingsModel& settings);
 
-    // The one place a tab's settings reach Scintilla. It changes only what differs: each of Scintilla's style setters
-    // wraps the whole document again. What a tab uses also depends on its language.
+    // The one place a tab's settings reach Scintilla, through the view. What a tab uses also depends on its language.
     void applySettings(const SettingsModel& settings);
-
-    const ThemeModel& getTheme() const;
-
-    // Applies the theme even when it's the tab's own, because what it leaves out comes from the system's colours.
-    void applyTheme(const ThemeModel& theme);
 
 private:
     int _tabID;
-    wxStyledTextCtrl* _editor = nullptr;
+
+    // The view's, which most of the tab works on.
+    wxStyledTextCtrl* _editor;
+
     DocumentModel _document;
     EditorOverridesModel _overrides;
-    ThemeModel _theme;
 
     // The settings last applied, resolved again for a new language.
     SettingsModel _settings;
 
     std::optional<Language> _chosenLanguage;
 
-    // The language Scintilla's lexer is set for. Empty until the first is set.
-    std::optional<Language> _styledLanguage;
-
     // Since the document was loaded, a conversion or a reload has replaced line endings, so undo and redo can bring
     // others back.
     bool _hasReplacedLineEndings = false;
 
     void _updateLanguage();
-    void _applyEditorSettings();
-    void _applyTheme();
+    void _updateEditorSettings();
     TextChange _replaceChangedText(std::string_view text);
     void _detectLineEnding();
     bool _saveTo(const wxString& path);
     void _select(std::size_t start, std::size_t end);
     bool _confirmSaveAsUTF8(const UnencodableCharacter& unencodable);
     bool _confirmSaveOverChange();
-
-    int _getLineNumberWidth() const;
-    void _updateLineNumberWidth();
-    void _setLineNumberWidth(int width);
 };
 
 //----------------------------------------------------------------------------------------------------------------------

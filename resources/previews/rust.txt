@@ -1,0 +1,9 @@
+use std::env;
+
+// Greets each name on the command line in turn, numbered from 1, because a numbered greeting feels official.
+fn main() {
+	let names: Vec<String> = env::args().skip(1).collect();
+	for (index, name) in names.iter().enumerate() {
+		println!("{}: Hello, {}!", index + 1, name);
+	}
+}

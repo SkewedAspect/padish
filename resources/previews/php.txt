@@ -1,0 +1,7 @@
+<?php
+// Greets everyone named in the query string, or the whole world when nobody is, which is the usual fallback.
+$names = $_GET['names'] ?? ['world'];
+
+foreach ($names as $index => $name) {
+	echo ($index + 1) . ": Hello, " . htmlspecialchars($name) . "!\n";
+}

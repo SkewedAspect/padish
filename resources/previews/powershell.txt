@@ -1,0 +1,7 @@
+# Greets whoever is named on the command line, or the whole world when nobody is, which is the usual fallback.
+param([string[]]$Names = @("world"))
+
+foreach ($Name in $Names) {
+	Write-Output "Hello, $Name!"
+	Start-Sleep -Milliseconds 500
+}

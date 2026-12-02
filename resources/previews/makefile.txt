@@ -1,0 +1,8 @@
+# Builds the greeter from its one source file. Running make again after a change rebuilds only what changed.
+CXXFLAGS = -std=c++17 -Wall -Wextra
+
+greeter: main.o
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+clean:
+	rm -f greeter main.o

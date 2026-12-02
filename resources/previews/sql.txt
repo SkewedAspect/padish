@@ -1,0 +1,7 @@
+-- The ten people greeted most often, which says more about the greeter's habits than about the people.
+SELECT name, COUNT(*) AS greetings
+FROM greetings
+WHERE greeted_at >= '2026-01-01'
+GROUP BY name
+	ORDER BY greetings DESC
+LIMIT 10;

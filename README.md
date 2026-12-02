@@ -31,10 +31,9 @@ padish highlights syntax with a theme you choose in Settings: one theme for ligh
 Word wrap, line numbers, tab width and Indent Using Spaces can be set at four levels, each overriding the ones before
 it:
 
-1. All languages: the Editor group on the General page of Settings, with All Languages chosen in its "Settings for:"
-   list. Tab width there is 2, 3, 4 or 8.
-2. One language: the same group with that language chosen in "Settings for:". Each of its values starts at "Same as
-   All Languages".
+1. All languages: the Editing group on the Editor page of Settings. Tab width there is 2, 3, 4 or 8.
+2. One language: the Languages page of Settings, with the language chosen in its list. Each of its values starts at
+   "Same as Editor".
 3. The file's modeline. padish reads vim modelines (`vim:`, `vi:` or `ex:`) in the first and last five lines, taking
    `ts`/`tabstop`, `sw`/`shiftwidth`, `et`/`noet` (`expandtab`), `wrap`/`nowrap`, and `ft`/`filetype` or
    `syn`/`syntax`. It reads an Emacs `-*-` line on the first line, or on the second when the first starts with `#!`,
@@ -44,6 +43,9 @@ it:
 
 A language chosen from View > Language also overrides one a modeline names. padish reads a modeline when it opens or
 reloads a file or saves it under a new name, not as you type, and never saves it in your settings.
+
+The Editor and Languages pages of Settings each end in a preview: a short sample shown the way a tab would show it,
+with the page's settings and the theme for the mode macOS is in.
 
 ## Building
 
@@ -72,15 +74,19 @@ cmake --workflow --preset macos-release
 Each preset builds in its own folder under `build/`, so the first run of each one downloads and compiles wxWidgets,
 which takes a few minutes.
 
-## Icon
+## Icons
 
-The icon is [resources/padish.svg](resources/padish.svg). Builds compile it in for other systems' window icons. The
-Mac icon, `resources/macos/padish.icns`, is made from it by a script, which needs Inkscape
+The app's icon is [resources/padish.svg](resources/padish.svg). Builds compile it in for other systems' window icons.
+The Mac icon, `resources/macos/padish.icns`, is made from it by a script, which needs Inkscape
 (`brew install --cask inkscape`):
 
 ```sh
 scripts/makeMacIcon.sh
 ```
+
+The Settings pages' icons are Font Awesome Free SVGs in `resources/icons/`, compiled in by file name: `gear.svg` is
+`GEAR_ICON_SVG` in the generated `builtInIcons.h`. padish draws them in its own colour, which replaces their
+`fill="currentColor"`, so another icon added there needs that fill too.
 
 ## Formatting and linting
 

@@ -1,0 +1,9 @@
+// Prints each argument on its own line, numbered from 1, so a long command line is easier to read.
+public static class Program
+{
+	public static void Main(string[] args)
+	{
+		for(int index = 0; index < args.Length; ++index)
+			System.Console.WriteLine($"{index + 1}: {args[index]}");
+	}
+}

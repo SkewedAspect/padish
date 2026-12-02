@@ -1,0 +1,7 @@
+import Foundation
+
+// Greets each name on the command line in turn, numbered from 1, because a numbered greeting feels official.
+let names = CommandLine.arguments.dropFirst()
+for (index, name) in (names.isEmpty ? ["world"] : Array(names)).enumerated() {
+	print("\(index + 1): Hello, \(name)!")
+}

@@ -94,6 +94,23 @@ foreach(THEME_FILE IN LISTS PADISH_THEME_FILES)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${THEME_FILE}")
 endforeach()
 configure_file(resources/builtInThemes.h.in "${PROJECT_BINARY_DIR}/generated/builtInThemes.h" @ONLY)
+
+# Each language's sample for the Settings window's preview, compiled in as escaped bytes and named by its file name.
+file(GLOB PADISH_PREVIEW_FILES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/resources/previews/*.txt")
+set(PADISH_PREVIEW_TEXTS "")
+set(PADISH_PREVIEW_ENTRIES "")
+set(PADISH_PREVIEW_INDEX 0)
+foreach(PREVIEW_FILE IN LISTS PADISH_PREVIEW_FILES)
+    get_filename_component(PREVIEW_KEY "${PREVIEW_FILE}" NAME_WLE)
+    file(READ "${PREVIEW_FILE}" PREVIEW_HEX HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "\\\\x\\1" PREVIEW_ESCAPED "${PREVIEW_HEX}")
+    set(PREVIEW_TEXT "PREVIEW_TEXT_${PADISH_PREVIEW_INDEX}")
+    string(APPEND PADISH_PREVIEW_TEXTS "inline constexpr char ${PREVIEW_TEXT}[] = \"${PREVIEW_ESCAPED}\";\n")
+    string(APPEND PADISH_PREVIEW_ENTRIES "    BuiltInPreview{ \"${PREVIEW_KEY}\", ${PREVIEW_TEXT} },\n")
+    math(EXPR PADISH_PREVIEW_INDEX "${PADISH_PREVIEW_INDEX} + 1")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PREVIEW_FILE}")
+endforeach()
+configure_file(resources/builtInPreviews.h.in "${PROJECT_BINARY_DIR}/generated/builtInPreviews.h" @ONLY)
 target_include_directories(padishCore PRIVATE "${PROJECT_BINARY_DIR}/generated")
 
 #-----------------------------------------------------------------------------------------------------------------------
@@ -105,6 +122,7 @@ add_executable(padish WIN32 MACOSX_BUNDLE
     src/clients/appIcon.cpp
     src/clients/editorFrame.cpp
     src/clients/editorPanel.cpp
+    src/clients/editorView.cpp
     src/clients/findDialog.cpp
     src/clients/fontDialog.cpp
     src/clients/nativeTabArt.cpp
@@ -146,6 +164,21 @@ file(READ "${PROJECT_SOURCE_DIR}/resources/padish.svg" PADISH_ICON_HEX HEX)
 string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," PADISH_ICON_BYTES "${PADISH_ICON_HEX}")
 configure_file(resources/appIconSVG.h.in "${PROJECT_BINARY_DIR}/generated/appIconSVG.h" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/resources/padish.svg")
+
+# The icons padish draws, such as the Settings pages', are compiled in as SVG text.
+file(GLOB PADISH_ICON_FILES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/resources/icons/*.svg")
+set(PADISH_ICON_TEXTS "")
+foreach(ICON_FILE IN LISTS PADISH_ICON_FILES)
+    get_filename_component(ICON_NAME "${ICON_FILE}" NAME_WLE)
+    string(TOUPPER "${ICON_NAME}" ICON_NAME)
+    string(REPLACE "-" "_" ICON_NAME "${ICON_NAME}")
+    file(READ "${ICON_FILE}" ICON_HEX HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "\\\\x\\1" ICON_ESCAPED "${ICON_HEX}")
+    string(APPEND PADISH_ICON_TEXTS "inline constexpr char ${ICON_NAME}_ICON_SVG[] = \"${ICON_ESCAPED}\";\n")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ICON_FILE}")
+endforeach()
+configure_file(resources/builtInIcons.h.in "${PROJECT_BINARY_DIR}/generated/builtInIcons.h" @ONLY)
+
 target_include_directories(padish PRIVATE "${PROJECT_BINARY_DIR}/generated")
 
 #-----------------------------------------------------------------------------------------------------------------------

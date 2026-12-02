@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string_view>
 #include <vector>
 #include <wx/confbase.h>
 #include <wx/string.h>
@@ -36,6 +37,13 @@ bool save(wxConfigBase& config, const SettingsModel& settings);
 // then the defaults.
 EditorSettingsModel resolveEditorSettings(const SettingsModel& settings, Language language,
                                           const ModelineModel& modeline, const EditorOverridesModel& overrides);
+
+// The values the defaults alone give, without any language's overrides.
+EditorSettingsModel resolveDefaultEditorSettings(const SettingsModel& settings);
+
+// A short sample in the language, which the Settings window shows the language's settings on. UTF-8, ending in a line
+// break.
+std::string_view getPreviewSample(Language language);
 
 // The most recently opened or saved file first.
 std::vector<wxString> loadRecentFiles(const wxConfigBase& config);

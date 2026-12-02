@@ -1,0 +1,8 @@
+// Greets everyone in the list after a short pause, because greeting everyone at once feels a bit rushed.
+interface Person {
+	name: string;
+	delay?: number;
+}
+
+const people: Person[] = [{ name: "Ada" }, { name: "Grace", delay: 500 }];
+people.forEach(({ name, delay = 0 }) => setTimeout(() => console.log(`Hello, ${name}!`), delay));

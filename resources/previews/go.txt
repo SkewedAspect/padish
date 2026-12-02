@@ -1,0 +1,10 @@
+package main
+import "fmt"
+
+// main greets each name in the list in turn, numbered from 1, because a numbered greeting feels more official.
+func main() {
+	names := []string{"Ada", "Grace", "Linus"}
+	for index, name := range names {
+		fmt.Printf("%d: Hello, %s!\n", index+1, name)
+	}
+}

@@ -1,0 +1,10 @@
+# Greeter
+
+Greets whoever is named on the command line, or the **whole world** when nobody is, which is the usual fallback.
+
+## Usage
+
+	greeter Ada Grace
+
+- Names are greeted in the order they're given.
+- See [the source](main.cpp) for the rest.

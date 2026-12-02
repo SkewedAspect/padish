@@ -86,15 +86,6 @@ constexpr int TAB_WIDTH_FIRST = RECENT_FILE_LAST + 1;
 constexpr int TAB_WIDTH_LAST = TAB_WIDTH_FIRST + static_cast<int>(TAB_WIDTHS.size()) - 1;
 constexpr int LANGUAGE_FIRST = TAB_WIDTH_LAST + 1;
 
-// Picked by how dark the window background is rather than by the system's setting: on Windows, an app stays light until
-// it asks for dark mode.
-ThemeModel loadTheme(const SettingsModel& settings)
-{
-    const bool hasDarkBackground = wxSystemSettings::GetAppearance().IsUsingDarkBackground();
-    return ThemeManager::loadTheme(ThemeManager::getThemesFolder(AppUtil::getDataFolder()),
-                                   hasDarkBackground ? settings.darkTheme : settings.lightTheme, hasDarkBackground);
-}
-
 // Format > Line Endings' items, with the line ending each converts to and Scintilla's mode for giving it to new lines.
 struct LineEndingCommand
 {
@@ -1414,6 +1405,15 @@ void EditorFrame::_goToLine()
 //----------------------------------------------------------------------------------------------------------------------
 // Settings
 //----------------------------------------------------------------------------------------------------------------------
+
+// Picked by how dark the window background is rather than by the system's setting: on Windows, an app stays light until
+// it asks for dark mode.
+ThemeModel EditorFrame::loadTheme(const SettingsModel& settings)
+{
+    const bool hasDarkBackground = wxSystemSettings::GetAppearance().IsUsingDarkBackground();
+    return ThemeManager::loadTheme(ThemeManager::getThemesFolder(AppUtil::getDataFolder()),
+                                   hasDarkBackground ? settings.darkTheme : settings.lightTheme, hasDarkBackground);
+}
 
 void EditorFrame::changeSettings(wxWindow* parent, const std::function<void(SettingsModel&)>& change)
 {
