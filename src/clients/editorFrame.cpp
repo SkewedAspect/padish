@@ -23,6 +23,7 @@
 #include <wx/statusbr.h>
 #include <wx/stc/stc.h>
 #include <wx/utils.h>
+#include <wx/weakref.h>
 
 // Clients
 #include "clients/appIcon.h"
@@ -342,18 +343,25 @@ void EditorFrame::_buildWindow()
          });
 
     // The editors' events come up through their tabs.
+    //
+    // Scintilla reports leaving the save point in the middle of an insert or a delete, before it has finished the
+    // change, so everything here waits until it's done. On GTK a new tab label draws the whole window at once, and an
+    // editor drawn mid-change can put the error squiggle on a run of width 0, which wxWidgets asserts on.
     const auto onSavePoint = [this](wxStyledTextEvent& event)
     {
-        EditorPanel* panel = _findPanel(event.GetEventObject());
-        if(panel != nullptr)
-        {
-            _updateTabLabel(panel);
-        }
-        _updateTitle();
+        const wxWeakRef<EditorPanel> panel = _findPanel(event.GetEventObject());
+        CallAfter(
+            [this, panel]
+            {
+                if(panel)
+                {
+                    _updateTabLabel(panel);
+                }
+                _updateTitle();
 
-        // Saving, or changing a saved document, decides whether the session needs its text. Scintilla reports leaving
-        // the save point in the middle of an insert, before the text is in place, so the session waits until it's done.
-        CallAfter([this] { _sendSessionEvent(EVT_SAVE_SESSION); });
+                // Saving, or changing a saved document, decides whether the session needs its text.
+                _sendSessionEvent(EVT_SAVE_SESSION);
+            });
     };
     Bind(wxEVT_STC_SAVEPOINTREACHED, onSavePoint);
     Bind(wxEVT_STC_SAVEPOINTLEFT, onSavePoint);
