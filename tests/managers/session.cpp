@@ -63,12 +63,14 @@ SessionModel buildSession()
     saved.firstVisibleLine = 2;
     saved.zoom = -1;
     saved.overrides.useWordWrap = true;
+    saved.overrides.tabWidth = 2;
     saved.language = Language::PYTHON;
     saved.stamp = FileStamp{ 1764547200123456789, 12, 987654 };
 
     SessionTabModel untitled;
     untitled.tabID = 5;
     untitled.overrides.showLineNumbers = false;
+    untitled.overrides.indentUsingSpaces = true;
     untitled.unsaved = UnsavedDocumentModel{ Encoding::UTF16LE_BOM, LineEnding::CRLF };
 
     SessionWindowModel first;
@@ -108,6 +110,8 @@ void checkSame(const SessionTabModel& actual, const SessionTabModel& expected)
     CHECK(actual.zoom == expected.zoom);
     CHECK(actual.overrides.useWordWrap == expected.overrides.useWordWrap);
     CHECK(actual.overrides.showLineNumbers == expected.overrides.showLineNumbers);
+    CHECK(actual.overrides.tabWidth == expected.overrides.tabWidth);
+    CHECK(actual.overrides.indentUsingSpaces == expected.overrides.indentUsingSpaces);
     CHECK(actual.language == expected.language);
     REQUIRE(actual.stamp.has_value() == expected.stamp.has_value());
     if(actual.stamp)

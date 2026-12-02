@@ -24,6 +24,9 @@
 // Resource Access
 #include "resource-access/file.h"
 
+// Utils
+#include "utils/config.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace
@@ -42,8 +45,6 @@ constexpr const char* ANCHOR_KEY = "anchor";
 constexpr const char* CARET_KEY = "caret";
 constexpr const char* FIRST_VISIBLE_LINE_KEY = "firstVisibleLine";
 constexpr const char* ZOOM_KEY = "zoom";
-constexpr const char* USE_WORD_WRAP_KEY = "useWordWrap";
-constexpr const char* SHOW_LINE_NUMBERS_KEY = "showLineNumbers";
 constexpr const char* LANGUAGE_KEY = "language";
 constexpr const char* ENCODING_KEY = "encoding";
 constexpr const char* LINE_ENDING_KEY = "lineEnding";
@@ -155,23 +156,6 @@ std::optional<Language> readLanguage(const wxConfigBase& config, const wxString&
     return LanguageEngine::fromKey(config.Read(key, wxEmptyString).utf8_string());
 }
 
-std::optional<bool> readOptionalBool(const wxConfigBase& config, const wxString& key)
-{
-    if(!config.HasEntry(key))
-    {
-        return std::nullopt;
-    }
-    return config.ReadBool(key, false);
-}
-
-void writeOptionalBool(wxConfigBase& config, const wxString& key, const std::optional<bool>& value)
-{
-    if(value)
-    {
-        config.Write(key, *value);
-    }
-}
-
 std::size_t readSize(const wxConfigBase& config, const wxString& key)
 {
     const long value = config.ReadLong(key, 0);
@@ -231,8 +215,7 @@ SessionTabModel readTab(const wxConfigBase& config, const wxString& group)
     tab.caret = readSize(config, group + "/" + CARET_KEY);
     tab.firstVisibleLine = readSize(config, group + "/" + FIRST_VISIBLE_LINE_KEY);
     tab.zoom = static_cast<int>(config.ReadLong(group + "/" + ZOOM_KEY, 0));
-    tab.overrides.useWordWrap = readOptionalBool(config, group + "/" + USE_WORD_WRAP_KEY);
-    tab.overrides.showLineNumbers = readOptionalBool(config, group + "/" + SHOW_LINE_NUMBERS_KEY);
+    tab.overrides = ConfigUtil::readEditorOverrides(config, group);
     tab.language = readLanguage(config, group + "/" + LANGUAGE_KEY);
     tab.stamp = readFileStamp(config, group + "/" + FILE_STAMP_KEY);
 
@@ -256,7 +239,7 @@ std::vector<SessionWindowModel> readWindows(const wxConfigBase& config)
         const wxString group = getWindowGroup(index);
         SessionWindowModel window;
         window.geometry = readGeometry(config, group + "/" + GEOMETRY_GROUP);
-        window.showStatusBar = readOptionalBool(config, group + "/" + SHOW_STATUS_BAR_KEY);
+        window.showStatusBar = ConfigUtil::readOptionalBool(config, group + "/" + SHOW_STATUS_BAR_KEY);
         window.activeTabID = static_cast<int>(config.ReadLong(group + "/" + ACTIVE_TAB_KEY, 0));
         for(std::size_t tabIndex = 0; config.HasGroup(getTabGroup(group, tabIndex)); ++tabIndex)
         {
@@ -299,8 +282,7 @@ void writeTab(wxConfigBase& config, const wxString& group, const SessionTabModel
     config.Write(group + "/" + CARET_KEY, static_cast<long>(tab.caret));
     config.Write(group + "/" + FIRST_VISIBLE_LINE_KEY, static_cast<long>(tab.firstVisibleLine));
     config.Write(group + "/" + ZOOM_KEY, tab.zoom);
-    writeOptionalBool(config, group + "/" + USE_WORD_WRAP_KEY, tab.overrides.useWordWrap);
-    writeOptionalBool(config, group + "/" + SHOW_LINE_NUMBERS_KEY, tab.overrides.showLineNumbers);
+    ConfigUtil::writeEditorOverrides(config, group, tab.overrides);
     if(tab.language)
     {
         config.Write(group + "/" + LANGUAGE_KEY, formatLanguage(*tab.language));
@@ -330,7 +312,7 @@ void writeWindow(wxConfigBase& config, const wxString& group, const SessionWindo
     {
         config.Write(group + "/" + GEOMETRY_GROUP + "/" + name, value);
     }
-    writeOptionalBool(config, group + "/" + SHOW_STATUS_BAR_KEY, window.showStatusBar);
+    ConfigUtil::writeOptionalBool(config, group + "/" + SHOW_STATUS_BAR_KEY, window.showStatusBar);
     config.Write(group + "/" + ACTIVE_TAB_KEY, window.activeTabID);
     for(std::size_t index = 0; index < window.tabs.size(); ++index)
     {

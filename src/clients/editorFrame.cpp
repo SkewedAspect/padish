@@ -72,6 +72,7 @@ enum MenuCommand
     LINE_ENDING_LF,
     LINE_ENDING_CRLF,
     LINE_ENDING_CR,
+    INDENT_USING_SPACES,
 
     // Open Recent's files take the IDs from here up to RECENT_FILE_LAST, so this stays the last command.
     RECENT_FILE,
@@ -79,8 +80,11 @@ enum MenuCommand
 
 constexpr int RECENT_FILE_LAST = RECENT_FILE + static_cast<int>(SettingsManager::MAX_RECENT_FILES) - 1;
 
-// View > Language's items take the IDs after Open Recent's, one per language.
-constexpr int LANGUAGE_FIRST = RECENT_FILE_LAST + 1;
+// Format > Tab Width's items take the IDs after Open Recent's, one per width in TAB_WIDTHS, and View > Language's the
+// IDs after those, one per language.
+constexpr int TAB_WIDTH_FIRST = RECENT_FILE_LAST + 1;
+constexpr int TAB_WIDTH_LAST = TAB_WIDTH_FIRST + static_cast<int>(TAB_WIDTHS.size()) - 1;
+constexpr int LANGUAGE_FIRST = TAB_WIDTH_LAST + 1;
 
 // Picked by how dark the window background is rather than by the system's setting: on Windows, an app stays light until
 // it asks for dark mode.
@@ -450,6 +454,17 @@ void EditorFrame::_buildMenuBar()
     auto* formatMenu = new wxMenu();
     formatMenu->Append(wxID_SELECT_FONT, "&Font...");
     formatMenu->AppendCheckItem(WORD_WRAP, "&Word Wrap");
+
+    // Check items, not radio items: a width a modeline sets may be none of these, and a radio group always has one
+    // checked.
+    auto* tabWidthMenu = new wxMenu();
+    for(std::size_t index = 0; index < TAB_WIDTHS.size(); ++index)
+    {
+        tabWidthMenu->AppendCheckItem(TAB_WIDTH_FIRST + static_cast<int>(index),
+                                      wxString::Format("&%d", TAB_WIDTHS.at(index)));
+    }
+    formatMenu->AppendSubMenu(tabWidthMenu, "&Tab Width");
+    formatMenu->AppendCheckItem(INDENT_USING_SPACES, "&Indent Using Spaces");
     auto* lineEndingMenu = new wxMenu();
     lineEndingMenu->AppendRadioItem(LINE_ENDING_LF, "&LF (macOS, Linux)");
     lineEndingMenu->AppendRadioItem(LINE_ENDING_CRLF, "&CRLF (Windows)");
@@ -636,9 +651,9 @@ void EditorFrame::_buildMenuBar()
         },
         wxID_SELECT_FONT);
 
-    // Word Wrap and Line Numbers set the active tab's own value and Status Bar this window's, none of them a default.
-    // The check marks follow the active tab and window, and the commands toggle what they have rather than trusting
-    // the menu's own check state, which is only up to date while the menu is open.
+    // Word Wrap, Tab Width, Indent Using Spaces and Line Numbers set the active tab's own value and Status Bar this
+    // window's, none of them a default. The check marks follow the active tab and window, and the commands toggle what
+    // they have rather than trusting the menu's own check state, which is only up to date while the menu is open.
     Bind(
         wxEVT_UPDATE_UI,
         [this](wxUpdateUIEvent& event)
@@ -658,6 +673,46 @@ void EditorFrame::_buildMenuBar()
             panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
         },
         WORD_WRAP);
+
+    Bind(
+        wxEVT_UPDATE_UI,
+        [this](wxUpdateUIEvent& event)
+        {
+            const EditorPanel* panel = _getActivePanel();
+            const auto index = static_cast<std::size_t>(event.GetId() - TAB_WIDTH_FIRST);
+            event.Check(panel != nullptr && panel->getEditor()->GetTabWidth() == TAB_WIDTHS.at(index));
+            event.Enable(_findWindowInFront() == nullptr);
+        },
+        TAB_WIDTH_FIRST, TAB_WIDTH_LAST);
+    Bind(
+        wxEVT_MENU,
+        [this](wxCommandEvent& event)
+        {
+            EditorPanel* panel = _getActivePanel();
+            EditorOverridesModel overrides = panel->getOverrides();
+            overrides.tabWidth = TAB_WIDTHS.at(static_cast<std::size_t>(event.GetId() - TAB_WIDTH_FIRST));
+            panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
+        },
+        TAB_WIDTH_FIRST, TAB_WIDTH_LAST);
+    Bind(
+        wxEVT_UPDATE_UI,
+        [this](wxUpdateUIEvent& event)
+        {
+            const EditorPanel* panel = _getActivePanel();
+            event.Check(panel != nullptr && !panel->getEditor()->GetUseTabs());
+            event.Enable(_findWindowInFront() == nullptr);
+        },
+        INDENT_USING_SPACES);
+    Bind(
+        wxEVT_MENU,
+        [this](wxCommandEvent&)
+        {
+            EditorPanel* panel = _getActivePanel();
+            EditorOverridesModel overrides = panel->getOverrides();
+            overrides.indentUsingSpaces = panel->getEditor()->GetUseTabs();
+            panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
+        },
+        INDENT_USING_SPACES);
 
     // The checked item is the ending new lines get. Choosing one converts every line, even when it's already checked,
     // which is how a file with mixed endings gets one kind.

@@ -108,7 +108,7 @@ public:
     void setOverrides(const EditorOverridesModel& overrides, const SettingsModel& settings);
 
     // The one place a tab's settings reach Scintilla. It changes only what differs: each of Scintilla's style setters
-    // wraps the whole document again.
+    // wraps the whole document again. What a tab uses also depends on its language.
     void applySettings(const SettingsModel& settings);
 
     const ThemeModel& getTheme() const;
@@ -122,6 +122,10 @@ private:
     DocumentModel _document;
     EditorOverridesModel _overrides;
     ThemeModel _theme;
+
+    // The settings last applied, resolved again for a new language.
+    SettingsModel _settings;
+
     std::optional<Language> _chosenLanguage;
 
     // The language Scintilla's lexer is set for. Empty until the first is set.
@@ -132,6 +136,7 @@ private:
     bool _hasReplacedLineEndings = false;
 
     void _updateLanguage();
+    void _applyEditorSettings();
     void _applyTheme();
     TextChange _replaceChangedText(std::string_view text);
     void _detectLineEnding();

@@ -4,10 +4,18 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <string_view>
 #include <wx/log.h>
 
 // Managers
 #include "managers/settings.h"
+
+// Engines
+#include "engines/editorSettings.h"
+#include "engines/language.h"
+
+// Utils
+#include "utils/config.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -17,12 +25,17 @@ constexpr const char* FONT_FACE_KEY = "fontFace";
 constexpr const char* FONT_SIZE_KEY = "fontSize";
 constexpr const char* USE_WORD_WRAP_KEY = "useWordWrap";
 constexpr const char* SHOW_LINE_NUMBERS_KEY = "showLineNumbers";
+constexpr const char* TAB_WIDTH_KEY = "tabWidth";
+constexpr const char* INDENT_USING_SPACES_KEY = "indentUsingSpaces";
 constexpr const char* SHOW_STATUS_BAR_KEY = "showStatusBar";
 constexpr const char* SHOW_TAB_BAR_WITH_ONE_TAB_KEY = "showTabBarWithOneTab";
 constexpr const char* RESTORE_SESSION_KEY = "restoreSession";
 constexpr const char* LIGHT_THEME_KEY = "lightTheme";
 constexpr const char* DARK_THEME_KEY = "darkTheme";
 constexpr const char* RECENT_FILES_GROUP = "recentFiles";
+
+// One group per language that overrides a default, named by the language's key: languages/python.
+constexpr const char* LANGUAGES_GROUP = "languages";
 
 int readInt(const wxConfigBase& config, const char* key, int defaultValue, int min, int max)
 {
@@ -70,6 +83,12 @@ RestoreSession readRestoreSession(const wxConfigBase& config, RestoreSession def
     return defaultValue;
 }
 
+wxString getLanguageGroup(Language language)
+{
+    const std::string_view key = LanguageEngine::toKey(language);
+    return wxString(LANGUAGES_GROUP) + "/" + wxString::FromUTF8(key.data(), key.size());
+}
+
 wxString getRecentFileKey(std::size_t index)
 {
     return wxString::Format("%s/file%zu", RECENT_FILES_GROUP, index + 1);
@@ -102,11 +121,21 @@ SettingsModel SettingsManager::load(const wxConfigBase& config)
                                 SettingsManager::MAX_FONT_SIZE);
     settings.useWordWrap = config.ReadBool(USE_WORD_WRAP_KEY, defaults.useWordWrap);
     settings.showLineNumbers = config.ReadBool(SHOW_LINE_NUMBERS_KEY, defaults.showLineNumbers);
+    settings.tabWidth = ConfigUtil::readTabWidth(config, TAB_WIDTH_KEY).value_or(defaults.tabWidth);
+    settings.indentUsingSpaces = config.ReadBool(INDENT_USING_SPACES_KEY, defaults.indentUsingSpaces);
     settings.showStatusBar = config.ReadBool(SHOW_STATUS_BAR_KEY, defaults.showStatusBar);
     settings.showTabBarWithOneTab = config.ReadBool(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, defaults.showTabBarWithOneTab);
     settings.restoreSession = readRestoreSession(config, defaults.restoreSession);
     settings.lightTheme = readThemeName(config, LIGHT_THEME_KEY, defaults.lightTheme);
     settings.darkTheme = readThemeName(config, DARK_THEME_KEY, defaults.darkTheme);
+    for(const Language language : LanguageEngine::listLanguages())
+    {
+        const wxString group = getLanguageGroup(language);
+        if(config.HasGroup(group))
+        {
+            settings.languageOverrides[language] = ConfigUtil::readEditorOverrides(config, group);
+        }
+    }
     return settings;
 }
 
@@ -119,21 +148,30 @@ bool SettingsManager::save(wxConfigBase& config, const SettingsModel& settings)
     config.Write(FONT_SIZE_KEY, settings.fontSize);
     config.Write(USE_WORD_WRAP_KEY, settings.useWordWrap);
     config.Write(SHOW_LINE_NUMBERS_KEY, settings.showLineNumbers);
+    config.Write(TAB_WIDTH_KEY, settings.tabWidth);
+    config.Write(INDENT_USING_SPACES_KEY, settings.indentUsingSpaces);
     config.Write(SHOW_STATUS_BAR_KEY, settings.showStatusBar);
     config.Write(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, settings.showTabBarWithOneTab);
     config.Write(RESTORE_SESSION_KEY, formatRestoreSession(settings.restoreSession));
     config.Write(LIGHT_THEME_KEY, settings.lightTheme);
     config.Write(DARK_THEME_KEY, settings.darkTheme);
+
+    // A language set back to the defaults would otherwise keep its old group.
+    config.DeleteGroup(LANGUAGES_GROUP);
+    for(const auto& [language, overrides] : settings.languageOverrides)
+    {
+        ConfigUtil::writeEditorOverrides(config, getLanguageGroup(language), overrides);
+    }
     return config.Flush();
 }
 
-EditorSettingsModel SettingsManager::resolveEditorSettings(const SettingsModel& settings,
+EditorSettingsModel SettingsManager::resolveEditorSettings(const SettingsModel& settings, Language language,
                                                            const EditorOverridesModel& overrides)
 {
-    EditorSettingsModel resolved;
-    resolved.useWordWrap = overrides.useWordWrap.value_or(settings.useWordWrap);
-    resolved.showLineNumbers = overrides.showLineNumbers.value_or(settings.showLineNumbers);
-    return resolved;
+    const auto found = settings.languageOverrides.find(language);
+    const EditorOverridesModel languageOverrides =
+        found != settings.languageOverrides.end() ? found->second : EditorOverridesModel{};
+    return EditorSettingsEngine::resolve(settings, languageOverrides, overrides);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

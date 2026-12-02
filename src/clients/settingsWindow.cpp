@@ -2,7 +2,13 @@
 // Settings Window
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
+#include <cstddef>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
 #include <wx/artprov.h>
 #include <wx/button.h>
 #include <wx/checkbox.h>
@@ -10,6 +16,7 @@
 #include <wx/config.h>
 #include <wx/panel.h>
 #include <wx/radiobut.h>
+#include <wx/simplebook.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/utils.h>
@@ -17,12 +24,16 @@
 // Clients
 #include "clients/editorFrame.h"
 #include "clients/settingsWindow.h"
+#include "clients/syntax.h"
 
 // Managers
+#include "managers/document.h"
 #include "managers/settings.h"
 #include "managers/theme.h"
 
 // Models
+#include "models/editorSettings.h"
+#include "models/language.h"
 #include "models/theme.h"
 
 // Utils
@@ -34,6 +45,85 @@
 
 namespace
 {
+constexpr const char* SAME_AS_ALL_LANGUAGES = "Same as All Languages";
+
+// A language's list for a setting that's on or off: Same as All Languages, On, Off.
+wxChoice* buildOptionalBoolChoice(wxWindow* parent)
+{
+    auto* choice = new wxChoice(parent, wxID_ANY);
+    choice->Append(wxString::Format("%s (Off)", SAME_AS_ALL_LANGUAGES));
+    choice->Append("On");
+    choice->Append("Off");
+    return choice;
+}
+
+std::optional<bool> getOptionalBool(const wxChoice* choice)
+{
+    switch(choice->GetSelection())
+    {
+        case 1:
+            return true;
+        case 2:
+            return false;
+        default:
+            return std::nullopt;
+    }
+}
+
+void showOptionalBool(wxChoice* choice, const std::optional<bool>& value, bool defaultValue)
+{
+    choice->SetString(0, wxString::Format("%s (%s)", SAME_AS_ALL_LANGUAGES, defaultValue ? "On" : "Off"));
+    if(!value)
+    {
+        choice->SetSelection(0);
+    }
+    else
+    {
+        choice->SetSelection(*value ? 1 : 2);
+    }
+}
+
+int findTabWidth(int width)
+{
+    for(std::size_t index = 0; index < TAB_WIDTHS.size(); ++index)
+    {
+        if(TAB_WIDTHS.at(index) == width)
+        {
+            return static_cast<int>(index);
+        }
+    }
+    return wxNOT_FOUND;
+}
+
+// A language's tab width list: Same as All Languages, then the widths.
+wxChoice* buildOptionalTabWidthChoice(wxWindow* parent)
+{
+    auto* choice = new wxChoice(parent, wxID_ANY);
+    choice->Append(wxString::Format("%s (%d)", SAME_AS_ALL_LANGUAGES, TAB_WIDTHS.back()));
+    for(const int width : TAB_WIDTHS)
+    {
+        choice->Append(wxString::Format("%d", width));
+    }
+    return choice;
+}
+
+std::optional<int> getOptionalTabWidth(const wxChoice* choice)
+{
+    const int index = choice->GetSelection();
+    if(index <= 0)
+    {
+        return std::nullopt;
+    }
+    return TAB_WIDTHS.at(static_cast<std::size_t>(index - 1));
+}
+
+void showOptionalTabWidth(wxChoice* choice, const std::optional<int>& value, int defaultValue)
+{
+    choice->SetString(0, wxString::Format("%s (%d)", SAME_AS_ALL_LANGUAGES, defaultValue));
+    const int index = value ? findTabWidth(*value) : wxNOT_FOUND;
+    choice->SetSelection(index != wxNOT_FOUND ? index + 1 : 0);
+}
+
 class GeneralSettingsPanel : public wxPanel
 {
 public:
@@ -43,14 +133,28 @@ private:
     void _showSettings();
     void _openThemesFolder();
 
+    // The language whose settings the Editor group shows. Empty for All Languages.
+    std::optional<Language> _getShownLanguage() const;
+    void _changeLanguageSettings(const std::function<void(EditorOverridesModel&)>& change);
+
+    std::vector<Language> _languages;
+
     wxRadioButton* _allDocuments;
     wxRadioButton* _unsavedDocuments;
     wxRadioButton* _noDocuments;
     wxStaticText* _font;
     wxChoice* _lightTheme;
     wxChoice* _darkTheme;
+    wxChoice* _settingsFor;
+    wxSimplebook* _editorPages;
     wxCheckBox* _useWordWrap;
     wxCheckBox* _showLineNumbers;
+    wxChoice* _tabWidth;
+    wxCheckBox* _indentUsingSpaces;
+    wxChoice* _languageWordWrap;
+    wxChoice* _languageLineNumbers;
+    wxChoice* _languageTabWidth;
+    wxChoice* _languageIndentUsingSpaces;
     wxCheckBox* _showStatusBar;
     wxCheckBox* _hideTabBarWithOneTab;
 };
@@ -88,8 +192,33 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
     auto* openThemesFolder = new wxButton(this, wxID_ANY, "Open Themes Folder");
     openThemesFolder->SetBitmap(wxArtProvider::GetBitmapBundle(wxART_FOLDER_OPEN, wxART_BUTTON));
 
-    _useWordWrap = new wxCheckBox(this, wxID_ANY, "Word Wrap");
-    _showLineNumbers = new wxCheckBox(this, wxID_ANY, "Line Numbers");
+    _languages = DocumentManager::listLanguages();
+    _settingsFor = new wxChoice(this, wxID_ANY);
+    _settingsFor->Append("All Languages");
+    for(const Language language : _languages)
+    {
+        _settingsFor->Append(SyntaxStyler::getDisplayName(language));
+    }
+    _settingsFor->SetSelection(0);
+
+    // The book is as tall as its taller page, so the window keeps its size as the language changes.
+    _editorPages = new wxSimplebook(this, wxID_ANY);
+    auto* allLanguagesPage = new wxPanel(_editorPages, wxID_ANY);
+    _useWordWrap = new wxCheckBox(allLanguagesPage, wxID_ANY, "Word Wrap");
+    _showLineNumbers = new wxCheckBox(allLanguagesPage, wxID_ANY, "Line Numbers");
+    _tabWidth = new wxChoice(allLanguagesPage, wxID_ANY);
+    for(const int width : TAB_WIDTHS)
+    {
+        _tabWidth->Append(wxString::Format("%d", width));
+    }
+    _indentUsingSpaces = new wxCheckBox(allLanguagesPage, wxID_ANY, "Indent Using Spaces");
+
+    auto* languagePage = new wxPanel(_editorPages, wxID_ANY);
+    _languageWordWrap = buildOptionalBoolChoice(languagePage);
+    _languageLineNumbers = buildOptionalBoolChoice(languagePage);
+    _languageTabWidth = buildOptionalTabWidthChoice(languagePage);
+    _languageIndentUsingSpaces = buildOptionalBoolChoice(languagePage);
+
     _showStatusBar = new wxCheckBox(this, wxID_ANY, "Status Bar");
     _hideTabBarWithOneTab = new wxCheckBox(this, wxID_ANY, "Hide Tab Bar With One Tab");
 
@@ -106,9 +235,45 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
     font->Add(_font, wxSizerFlags().CentreVertical());
     font->Add(chooseFont, wxSizerFlags().CentreVertical().Border(wxLEFT, lineGap));
 
+    auto* settingsFor = new wxBoxSizer(wxHORIZONTAL);
+    auto* settingsForLabel = new wxStaticText(this, wxID_ANY, "Settings for:");
+    settingsFor->Add(settingsForLabel, wxSizerFlags().CentreVertical());
+    settingsFor->Add(_settingsFor, wxSizerFlags().CentreVertical().Border(wxLEFT, lineGap));
+
+    auto* tabWidth = new wxBoxSizer(wxHORIZONTAL);
+    tabWidth->Add(new wxStaticText(allLanguagesPage, wxID_ANY, "Tab Width:"), wxSizerFlags().CentreVertical());
+    tabWidth->Add(_tabWidth, wxSizerFlags().CentreVertical().Border(wxLEFT, lineGap));
+
+    auto* allLanguages = new wxBoxSizer(wxVERTICAL);
+    allLanguages->Add(_useWordWrap);
+    allLanguages->Add(_showLineNumbers, wxSizerFlags().Border(wxTOP, lineGap));
+    allLanguages->Add(tabWidth, wxSizerFlags().Border(wxTOP, lineGap));
+    allLanguages->Add(_indentUsingSpaces, wxSizerFlags().Border(wxTOP, lineGap));
+    allLanguagesPage->SetSizer(allLanguages);
+
+    auto* language = new wxFlexGridSizer(2, wxSize(FromDIP(8), lineGap));
+    for(const auto& [label, choice] : {
+            std::pair{ "Word Wrap:", _languageWordWrap },
+            std::pair{ "Line Numbers:", _languageLineNumbers },
+            std::pair{ "Tab Width:", _languageTabWidth },
+            std::pair{ "Indent Using Spaces:", _languageIndentUsingSpaces },
+        })
+    {
+        language->Add(new wxStaticText(languagePage, wxID_ANY, label), wxSizerFlags().Right().CentreVertical());
+        language->Add(choice);
+    }
+    languagePage->SetSizer(language);
+
+    _editorPages->AddPage(allLanguagesPage, wxEmptyString);
+    _editorPages->AddPage(languagePage, wxEmptyString);
+
     auto* editor = new wxBoxSizer(wxVERTICAL);
-    editor->Add(_useWordWrap);
-    editor->Add(_showLineNumbers, wxSizerFlags().Border(wxTOP, lineGap));
+    editor->Add(settingsFor);
+    editor->Add(_editorPages, wxSizerFlags().Border(wxTOP, rowGap / 2));
+
+    // Level with the Settings for label, which is centred on its list.
+    const int editorLabelOffset =
+        std::max(0, (_settingsFor->GetBestSize().GetHeight() - settingsForLabel->GetBestSize().GetHeight()) / 2);
 
     auto* windows = new wxBoxSizer(wxVERTICAL);
     windows->Add(_showStatusBar);
@@ -126,7 +291,7 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
     form->Add(_darkTheme);
     form->AddSpacer(0);
     form->Add(openThemesFolder);
-    form->Add(new wxStaticText(this, wxID_ANY, "Editor:"), wxSizerFlags().Right());
+    form->Add(new wxStaticText(this, wxID_ANY, "Editor:"), wxSizerFlags().Right().Border(wxTOP, editorLabelOffset));
     form->Add(editor);
     form->Add(new wxStaticText(this, wxID_ANY, "Windows:"), wxSizerFlags().Right());
     form->Add(windows);
@@ -189,6 +354,51 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
                                EditorFrame::changeSettings(this, [showLineNumbers](SettingsModel& settings)
                                                            { settings.showLineNumbers = showLineNumbers; });
                            });
+    _tabWidth->Bind(wxEVT_CHOICE,
+                    [this](wxCommandEvent& event)
+                    {
+                        const int width = TAB_WIDTHS.at(static_cast<std::size_t>(event.GetSelection()));
+                        EditorFrame::changeSettings(this,
+                                                    [width](SettingsModel& settings) { settings.tabWidth = width; });
+                    });
+    _indentUsingSpaces->Bind(wxEVT_CHECKBOX,
+                             [this](wxCommandEvent& event)
+                             {
+                                 const bool indentUsingSpaces = event.IsChecked();
+                                 EditorFrame::changeSettings(this, [indentUsingSpaces](SettingsModel& settings)
+                                                             { settings.indentUsingSpaces = indentUsingSpaces; });
+                             });
+
+    _settingsFor->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { _showSettings(); });
+    _languageWordWrap->Bind(wxEVT_CHOICE,
+                            [this](wxCommandEvent&)
+                            {
+                                const std::optional<bool> value = getOptionalBool(_languageWordWrap);
+                                _changeLanguageSettings([&value](EditorOverridesModel& overrides)
+                                                        { overrides.useWordWrap = value; });
+                            });
+    _languageLineNumbers->Bind(wxEVT_CHOICE,
+                               [this](wxCommandEvent&)
+                               {
+                                   const std::optional<bool> value = getOptionalBool(_languageLineNumbers);
+                                   _changeLanguageSettings([&value](EditorOverridesModel& overrides)
+                                                           { overrides.showLineNumbers = value; });
+                               });
+    _languageTabWidth->Bind(wxEVT_CHOICE,
+                            [this](wxCommandEvent&)
+                            {
+                                const std::optional<int> value = getOptionalTabWidth(_languageTabWidth);
+                                _changeLanguageSettings([&value](EditorOverridesModel& overrides)
+                                                        { overrides.tabWidth = value; });
+                            });
+    _languageIndentUsingSpaces->Bind(wxEVT_CHOICE,
+                                     [this](wxCommandEvent&)
+                                     {
+                                         const std::optional<bool> value = getOptionalBool(_languageIndentUsingSpaces);
+                                         _changeLanguageSettings([&value](EditorOverridesModel& overrides)
+                                                                 { overrides.indentUsingSpaces = value; });
+                                     });
+
     _showStatusBar->Bind(wxEVT_CHECKBOX,
                          [this](wxCommandEvent& event)
                          {
@@ -258,8 +468,45 @@ void GeneralSettingsPanel::_showSettings()
 
     _useWordWrap->SetValue(settings.useWordWrap);
     _showLineNumbers->SetValue(settings.showLineNumbers);
+    _tabWidth->SetSelection(findTabWidth(settings.tabWidth));
+    _indentUsingSpaces->SetValue(settings.indentUsingSpaces);
+
+    const std::optional<Language> language = _getShownLanguage();
+    _editorPages->ChangeSelection(language ? 1 : 0);
+    if(language)
+    {
+        const auto found = settings.languageOverrides.find(*language);
+        const EditorOverridesModel overrides =
+            found != settings.languageOverrides.end() ? found->second : EditorOverridesModel{};
+        showOptionalBool(_languageWordWrap, overrides.useWordWrap, settings.useWordWrap);
+        showOptionalBool(_languageLineNumbers, overrides.showLineNumbers, settings.showLineNumbers);
+        showOptionalTabWidth(_languageTabWidth, overrides.tabWidth, settings.tabWidth);
+        showOptionalBool(_languageIndentUsingSpaces, overrides.indentUsingSpaces, settings.indentUsingSpaces);
+    }
+
     _showStatusBar->SetValue(settings.showStatusBar);
     _hideTabBarWithOneTab->SetValue(!settings.showTabBarWithOneTab);
+}
+
+std::optional<Language> GeneralSettingsPanel::_getShownLanguage() const
+{
+    const int index = _settingsFor->GetSelection();
+    if(index <= 0)
+    {
+        return std::nullopt;
+    }
+    return _languages.at(static_cast<std::size_t>(index - 1));
+}
+
+void GeneralSettingsPanel::_changeLanguageSettings(const std::function<void(EditorOverridesModel&)>& change)
+{
+    const std::optional<Language> language = _getShownLanguage();
+    if(!language)
+    {
+        return;
+    }
+    EditorFrame::changeSettings(this, [&change, language](SettingsModel& settings)
+                                { change(settings.languageOverrides[*language]); });
 }
 
 void GeneralSettingsPanel::_openThemesFolder()

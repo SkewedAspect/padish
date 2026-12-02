@@ -54,6 +54,7 @@ endfunction()
 
 # Everything below the clients, so the tests can link it without the GUI.
 add_library(padishCore STATIC
+    src/engines/editorSettings.cpp
     src/engines/encoding.cpp
     src/engines/language.cpp
     src/engines/lineEnding.cpp
@@ -65,6 +66,7 @@ add_library(padishCore STATIC
     src/managers/settings.cpp
     src/managers/theme.cpp
     src/resource-access/file.cpp
+    src/utils/config.cpp
 )
 target_link_libraries(padishCore PUBLIC wx::base PRIVATE pcre2-8-static)
 
@@ -160,6 +162,7 @@ if(PADISH_BUILD_TESTS)
 
     add_executable(padishTests
         tests/main.cpp
+        tests/engines/editorSettings.cpp
         tests/engines/encoding.cpp
         tests/engines/language.cpp
         tests/engines/lineEnding.cpp

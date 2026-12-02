@@ -160,7 +160,8 @@ wxDEFINE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, ThemeModel theme, std::optional<int> tabID)
     : wxPanel(parent, wxID_ANY),
       _tabID(tabID.value_or(nextTabID)),
-      _theme(std::move(theme))
+      _theme(std::move(theme)),
+      _settings(settings)
 {
     startTabIDsAbove(_tabID);
 
@@ -688,6 +689,7 @@ void EditorPanel::setOverrides(const EditorOverridesModel& overrides, const Sett
 
 void EditorPanel::applySettings(const SettingsModel& settings)
 {
+    _settings = settings;
     const wxFont font = FontUtil::buildEditorFont(settings.fontFace, settings.fontSize);
     if(font.GetFaceName() != _editor->StyleGetFaceName(wxSTC_STYLE_DEFAULT) ||
        font.GetPointSize() != _editor->StyleGetSize(wxSTC_STYLE_DEFAULT))
@@ -698,13 +700,28 @@ void EditorPanel::applySettings(const SettingsModel& settings)
         _applyTheme();
     }
 
-    const EditorSettingsModel resolved = SettingsManager::resolveEditorSettings(settings, _overrides);
+    _applyEditorSettings();
+}
+
+void EditorPanel::_applyEditorSettings()
+{
+    const EditorSettingsModel resolved = SettingsManager::resolveEditorSettings(_settings, getLanguage(), _overrides);
     const int wrapMode = resolved.useWordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE;
     if(wrapMode != _editor->GetWrapMode())
     {
         _editor->SetWrapMode(wrapMode);
     }
     _setLineNumberWidth(resolved.showLineNumbers ? _getLineNumberWidth() : 0);
+
+    // Scintilla's indent size stays 0, which follows the tab width.
+    if(resolved.tabWidth != _editor->GetTabWidth())
+    {
+        _editor->SetTabWidth(resolved.tabWidth);
+    }
+    if(resolved.indentUsingSpaces == _editor->GetUseTabs())
+    {
+        _editor->SetUseTabs(!resolved.indentUsingSpaces);
+    }
 }
 
 const ThemeModel& EditorPanel::getTheme() const
@@ -740,7 +757,8 @@ void EditorPanel::setLanguage(Language language)
     _updateLanguage();
 }
 
-// Setting a lexer styles the whole text again, so it only happens when the language changes.
+// Setting a lexer styles the whole text again, so it only happens when the language changes, along with the settings
+// the language has of its own.
 void EditorPanel::_updateLanguage()
 {
     const Language language = getLanguage();
@@ -751,6 +769,7 @@ void EditorPanel::_updateLanguage()
     _styledLanguage = language;
     SyntaxStyler::setLanguage(_editor, language);
     _applyTheme();
+    _applyEditorSettings();
 }
 
 // Room for the last line's number, and at least three digits so the margin doesn't grow while a short file is typed.

@@ -24,17 +24,44 @@
 
 namespace
 {
+void checkSame(const EditorOverridesModel& actual, const EditorOverridesModel& expected)
+{
+    CHECK(actual.useWordWrap == expected.useWordWrap);
+    CHECK(actual.showLineNumbers == expected.showLineNumbers);
+    CHECK(actual.tabWidth == expected.tabWidth);
+    CHECK(actual.indentUsingSpaces == expected.indentUsingSpaces);
+}
+
 void checkSame(const SettingsModel& actual, const SettingsModel& expected)
 {
     CHECK(actual.fontFace == expected.fontFace);
     CHECK(actual.fontSize == expected.fontSize);
     CHECK(actual.useWordWrap == expected.useWordWrap);
     CHECK(actual.showLineNumbers == expected.showLineNumbers);
+    CHECK(actual.tabWidth == expected.tabWidth);
+    CHECK(actual.indentUsingSpaces == expected.indentUsingSpaces);
     CHECK(actual.showStatusBar == expected.showStatusBar);
     CHECK(actual.showTabBarWithOneTab == expected.showTabBarWithOneTab);
     CHECK(actual.restoreSession == expected.restoreSession);
     CHECK(actual.lightTheme == expected.lightTheme);
     CHECK(actual.darkTheme == expected.darkTheme);
+
+    REQUIRE(actual.languageOverrides.size() == expected.languageOverrides.size());
+    for(const auto& [language, overrides] : expected.languageOverrides)
+    {
+        REQUIRE(actual.languageOverrides.count(language) == 1);
+        checkSame(actual.languageOverrides.at(language), overrides);
+    }
+}
+
+wxString saveToText(const SettingsModel& settings)
+{
+    wxStringInputStream emptyStream("");
+    wxFileConfig config(emptyStream);
+    CHECK(SettingsManager::save(config, settings));
+    wxStringOutputStream output;
+    config.Save(output);
+    return output.GetString();
 }
 }
 
@@ -54,21 +81,38 @@ TEST_CASE("saved settings load back the same")
     settings.fontSize = 16;
     settings.useWordWrap = true;
     settings.showLineNumbers = true;
+    settings.tabWidth = 8;
+    settings.indentUsingSpaces = true;
     settings.showStatusBar = false;
     settings.showTabBarWithOneTab = false;
     settings.restoreSession = RestoreSession::ALL_DOCUMENTS;
     settings.lightTheme = "Solarized Light";
     settings.darkTheme = wxString::FromUTF8("Th\xC3\xA8me sombre");
+    settings.languageOverrides[Language::PYTHON].tabWidth = 4;
+    settings.languageOverrides[Language::PYTHON].indentUsingSpaces = true;
+    settings.languageOverrides[Language::MARKDOWN].useWordWrap = true;
+    settings.languageOverrides[Language::PLAIN_TEXT].showLineNumbers = false;
 
-    wxStringInputStream emptyStream("");
-    wxFileConfig written(emptyStream);
-    CHECK(SettingsManager::save(written, settings));
-
-    wxStringOutputStream output;
-    written.Save(output);
-    wxStringInputStream input(output.GetString());
+    wxStringInputStream input(saveToText(settings));
     const wxFileConfig reread(input);
     checkSame(SettingsManager::load(reread), settings);
+}
+
+TEST_CASE("a language set back to the defaults loads with no overrides")
+{
+    SettingsModel settings;
+    settings.languageOverrides[Language::CPP].tabWidth = 2;
+    settings.languageOverrides[Language::RUBY].tabWidth = 2;
+
+    wxStringInputStream emptyStream("");
+    wxFileConfig config(emptyStream);
+    CHECK(SettingsManager::save(config, settings));
+    settings.languageOverrides[Language::CPP] = EditorOverridesModel{};
+    CHECK(SettingsManager::save(config, settings));
+
+    const SettingsModel loaded = SettingsManager::load(config);
+    CHECK(loaded.languageOverrides.count(Language::CPP) == 0);
+    CHECK(loaded.languageOverrides.count(Language::RUBY) == 1);
 }
 
 TEST_CASE("save writes the settings to the config's file")
@@ -102,7 +146,17 @@ TEST_CASE("save reports a settings file it can't write")
 
 TEST_CASE("load uses the default for a value padish doesn't accept")
 {
-    wxStringInputStream stream("fontSize=0\nrestoreSession=sometimes\nuseWordWrap=1\nlightTheme=\n");
+    wxStringInputStream stream(R"(fontSize=0
+restoreSession=sometimes
+useWordWrap=1
+lightTheme=
+tabWidth=5
+[languages/python]
+tabWidth=16
+indentUsingSpaces=1
+[languages/cobol]
+tabWidth=8
+)");
     const wxFileConfig config(stream);
 
     const SettingsModel loaded = SettingsManager::load(config);
@@ -110,7 +164,14 @@ TEST_CASE("load uses the default for a value padish doesn't accept")
     CHECK(loaded.fontSize == defaults.fontSize);
     CHECK(loaded.restoreSession == defaults.restoreSession);
     CHECK(loaded.lightTheme == defaults.lightTheme);
+    CHECK(loaded.tabWidth == defaults.tabWidth);
     CHECK(loaded.useWordWrap);
+
+    EditorOverridesModel python;
+    python.indentUsingSpaces = true;
+    REQUIRE(loaded.languageOverrides.size() == 1);
+    REQUIRE(loaded.languageOverrides.count(Language::PYTHON) == 1);
+    checkSame(loaded.languageOverrides.at(Language::PYTHON), python);
 }
 
 TEST_CASE("each Restore Session choice loads back the same")
@@ -128,30 +189,18 @@ TEST_CASE("each Restore Session choice loads back the same")
     }
 }
 
-TEST_CASE("resolveEditorSettings uses the defaults where a tab has no override")
+TEST_CASE("resolveEditorSettings uses the overrides of the tab's language and no other")
 {
     SettingsModel settings;
-    settings.useWordWrap = true;
-    settings.showLineNumbers = false;
+    settings.tabWidth = 4;
+    settings.languageOverrides[Language::PYTHON].tabWidth = 2;
 
-    const EditorSettingsModel resolved = SettingsManager::resolveEditorSettings(settings, EditorOverridesModel{});
-    CHECK(resolved.useWordWrap);
-    CHECK_FALSE(resolved.showLineNumbers);
-}
+    EditorOverridesModel tab;
+    CHECK(SettingsManager::resolveEditorSettings(settings, Language::PYTHON, tab).tabWidth == 2);
+    CHECK(SettingsManager::resolveEditorSettings(settings, Language::RUBY, tab).tabWidth == 4);
 
-TEST_CASE("resolveEditorSettings uses a tab's overrides over the defaults")
-{
-    SettingsModel settings;
-    settings.useWordWrap = true;
-    settings.showLineNumbers = false;
-
-    EditorOverridesModel overrides;
-    overrides.useWordWrap = false;
-    overrides.showLineNumbers = true;
-
-    const EditorSettingsModel resolved = SettingsManager::resolveEditorSettings(settings, overrides);
-    CHECK_FALSE(resolved.useWordWrap);
-    CHECK(resolved.showLineNumbers);
+    tab.tabWidth = 8;
+    CHECK(SettingsManager::resolveEditorSettings(settings, Language::PYTHON, tab).tabWidth == 8);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

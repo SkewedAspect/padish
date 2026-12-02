@@ -4,7 +4,12 @@
 
 #pragma once
 
+#include <map>
 #include <wx/string.h>
+
+// Models
+#include "models/editorSettings.h"
+#include "models/language.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -27,6 +32,8 @@ struct SettingsModel
 
     bool useWordWrap = false;
     bool showLineNumbers = false;
+    int tabWidth = 4;
+    bool indentUsingSpaces = false;
     bool showStatusBar = true;
     bool showTabBarWithOneTab = true;
     RestoreSession restoreSession = RestoreSession::UNSAVED_DOCUMENTS;
@@ -34,6 +41,9 @@ struct SettingsModel
     // Theme names, one for each of the system's light and dark modes.
     wxString lightTheme = "Padish Light";
     wxString darkTheme = "Padish Dark";
+
+    // What a language sets over the defaults above, from the Settings window.
+    std::map<Language, EditorOverridesModel> languageOverrides;
 };
 
 //----------------------------------------------------------------------------------------------------------------------
