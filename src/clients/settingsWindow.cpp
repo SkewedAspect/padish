@@ -262,6 +262,12 @@ void showOptionalTabWidth(wxChoice* choice, const std::optional<int>& value, int
     choice->SetSelection(index != wxNOT_FOUND ? index + 1 : 0);
 }
 
+// Such as "Hack 12 pt". An empty face is the default font, shown by its name.
+wxString describeFont(const FontModel& font)
+{
+    return wxString::Format("%s %d pt", FontUtil::buildEditorFont(font.face, font.size).GetFaceName(), font.size);
+}
+
 // A short sample in a language, shown the way a tab would show it, with the theme for the mode the system is in. A
 // theme takes the colours it leaves out from the system, so another mode's theme can't be shown as it would look. The
 // sample can't be edited.
@@ -346,6 +352,9 @@ private:
     std::vector<Language> _languages;
 
     wxListBox* _languageList;
+    wxStaticText* _font;
+    wxButton* _chooseFont;
+    wxButton* _useEditorFont;
     wxChoice* _useWordWrap;
     wxChoice* _showLineNumbers;
     wxChoice* _tabWidth;
@@ -425,7 +434,6 @@ void SettingsPreview::show(Language language, const SettingsModel& settings, con
         editor->SetReadOnly(true);
         applyLanguage(language);
     }
-    applyFont(FontUtil::buildEditorFont(settings.fontFace, settings.fontSize));
     applyTheme(EditorFrame::loadTheme(settings));
     applyEditorSettings(editorSettings);
 }
@@ -646,8 +654,7 @@ void EditorSettingsPanel::_showSettings()
 {
     const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
 
-    const wxFont font = FontUtil::buildEditorFont(settings.fontFace, settings.fontSize);
-    _font->SetLabelText(wxString::Format("%s %d pt", font.GetFaceName(), settings.fontSize));
+    _font->SetLabelText(describeFont(FontModel{ settings.fontFace, settings.fontSize }));
 
     const std::vector<ThemeModel> themes =
         ThemeManager::loadAll(ThemeManager::getThemesFolder(AppUtil::getDataFolder()));
@@ -710,12 +717,27 @@ LanguageSettingsPanel::LanguageSettingsPanel(wxWindow* parent) : wxPanel(parent,
         new wxListBox(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(160, 240)), languageNames, wxLB_SINGLE);
     _languageList->SetSelection(0);
 
+    // The buttons go under the font's name, so the lists below stay their own width.
+    _font = new wxStaticText(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+                             wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
+    _chooseFont = new wxButton(this, wxID_ANY, L"Choose…");
+    _useEditorFont = new wxButton(this, wxID_ANY, SAME_AS_EDITOR);
+    _useEditorFont->SetBitmap(wxArtProvider::GetBitmapBundle(wxART_UNDO, wxART_BUTTON));
+
     _useWordWrap = buildOptionalBoolChoice(this);
     _showLineNumbers = buildOptionalBoolChoice(this);
     _tabWidth = buildOptionalTabWidthChoice(this);
     _indentUsingSpaces = buildOptionalBoolChoice(this);
 
+    auto* fontButtons = new wxBoxSizer(wxHORIZONTAL);
+    fontButtons->Add(_chooseFont);
+    fontButtons->Add(_useEditorFont, wxSizerFlags().Border(wxLEFT, FromDIP(LINE_GAP)));
+
     auto* form = new wxFlexGridSizer(2, FromDIP(wxSize(LABEL_GAP, LINE_GAP)));
+    form->Add(new wxStaticText(this, wxID_ANY, "Font:"), wxSizerFlags().Right().CentreVertical());
+    form->Add(_font, wxSizerFlags().Expand().CentreVertical());
+    form->AddSpacer(0);
+    form->Add(fontButtons, wxSizerFlags().Border(wxBOTTOM, FromDIP(ROW_GAP - LINE_GAP)));
     for(const auto& [label, choice] : {
             std::pair{ "Word Wrap:", _useWordWrap },
             std::pair{ "Line Numbers:", _showLineNumbers },
@@ -740,6 +762,25 @@ LanguageSettingsPanel::LanguageSettingsPanel(wxWindow* parent) : wxPanel(parent,
     SetSizerAndFit(layout);
 
     _languageList->Bind(wxEVT_LISTBOX, [this](wxCommandEvent&) { _showSettings(); });
+    _chooseFont->Bind(
+        wxEVT_BUTTON,
+        [this](wxCommandEvent&)
+        {
+            const std::optional<Language> language = _getSelectedLanguage();
+            if(!language)
+            {
+                return;
+            }
+            const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+            const std::optional<FontModel> font =
+                EditorFrame::askForFont(this, SettingsManager::resolveEditorSettings(settings, *language, {}, {}).font);
+            if(font)
+            {
+                _changeLanguageSettings([&font](EditorOverridesModel& overrides) { overrides.font = font; });
+            }
+        });
+    _useEditorFont->Bind(wxEVT_BUTTON, [this](wxCommandEvent&)
+                         { _changeLanguageSettings([](EditorOverridesModel& overrides) { overrides.font.reset(); }); });
     _useWordWrap->Bind(wxEVT_CHOICE,
                        [this](wxCommandEvent&)
                        {
@@ -795,6 +836,12 @@ void LanguageSettingsPanel::_showSettings()
     showOptionalBool(_showLineNumbers, overrides.showLineNumbers, settings.showLineNumbers);
     showOptionalTabWidth(_tabWidth, overrides.tabWidth, settings.tabWidth);
     showOptionalBool(_indentUsingSpaces, overrides.indentUsingSpaces, settings.indentUsingSpaces);
+    _font->SetLabelText(overrides.font
+                            ? describeFont(*overrides.font)
+                            : wxString::Format("%s (%s)", SAME_AS_EDITOR,
+                                               describeFont(FontModel{ settings.fontFace, settings.fontSize })));
+    _chooseFont->Enable(language.has_value());
+    _useEditorFont->Enable(overrides.font.has_value());
 
     _previewLabel->SetLabel(describePreview());
     if(language)

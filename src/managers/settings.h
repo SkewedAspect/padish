@@ -20,10 +20,6 @@
 
 namespace SettingsManager
 {
-// Font sizes padish accepts, in points.
-inline constexpr int MIN_FONT_SIZE = 4;
-inline constexpr int MAX_FONT_SIZE = 288;
-
 // macOS's default number of recent documents.
 inline constexpr std::size_t MAX_RECENT_FILES = 10;
 

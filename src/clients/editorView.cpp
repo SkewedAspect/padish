@@ -16,6 +16,9 @@
 #include "clients/editorView.h"
 #include "clients/syntax.h"
 
+// Utils
+#include "utils/font.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace
@@ -115,7 +118,7 @@ void EditorView::applyLanguage(Language language)
     }
 }
 
-void EditorView::applyFont(const wxFont& font)
+void EditorView::_applyFont(const wxFont& font)
 {
     if(font.GetFaceName() != _editor->StyleGetFaceName(wxSTC_STYLE_DEFAULT) ||
        font.GetPointSize() != _editor->StyleGetSize(wxSTC_STYLE_DEFAULT))
@@ -140,6 +143,8 @@ void EditorView::applyTheme(const ThemeModel& theme)
 
 void EditorView::applyEditorSettings(const EditorSettingsModel& settings)
 {
+    _applyFont(FontUtil::buildEditorFont(settings.font.face, settings.font.size));
+
     const int wrapMode = settings.useWordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE;
     if(wrapMode != _editor->GetWrapMode())
     {

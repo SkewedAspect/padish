@@ -532,6 +532,7 @@ void EditorFrame::_buildMenuBar()
     for(const int command : std::initializer_list<int>{
             NEW_TAB,
             wxID_SAVE,
+            wxID_SELECT_FONT,
             wxID_SAVEAS,
             wxID_FIND,
             FIND_NEXT,
@@ -637,20 +638,25 @@ void EditorFrame::_buildMenuBar()
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _openFindDialog(true); }, wxID_REPLACE);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _goToLine(); }, GO_TO_LINE);
 
-    // The font is one setting for the whole app, so it also works with the Settings window in front, over which the
-    // font dialog opens.
+    // Font, Word Wrap, Tab Width, Indent Using Spaces and Line Numbers set the active tab's own value and Status Bar
+    // this window's, none of them a default. Only the Settings window changes the default font.
     Bind(
         wxEVT_MENU,
         [this](wxCommandEvent&)
         {
-            wxWindow* front = _findWindowInFront();
-            chooseFont(front != nullptr ? front : this);
+            EditorPanel* panel = _getActivePanel();
+            const std::optional<FontModel> font = askForFont(this, panel->getEditorSettings().font);
+            if(font)
+            {
+                EditorOverridesModel overrides = panel->getOverrides();
+                overrides.font = font;
+                panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
+            }
         },
         wxID_SELECT_FONT);
 
-    // Word Wrap, Tab Width, Indent Using Spaces and Line Numbers set the active tab's own value and Status Bar this
-    // window's, none of them a default. The check marks follow the active tab and window, and the commands toggle what
-    // they have rather than trusting the menu's own check state, which is only up to date while the menu is open.
+    // The check marks follow the active tab and window, and the commands toggle what they have rather than trusting
+    // the menu's own check state, which is only up to date while the menu is open.
     Bind(
         wxEVT_UPDATE_UI,
         [this](wxUpdateUIEvent& event)
@@ -1444,23 +1450,28 @@ void EditorFrame::changeSettings(wxWindow* parent, const std::function<void(Sett
 
 void EditorFrame::chooseFont(wxWindow* parent)
 {
-    // An empty face in the settings stands for the system's fixed-width font, which the dialog shows by its name.
     const SettingsModel saved = SettingsManager::load(*wxConfig::Get());
-    const wxFont font = FontUtil::buildEditorFont(saved.fontFace, saved.fontSize);
-    FontDialog dialog(parent, font.GetFaceName(), saved.fontSize);
-    if(dialog.ShowModal() != wxID_OK)
+    const std::optional<FontModel> font = askForFont(parent, FontModel{ saved.fontFace, saved.fontSize });
+    if(!font)
     {
         return;
     }
-
-    const wxString faceName = dialog.getFaceName();
-    const int size = dialog.getSize();
     changeSettings(parent,
-                   [&faceName, size](SettingsModel& settings)
+                   [&font](SettingsModel& settings)
                    {
-                       settings.fontFace = faceName;
-                       settings.fontSize = size;
+                       settings.fontFace = font->face;
+                       settings.fontSize = font->size;
                    });
+}
+
+std::optional<FontModel> EditorFrame::askForFont(wxWindow* parent, const FontModel& font)
+{
+    FontDialog dialog(parent, FontUtil::buildEditorFont(font.face, font.size).GetFaceName(), font.size);
+    if(dialog.ShowModal() != wxID_OK)
+    {
+        return std::nullopt;
+    }
+    return FontModel{ dialog.getFaceName(), dialog.getSize() };
 }
 
 void EditorFrame::_applySettings(const SettingsModel& settings)

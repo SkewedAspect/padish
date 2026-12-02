@@ -64,6 +64,7 @@ SessionModel buildSession()
     saved.zoom = -1;
     saved.overrides.useWordWrap = true;
     saved.overrides.tabWidth = 2;
+    saved.overrides.font = FontModel{ wxString::FromUTF8("\xC3\x89toile Mono"), 15 };
     saved.language = Language::PYTHON;
     saved.stamp = FileStamp{ 1764547200123456789, 12, 987654 };
 
@@ -112,6 +113,7 @@ void checkSame(const SessionTabModel& actual, const SessionTabModel& expected)
     CHECK(actual.overrides.showLineNumbers == expected.overrides.showLineNumbers);
     CHECK(actual.overrides.tabWidth == expected.overrides.tabWidth);
     CHECK(actual.overrides.indentUsingSpaces == expected.overrides.indentUsingSpaces);
+    CHECK(actual.overrides.font == expected.overrides.font);
     CHECK(actual.language == expected.language);
     REQUIRE(actual.stamp.has_value() == expected.stamp.has_value());
     if(actual.stamp)

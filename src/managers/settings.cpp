@@ -118,8 +118,7 @@ SettingsModel SettingsManager::load(const wxConfigBase& config)
 
     SettingsModel settings;
     settings.fontFace = config.Read(FONT_FACE_KEY, defaults.fontFace);
-    settings.fontSize = readInt(config, FONT_SIZE_KEY, defaults.fontSize, SettingsManager::MIN_FONT_SIZE,
-                                SettingsManager::MAX_FONT_SIZE);
+    settings.fontSize = readInt(config, FONT_SIZE_KEY, defaults.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE);
     settings.useWordWrap = config.ReadBool(USE_WORD_WRAP_KEY, defaults.useWordWrap);
     settings.showLineNumbers = config.ReadBool(SHOW_LINE_NUMBERS_KEY, defaults.showLineNumbers);
     settings.tabWidth = ConfigUtil::readTabWidth(config, TAB_WIDTH_KEY).value_or(defaults.tabWidth);

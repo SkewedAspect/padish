@@ -88,6 +88,23 @@ TEST_CASE("resolve takes a modeline over the language's overrides, and a tab's o
     CHECK_FALSE(resolved.indentUsingSpaces);
 }
 
+TEST_CASE("resolve takes the tab's font, else the language's, else the default font")
+{
+    SettingsModel defaults;
+    defaults.fontFace = "Hack";
+    defaults.fontSize = 12;
+
+    EditorOverridesModel language;
+    language.font = FontModel{ "Georgia", 14 };
+    EditorOverridesModel tab;
+    tab.font = FontModel{ "Menlo", 10 };
+
+    CHECK(EditorSettingsEngine::resolve(defaults, {}, {}, {}).font == FontModel{ "Hack", 12 });
+    CHECK(EditorSettingsEngine::resolve(defaults, language, {}, {}).font == FontModel{ "Georgia", 14 });
+    CHECK(EditorSettingsEngine::resolve(defaults, language, {}, tab).font == FontModel{ "Menlo", 10 });
+    CHECK(EditorSettingsEngine::resolve(defaults, {}, {}, tab).font == FontModel{ "Menlo", 10 });
+}
+
 TEST_CASE("the indent width is the modeline's, or else the tab width the levels give")
 {
     SettingsModel defaults;

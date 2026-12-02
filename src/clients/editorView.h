@@ -34,13 +34,12 @@ public:
     // Setting a lexer styles the whole text again, so it only happens when the language changes.
     void applyLanguage(Language language);
 
-    void applyFont(const wxFont& font);
-
     const ThemeModel& getTheme() const;
 
     // Applies the theme even when it's the one shown, because what it leaves out comes from the system's colours.
     void applyTheme(const ThemeModel& theme);
 
+    // The font first, since the line number margin's width depends on it.
     void applyEditorSettings(const EditorSettingsModel& settings);
 
 private:
@@ -80,6 +79,7 @@ private:
     std::vector<TextRange> _squiggleSpans;
     std::vector<SquiggleRun> _squiggleRuns;
 
+    void _applyFont(const wxFont& font);
     void _applyTheme();
     std::vector<TextRange> _findVisibleStyledText() const;
     void _updateSquiggles();

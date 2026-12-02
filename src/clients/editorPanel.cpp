@@ -27,7 +27,6 @@
 
 // Utils
 #include "utils/dialog.h"
-#include "utils/font.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -636,14 +635,17 @@ void EditorPanel::setOverrides(const EditorOverridesModel& overrides, const Sett
 void EditorPanel::applySettings(const SettingsModel& settings)
 {
     _settings = settings;
-    applyFont(FontUtil::buildEditorFont(settings.fontFace, settings.fontSize));
     _updateEditorSettings();
+}
+
+EditorSettingsModel EditorPanel::getEditorSettings() const
+{
+    return SettingsManager::resolveEditorSettings(_settings, getLanguage(), _document.modeline, _overrides);
 }
 
 void EditorPanel::_updateEditorSettings()
 {
-    applyEditorSettings(
-        SettingsManager::resolveEditorSettings(_settings, getLanguage(), _document.modeline, _overrides));
+    applyEditorSettings(getEditorSettings());
 }
 
 Language EditorPanel::getLanguage() const

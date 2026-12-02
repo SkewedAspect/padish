@@ -15,6 +15,25 @@ constexpr const char* USE_WORD_WRAP_KEY = "useWordWrap";
 constexpr const char* SHOW_LINE_NUMBERS_KEY = "showLineNumbers";
 constexpr const char* TAB_WIDTH_KEY = "tabWidth";
 constexpr const char* INDENT_USING_SPACES_KEY = "indentUsingSpaces";
+constexpr const char* FONT_FACE_KEY = "fontFace";
+constexpr const char* FONT_SIZE_KEY = "fontSize";
+
+// Both keys, with a size the font dialog would take.
+std::optional<FontModel> readFont(const wxConfigBase& config, const wxString& group)
+{
+    const wxString faceKey = group + "/" + FONT_FACE_KEY;
+    const wxString sizeKey = group + "/" + FONT_SIZE_KEY;
+    if(!config.HasEntry(faceKey) || !config.HasEntry(sizeKey))
+    {
+        return std::nullopt;
+    }
+    const long size = config.ReadLong(sizeKey, 0);
+    if(size < MIN_FONT_SIZE || size > MAX_FONT_SIZE)
+    {
+        return std::nullopt;
+    }
+    return FontModel{ config.Read(faceKey, wxEmptyString), static_cast<int>(size) };
+}
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -57,6 +76,7 @@ EditorOverridesModel ConfigUtil::readEditorOverrides(const wxConfigBase& config,
     overrides.showLineNumbers = readOptionalBool(config, group + "/" + SHOW_LINE_NUMBERS_KEY);
     overrides.tabWidth = readTabWidth(config, group + "/" + TAB_WIDTH_KEY);
     overrides.indentUsingSpaces = readOptionalBool(config, group + "/" + INDENT_USING_SPACES_KEY);
+    overrides.font = readFont(config, group);
     return overrides;
 }
 
@@ -70,6 +90,11 @@ void ConfigUtil::writeEditorOverrides(wxConfigBase& config, const wxString& grou
         config.Write(group + "/" + TAB_WIDTH_KEY, *overrides.tabWidth);
     }
     writeOptionalBool(config, group + "/" + INDENT_USING_SPACES_KEY, overrides.indentUsingSpaces);
+    if(overrides.font)
+    {
+        config.Write(group + "/" + FONT_FACE_KEY, overrides.font->face);
+        config.Write(group + "/" + FONT_SIZE_KEY, overrides.font->size);
+    }
 }
 
 //----------------------------------------------------------------------------------------------------------------------

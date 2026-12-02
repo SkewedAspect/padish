@@ -33,6 +33,7 @@ void checkSame(const EditorOverridesModel& actual, const EditorOverridesModel& e
     CHECK(actual.showLineNumbers == expected.showLineNumbers);
     CHECK(actual.tabWidth == expected.tabWidth);
     CHECK(actual.indentUsingSpaces == expected.indentUsingSpaces);
+    CHECK(actual.font == expected.font);
 }
 
 void checkSame(const SettingsModel& actual, const SettingsModel& expected)
@@ -94,7 +95,9 @@ TEST_CASE("saved settings load back the same")
     settings.languageOverrides[Language::PYTHON].tabWidth = 4;
     settings.languageOverrides[Language::PYTHON].indentUsingSpaces = true;
     settings.languageOverrides[Language::MARKDOWN].useWordWrap = true;
+    settings.languageOverrides[Language::MARKDOWN].font = FontModel{ "Georgia", 14 };
     settings.languageOverrides[Language::PLAIN_TEXT].showLineNumbers = false;
+    settings.languageOverrides[Language::JSON].font = FontModel{ wxString::FromUTF8("\xC3\x89toile Mono"), 9 };
 
     wxStringInputStream input(saveToText(settings));
     const wxFileConfig reread(input);
@@ -157,6 +160,12 @@ tabWidth=5
 [languages/python]
 tabWidth=16
 indentUsingSpaces=1
+fontFace=Menlo
+fontSize=1000
+[languages/ruby]
+fontFace=Menlo
+[languages/lua]
+fontSize=12
 [languages/cobol]
 tabWidth=8
 )");
@@ -170,11 +179,17 @@ tabWidth=8
     CHECK(loaded.tabWidth == defaults.tabWidth);
     CHECK(loaded.useWordWrap);
 
+    // A font needs both its face and a size the font dialog would accept.
     EditorOverridesModel python;
     python.indentUsingSpaces = true;
-    REQUIRE(loaded.languageOverrides.size() == 1);
     REQUIRE(loaded.languageOverrides.count(Language::PYTHON) == 1);
     checkSame(loaded.languageOverrides.at(Language::PYTHON), python);
+    for(const Language language : { Language::RUBY, Language::LUA })
+    {
+        REQUIRE(loaded.languageOverrides.count(language) == 1);
+        checkSame(loaded.languageOverrides.at(language), EditorOverridesModel{});
+    }
+    CHECK(loaded.languageOverrides.size() == 3);
 }
 
 TEST_CASE("each Restore Session choice loads back the same")

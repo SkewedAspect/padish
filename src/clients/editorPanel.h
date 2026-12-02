@@ -111,6 +111,9 @@ public:
     // The one place a tab's settings reach Scintilla, through the view. What a tab uses also depends on its language.
     void applySettings(const SettingsModel& settings);
 
+    // What the tab uses: its own choices over its modeline, its language's settings and the defaults.
+    EditorSettingsModel getEditorSettings() const;
+
 private:
     int _tabID;
 

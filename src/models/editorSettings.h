@@ -6,11 +6,35 @@
 
 #include <array>
 #include <optional>
+#include <wx/string.h>
 
 //----------------------------------------------------------------------------------------------------------------------
 
 // The tab widths the menus and the Settings window offer, and the only ones the settings and session files keep.
 inline constexpr std::array<int, 4> TAB_WIDTHS = { 2, 3, 4, 8 };
+
+// The font sizes in points the font dialog takes, and the only ones the settings and session files keep.
+inline constexpr int MIN_FONT_SIZE = 4;
+inline constexpr int MAX_FONT_SIZE = 288;
+
+// An empty face is padish's default face.
+struct FontModel
+{
+    wxString face;
+
+    // In points.
+    int size = 12;
+};
+
+inline bool operator==(const FontModel& first, const FontModel& second)
+{
+    return first.face == second.face && first.size == second.size;
+}
+
+inline bool operator!=(const FontModel& first, const FontModel& second)
+{
+    return !(first == second);
+}
 
 // What one level sets over the defaults: a language's settings from the Settings window, or a tab's choices from the
 // menus. Empty means this level doesn't set it.
@@ -20,6 +44,9 @@ struct EditorOverridesModel
     std::optional<bool> showLineNumbers;
     std::optional<int> tabWidth;
     std::optional<bool> indentUsingSpaces;
+
+    // A modeline never sets it.
+    std::optional<FontModel> font;
 };
 
 // What a tab uses, once every level has been applied over the defaults.
@@ -32,6 +59,8 @@ struct EditorSettingsModel
 
     // Columns an indent takes: the tab width, unless a modeline sets it.
     int indentWidth = 4;
+
+    FontModel font;
 };
 
 //----------------------------------------------------------------------------------------------------------------------

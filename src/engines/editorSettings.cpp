@@ -15,6 +15,7 @@ void applyOverrides(EditorSettingsModel& settings, const EditorOverridesModel& o
     settings.showLineNumbers = overrides.showLineNumbers.value_or(settings.showLineNumbers);
     settings.tabWidth = overrides.tabWidth.value_or(settings.tabWidth);
     settings.indentUsingSpaces = overrides.indentUsingSpaces.value_or(settings.indentUsingSpaces);
+    settings.font = overrides.font.value_or(settings.font);
 }
 }
 
@@ -30,6 +31,7 @@ EditorSettingsModel EditorSettingsEngine::resolve(const SettingsModel& defaults,
     resolved.showLineNumbers = defaults.showLineNumbers;
     resolved.tabWidth = defaults.tabWidth;
     resolved.indentUsingSpaces = defaults.indentUsingSpaces;
+    resolved.font = FontModel{ defaults.fontFace, defaults.fontSize };
     applyOverrides(resolved, languageOverrides);
     applyOverrides(resolved, modeline.overrides);
     applyOverrides(resolved, tabOverrides);

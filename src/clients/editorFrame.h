@@ -61,6 +61,9 @@ public:
     // The font is one setting for every tab in every window.
     static void chooseFont(wxWindow* parent);
 
+    // Asks for a font, starting on the one given, whose empty face the dialog shows by its name. Empty when cancelled.
+    static std::optional<FontModel> askForFont(wxWindow* parent, const FontModel& font);
+
     // The theme the settings choose for the mode the system is in now.
     static ThemeModel loadTheme(const SettingsModel& settings);
 

@@ -28,9 +28,13 @@ padish highlights syntax with a theme you choose in Settings: one theme for ligh
 
 ## Font
 
-The editor's font is Hack 12 pt until you choose another in Settings. Hack ships with padish
+The editor's font is Hack 12 pt until you choose another on the Editor page of Settings. Hack ships with padish
 (`resources/fonts/`), so it needn't be installed. If it can't be loaded, padish uses the system's fixed-width font:
 Menlo on macOS, Consolas or else Courier New on Windows, and fontconfig's Monospace on Linux.
+
+A language can have a font of its own, chosen on the Languages page of Settings, and Format > Font… gives the current
+tab a font of its own, which the session keeps. A tab's font wins over its language's, and a language's over the
+Editor page's. Zoom In, Zoom Out and Actual Size in the View menu work on top of whichever font the tab shows.
 
 ## Editor settings
 
@@ -44,8 +48,8 @@ it:
    `ts`/`tabstop`, `sw`/`shiftwidth`, `et`/`noet` (`expandtab`), `wrap`/`nowrap`, and `ft`/`filetype` or
    `syn`/`syntax`. It reads an Emacs `-*-` line on the first line, or on the second when the first starts with `#!`,
    taking `mode`, `tab-width` and `indent-tabs-mode`.
-4. The tab. Word Wrap, Tab Width and Indent Using Spaces in the Format menu, and Line Numbers in the View menu, change
-   only the current tab.
+4. The tab. Word Wrap, Tab Width, Indent Using Spaces and Font in the Format menu, and Line Numbers in the View menu,
+   change only the current tab.
 
 A language chosen from View > Language also overrides one a modeline names. padish reads a modeline when it opens or
 reloads a file or saves it under a new name, not as you type, and never saves it in your settings.

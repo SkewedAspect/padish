@@ -12,8 +12,8 @@
 // Clients
 #include "clients/fontDialog.h"
 
-// Managers
-#include "managers/settings.h"
+// Models
+#include "models/editorSettings.h"
 
 // Utils
 #include "utils/spinCtrl.h"
@@ -38,7 +38,7 @@ FontDialog::FontDialog(wxWindow* parent, const wxString& faceName, int size)
     _faceNames->EnsureVisible(_faceNames->GetSelection());
 
     auto* sizeControl = new wxSpinCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxSP_ARROW_KEYS,
-                                       SettingsManager::MIN_FONT_SIZE, SettingsManager::MAX_FONT_SIZE, size);
+                                       MIN_FONT_SIZE, MAX_FONT_SIZE, size);
     // Without this, Up and Down do nothing in the size field on macOS: wxWidgets bug 17342, explained in SpinCtrlUtil.
     SpinCtrlUtil::bindArrowKeys(sizeControl);
 
@@ -84,8 +84,8 @@ FontDialog::FontDialog(wxWindow* parent, const wxString& faceName, int size)
     const auto onSizeChange = [this, sizeControl](wxCommandEvent&)
     {
         long newSize = 0;
-        if(!sizeControl->GetTextValue().ToLong(&newSize) || newSize < SettingsManager::MIN_FONT_SIZE ||
-           newSize > SettingsManager::MAX_FONT_SIZE || newSize == _size)
+        if(!sizeControl->GetTextValue().ToLong(&newSize) || newSize < MIN_FONT_SIZE || newSize > MAX_FONT_SIZE ||
+           newSize == _size)
         {
             return;
         }
