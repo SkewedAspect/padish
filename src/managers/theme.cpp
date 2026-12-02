@@ -116,6 +116,12 @@ std::vector<ThemeModel> ThemeManager::loadAll(const wxString& themesFolder)
     return themes;
 }
 
+std::vector<ThemeModel> ThemeManager::filterForAppearance(std::vector<ThemeModel> themes, Appearance appearance,
+                                                          const wxString& keepName)
+{
+    return ThemeEngine::filterForAppearance(std::move(themes), appearance, keepName);
+}
+
 ThemeModel ThemeManager::loadTheme(const wxString& themesFolder, const wxString& name, bool hasDarkBackground)
 {
     if(std::optional<ThemeModel> theme = findTheme(themesFolder, name))

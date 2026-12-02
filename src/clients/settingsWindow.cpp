@@ -145,6 +145,7 @@ private:
     wxStaticText* _font;
     wxChoice* _lightTheme;
     wxChoice* _darkTheme;
+    wxCheckBox* _showAllThemes;
     wxChoice* _settingsFor;
     wxSimplebook* _editorPages;
     wxCheckBox* _useWordWrap;
@@ -189,6 +190,7 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
     // A fixed width, as for the font, since a theme added to the folder while Settings is open joins the lists.
     _lightTheme = new wxChoice(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(180, -1)));
     _darkTheme = new wxChoice(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(180, -1)));
+    _showAllThemes = new wxCheckBox(this, wxID_ANY, "Show All Themes");
     auto* openThemesFolder = new wxButton(this, wxID_ANY, "Open Themes Folder");
     openThemesFolder->SetBitmap(wxArtProvider::GetBitmapBundle(wxART_FOLDER_OPEN, wxART_BUTTON));
 
@@ -234,6 +236,10 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
     auto* font = new wxBoxSizer(wxHORIZONTAL);
     font->Add(_font, wxSizerFlags().CentreVertical());
     font->Add(chooseFont, wxSizerFlags().CentreVertical().Border(wxLEFT, lineGap));
+
+    auto* themeOptions = new wxBoxSizer(wxVERTICAL);
+    themeOptions->Add(_showAllThemes);
+    themeOptions->Add(openThemesFolder, wxSizerFlags().Border(wxTOP, lineGap));
 
     auto* settingsFor = new wxBoxSizer(wxHORIZONTAL);
     auto* settingsForLabel = new wxStaticText(this, wxID_ANY, "Settings for:");
@@ -290,7 +296,7 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
     form->Add(new wxStaticText(this, wxID_ANY, "Dark Mode Theme:"), wxSizerFlags().Right().CentreVertical());
     form->Add(_darkTheme);
     form->AddSpacer(0);
-    form->Add(openThemesFolder);
+    form->Add(themeOptions);
     form->Add(new wxStaticText(this, wxID_ANY, "Editor:"), wxSizerFlags().Right().Border(wxTOP, editorLabelOffset));
     form->Add(editor);
     form->Add(new wxStaticText(this, wxID_ANY, "Windows:"), wxSizerFlags().Right());
@@ -338,6 +344,7 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
                          EditorFrame::changeSettings(this,
                                                      [&name](SettingsModel& settings) { settings.darkTheme = name; });
                      });
+    _showAllThemes->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { _showSettings(); });
     openThemesFolder->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { _openThemesFolder(); });
 
     _useWordWrap->Bind(wxEVT_CHECKBOX,
@@ -449,22 +456,27 @@ void GeneralSettingsPanel::_showSettings()
     const wxFont font = FontUtil::buildEditorFont(settings.fontFace, settings.fontSize);
     _font->SetLabelText(wxString::Format("%s %d pt", font.GetFaceName(), settings.fontSize));
 
-    wxArrayString themeNames;
-    for(const ThemeModel& theme : ThemeManager::loadAll(ThemeManager::getThemesFolder(AppUtil::getDataFolder())))
-    {
-        themeNames.Add(theme.name);
-    }
+    const std::vector<ThemeModel> themes =
+        ThemeManager::loadAll(ThemeManager::getThemesFolder(AppUtil::getDataFolder()));
 
     // A saved theme that's gone shows as the default, which the windows use in its place.
-    const auto showTheme = [&themeNames](wxChoice* choice, const wxString& name, const wxString& defaultName)
+    const bool showAllThemes = _showAllThemes->GetValue();
+    const auto showTheme = [&themes, showAllThemes](wxChoice* choice, Appearance appearance, const wxString& name,
+                                                    const wxString& defaultName)
     {
+        wxArrayString themeNames;
+        for(const ThemeModel& theme :
+            showAllThemes ? themes : ThemeManager::filterForAppearance(themes, appearance, name))
+        {
+            themeNames.Add(theme.name);
+        }
         choice->Set(themeNames);
         const int index = choice->FindString(name, true);
         choice->SetSelection(index != wxNOT_FOUND ? index : choice->FindString(defaultName, true));
     };
     const SettingsModel defaults;
-    showTheme(_lightTheme, settings.lightTheme, defaults.lightTheme);
-    showTheme(_darkTheme, settings.darkTheme, defaults.darkTheme);
+    showTheme(_lightTheme, Appearance::LIGHT, settings.lightTheme, defaults.lightTheme);
+    showTheme(_darkTheme, Appearance::DARK, settings.darkTheme, defaults.darkTheme);
 
     _useWordWrap->SetValue(settings.useWordWrap);
     _showLineNumbers->SetValue(settings.showLineNumbers);

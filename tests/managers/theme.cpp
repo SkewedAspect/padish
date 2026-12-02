@@ -3,12 +3,14 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <algorithm>
+#include <builtInThemes.h>
 #include <cstddef>
 #include <doctest/doctest.h>
 #include <optional>
 #include <string>
 #include <vector>
 #include <wx/filefn.h>
+#include <wx/tokenzr.h>
 
 // Managers
 #include "managers/theme.h"
@@ -22,15 +24,23 @@ using namespace std::string_literals;
 
 namespace
 {
-std::vector<wxString> listNames(const std::vector<ThemeModel>& themes)
+bool isSortedByName(const std::vector<ThemeModel>& themes)
 {
-    std::vector<wxString> names;
-    names.reserve(themes.size());
-    for(const ThemeModel& theme : themes)
+    return std::is_sorted(themes.begin(), themes.end(), [](const ThemeModel& first, const ThemeModel& second)
+                          { return first.name.CmpNoCase(second.name) < 0; });
+}
+
+// Lines inside a section that set a key, leaving out blank lines and comments.
+std::size_t countKeyLines(const char* text)
+{
+    std::size_t count = 0;
+    wxStringTokenizer lines(wxString::FromUTF8(text), "\r\n", wxTOKEN_STRTOK);
+    while(lines.HasMoreTokens())
     {
-        names.push_back(theme.name);
+        const wxString line = lines.GetNextToken().Trim(false);
+        count += line.Contains("=") && !line.StartsWith(";") && !line.StartsWith("#") ? 1 : 0;
     }
-    return names;
+    return count;
 }
 
 const ThemeModel* findTheme(const std::vector<ThemeModel>& themes, const wxString& name)
@@ -60,43 +70,31 @@ std::size_t countEditorColours(const ThemeModel& theme)
 
 //----------------------------------------------------------------------------------------------------------------------
 
-TEST_CASE("loadAll gives the built-in themes by name when the folder doesn't exist")
+TEST_CASE("loadAll gives the built-in themes sorted by name when the folder doesn't exist")
 {
     const TemporaryFolder folder;
     const std::vector<ThemeModel> themes = ThemeManager::loadAll(folder.getPath("themes"));
-    CHECK(listNames(themes) == std::vector<wxString>{ "Gruvbox Dark", "Gruvbox Light", "Padish Dark", "Padish Light",
-                                                      "Solarized Dark", "Solarized Light", "Tomorrow",
-                                                      "Tomorrow Night" });
+    CHECK(themes.size() == BUILT_IN_THEMES.size());
+    CHECK(isSortedByName(themes));
+    for(const BuiltInTheme& builtIn : BUILT_IN_THEMES)
+    {
+        INFO(builtIn.name);
+        CHECK(findTheme(themes, wxString::FromUTF8(builtIn.name)) != nullptr);
+    }
 }
 
-// Counted from each file, so a misspelt key in a built-in theme, which the parser leaves out, fails here.
-TEST_CASE("each built-in theme has the roles and editor colours its file sets")
+// A misspelt key or a value the parser can't read in a built-in theme is left out, so it fails here.
+TEST_CASE("each built-in theme says whether it's light or dark, and has a value for every line of its file")
 {
-    struct Expected
-    {
-        const char* name;
-        std::size_t roleCount;
-        std::size_t editorColourCount;
-    };
-
     const TemporaryFolder folder;
     const std::vector<ThemeModel> themes = ThemeManager::loadAll(folder.getPath("themes"));
-    for(const Expected& expected : {
-            Expected{ "Padish Light", 13, 0 },
-            Expected{ "Padish Dark", 13, 0 },
-            Expected{ "Solarized Light", 14, 6 },
-            Expected{ "Solarized Dark", 14, 6 },
-            Expected{ "Gruvbox Light", 13, 6 },
-            Expected{ "Gruvbox Dark", 13, 6 },
-            Expected{ "Tomorrow", 13, 4 },
-            Expected{ "Tomorrow Night", 13, 5 },
-        })
+    for(const BuiltInTheme& builtIn : BUILT_IN_THEMES)
     {
-        INFO(expected.name);
-        const ThemeModel* theme = findTheme(themes, expected.name);
+        INFO(builtIn.name);
+        const ThemeModel* theme = findTheme(themes, wxString::FromUTF8(builtIn.name));
         REQUIRE(theme != nullptr);
-        CHECK(theme->roles.size() == expected.roleCount);
-        CHECK(countEditorColours(*theme) == expected.editorColourCount);
+        REQUIRE(theme->appearance.has_value());
+        CHECK(1 + theme->roles.size() + countEditorColours(*theme) == countKeyLines(builtIn.text));
     }
 }
 
@@ -115,9 +113,10 @@ TEST_CASE("loadAll adds the user's themes, and one with a built-in theme's name 
                "\xFF\xFE[\0r\0o\0l\0e\0s\0]\0\n\0t\0a\0g\0=\0#\0001\0002\0003\0004\0005\0006\0"s);
 
     const std::vector<ThemeModel> themes = ThemeManager::loadAll(themesFolder);
-    CHECK(listNames(themes) == std::vector<wxString>{ "Gruvbox Dark", "Gruvbox Light", "Mine", "Padish Dark",
-                                                      "Padish Light", "Shouty", "Solarized Dark", "Solarized Light",
-                                                      "Tomorrow", "Tomorrow Night", "Wide" });
+    CHECK(themes.size() == BUILT_IN_THEMES.size() + 3);
+    CHECK(isSortedByName(themes));
+    CHECK(findTheme(themes, "Mine") != nullptr);
+    CHECK(findTheme(themes, "notes") == nullptr);
 
     const ThemeModel* replaced = findTheme(themes, "Padish Dark");
     REQUIRE(replaced != nullptr);
@@ -132,6 +131,22 @@ TEST_CASE("loadAll adds the user's themes, and one with a built-in theme's name 
     REQUIRE(wide != nullptr);
     REQUIRE(wide->roles.count(Role::TAG) == 1);
     CHECK(wide->roles.at(Role::TAG).colour.has_value());
+}
+
+TEST_CASE("filterForAppearance splits the built-in themes between light mode and dark mode, each sorted by name")
+{
+    const TemporaryFolder folder;
+    const std::vector<ThemeModel> themes = ThemeManager::loadAll(folder.getPath("themes"));
+    const std::vector<ThemeModel> forLight = ThemeManager::filterForAppearance(themes, Appearance::LIGHT, "");
+    const std::vector<ThemeModel> forDark = ThemeManager::filterForAppearance(themes, Appearance::DARK, "");
+
+    CHECK(forLight.size() + forDark.size() == themes.size());
+    CHECK(isSortedByName(forLight));
+    CHECK(isSortedByName(forDark));
+    CHECK(findTheme(forLight, "Padish Light") != nullptr);
+    CHECK(findTheme(forLight, "Padish Dark") == nullptr);
+    CHECK(findTheme(forDark, "Padish Dark") != nullptr);
+    CHECK(findTheme(forDark, "Padish Light") == nullptr);
 }
 
 TEST_CASE("loadTheme finds a theme by name, and falls back to Padish Light or Dark when it's gone")

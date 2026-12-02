@@ -1,0 +1,534 @@
+[
+    {
+        "name": "Darcula",
+        "format": "jetbrains",
+        "scheme": "Darcula",
+        "credit": "by JetBrains",
+        "homepage": "https://github.com/JetBrains/intellij-community",
+        "licence": "Apache 2.0",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/JetBrains/intellij-community/beafcb6e88cf3f2088b385b01fa458424ed77632/platform/platform-resources/src/DefaultColorSchemesManager.xml"
+            }
+        ],
+        "fragments": [
+            {
+                "scheme": "Darcula",
+                "url": "https://raw.githubusercontent.com/JetBrains/intellij-community/beafcb6e88cf3f2088b385b01fa458424ed77632/plugins/markdown/core/resources/colorSchemes/MarkdownDarcula.xml"
+            },
+            {
+                "scheme": "Darcula",
+                "url": "https://raw.githubusercontent.com/JetBrains/intellij-community/beafcb6e88cf3f2088b385b01fa458424ed77632/xml/xml-ui-common/resources/colorSchemes/XmlDarcula.xml"
+            }
+        ]
+    },
+    {
+        "name": "IntelliJ Light",
+        "format": "jetbrains",
+        "scheme": "IntelliJ Light",
+        "credit": "by JetBrains",
+        "homepage": "https://github.com/JetBrains/intellij-community",
+        "licence": "Apache 2.0",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/JetBrains/intellij-community/beafcb6e88cf3f2088b385b01fa458424ed77632/platform/platform-resources/src/DefaultColorSchemesManager.xml"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/JetBrains/intellij-community/beafcb6e88cf3f2088b385b01fa458424ed77632/platform/platform-resources/src/themes/Light.xml"
+            }
+        ],
+        "fragments": [
+            {
+                "scheme": "Default",
+                "url": "https://raw.githubusercontent.com/JetBrains/intellij-community/beafcb6e88cf3f2088b385b01fa458424ed77632/plugins/markdown/core/resources/colorSchemes/MarkdownDefault.xml"
+            },
+            {
+                "scheme": "IntelliJ Light",
+                "url": "https://raw.githubusercontent.com/JetBrains/intellij-community/beafcb6e88cf3f2088b385b01fa458424ed77632/xml/xml-ui-common/resources/colorSchemes/XmlIntelliJLight.xml"
+            }
+        ]
+    },
+    {
+        "name": "Dracula",
+        "format": "vscode",
+        "credit": "by Zeno Rocha",
+        "homepage": "https://draculatheme.com",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/dracula-theme/theme-dracula/2.25.1/file/dracula-theme.theme-dracula-2.25.1.vsix",
+                "member": "extension/theme/dracula.json"
+            }
+        ]
+    },
+    {
+        "name": "One Dark",
+        "format": "vscode",
+        "credit": "from Atom, in Mahmoud Ali's VS Code version",
+        "homepage": "https://github.com/akamud/vscode-theme-onedark",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/akamud/vscode-theme-onedark/2.3.0/file/akamud.vscode-theme-onedark-2.3.0.vsix",
+                "member": "extension/themes/OneDark.json"
+            }
+        ]
+    },
+    {
+        "name": "One Light",
+        "format": "vscode",
+        "credit": "from Atom, in Mahmoud Ali's VS Code version",
+        "homepage": "https://github.com/akamud/vscode-theme-onelight",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/akamud/vscode-theme-onelight/2.3.0/file/akamud.vscode-theme-onelight-2.3.0.vsix",
+                "member": "extension/themes/OneLight.json"
+            }
+        ]
+    },
+    {
+        "name": "Nord",
+        "format": "vscode",
+        "credit": "by Arctic Ice Studio",
+        "homepage": "https://www.nordtheme.com",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/arcticicestudio/nord-visual-studio-code/0.19.0/file/arcticicestudio.nord-visual-studio-code-0.19.0.vsix",
+                "member": "extension/themes/nord-color-theme.json"
+            }
+        ]
+    },
+    {
+        "name": "Monokai",
+        "format": "vscode",
+        "credit": "by Wimer Hazenberg, in VS Code's version",
+        "homepage": "https://github.com/microsoft/vscode/tree/main/extensions/theme-monokai",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/microsoft/vscode/58f87fd6fd6e8f0f5ae4917de47c5ad486281e5c/extensions/theme-monokai/themes/monokai-color-theme.json"
+            }
+        ]
+    },
+    {
+        "name": "Tokyo Night",
+        "format": "vscode",
+        "credit": "by enkia",
+        "homepage": "https://github.com/enkia/tokyo-night-vscode-theme",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/enkia/tokyo-night/1.1.2/file/enkia.tokyo-night-1.1.2.vsix",
+                "member": "extension/themes/tokyo-night-color-theme.json"
+            }
+        ]
+    },
+    {
+        "name": "Catppuccin Mocha",
+        "format": "vscode",
+        "credit": "by Catppuccin",
+        "homepage": "https://catppuccin.com",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/Catppuccin/catppuccin-vsc/3.19.0/file/Catppuccin.catppuccin-vsc-3.19.0.vsix",
+                "member": "extension/themes/mocha.json"
+            }
+        ]
+    },
+    {
+        "name": "Catppuccin Latte",
+        "format": "vscode",
+        "credit": "by Catppuccin",
+        "homepage": "https://catppuccin.com",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/Catppuccin/catppuccin-vsc/3.19.0/file/Catppuccin.catppuccin-vsc-3.19.0.vsix",
+                "member": "extension/themes/latte.json"
+            }
+        ]
+    },
+    {
+        "name": "GitHub Dark",
+        "format": "vscode",
+        "credit": "by GitHub",
+        "homepage": "https://github.com/primer/github-vscode-theme",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/GitHub/github-vscode-theme/6.3.5/file/GitHub.github-vscode-theme-6.3.5.vsix",
+                "member": "extension/themes/dark-default.json"
+            }
+        ]
+    },
+    {
+        "name": "GitHub Light",
+        "format": "vscode",
+        "credit": "by GitHub",
+        "homepage": "https://github.com/primer/github-vscode-theme",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/GitHub/github-vscode-theme/6.3.5/file/GitHub.github-vscode-theme-6.3.5.vsix",
+                "member": "extension/themes/light-default.json"
+            }
+        ]
+    },
+    {
+        "name": "Visual Studio Dark",
+        "format": "vscode",
+        "credit": "by Microsoft, from its C/C++ themes for VS Code",
+        "homepage": "https://github.com/microsoft/vscode-cpptools",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/ms-vscode/cpptools-themes/2.0.0/file/ms-vscode.cpptools-themes-2.0.0.vsix",
+                "member": "extension/themes/cpptools_dark_vs_new.json"
+            }
+        ]
+    },
+    {
+        "name": "Visual Studio Light",
+        "format": "vscode",
+        "credit": "by Microsoft, from its C/C++ themes for VS Code",
+        "homepage": "https://github.com/microsoft/vscode-cpptools",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://open-vsx.org/api/ms-vscode/cpptools-themes/2.0.0/file/ms-vscode.cpptools-themes-2.0.0.vsix",
+                "member": "extension/themes/cpptools_light_vs_new.json"
+            }
+        ]
+    },
+    {
+        "name": "Tomorrow Night Bright",
+        "format": "tomorrow",
+        "credit": "by Chris Kempson",
+        "homepage": "https://github.com/chriskempson/tomorrow-theme",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/chriskempson/tomorrow-theme/ccf6666d888198d341b26b3a99d0bc96500ad503/vim/colors/Tomorrow-Night-Bright.vim"
+            }
+        ]
+    },
+    {
+        "name": "Tomorrow Night Eighties",
+        "format": "tomorrow",
+        "credit": "by Chris Kempson",
+        "homepage": "https://github.com/chriskempson/tomorrow-theme",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/chriskempson/tomorrow-theme/ccf6666d888198d341b26b3a99d0bc96500ad503/vim/colors/Tomorrow-Night-Eighties.vim"
+            }
+        ]
+    },
+    {
+        "name": "SSMS",
+        "format": "codemirror",
+        "className": "ssms",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#ssms",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/ssms.css"
+            }
+        ]
+    },
+    {
+        "name": "Eclipse",
+        "format": "codemirror",
+        "className": "eclipse",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#eclipse",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/eclipse.css"
+            }
+        ]
+    },
+    {
+        "name": "IDEA",
+        "format": "codemirror",
+        "className": "idea",
+        "credit": "by JetBrains, from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#idea",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/idea.css"
+            }
+        ]
+    },
+    {
+        "name": "Twilight",
+        "format": "codemirror",
+        "className": "twilight",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#twilight",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/twilight.css"
+            }
+        ]
+    },
+    {
+        "name": "Blackboard",
+        "format": "codemirror",
+        "className": "blackboard",
+        "credit": "from TextMate, in CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#blackboard",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/blackboard.css"
+            }
+        ]
+    },
+    {
+        "name": "Cobalt",
+        "format": "codemirror",
+        "className": "cobalt",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#cobalt",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/cobalt.css"
+            }
+        ]
+    },
+    {
+        "name": "Vibrant Ink",
+        "format": "codemirror",
+        "className": "vibrant-ink",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#vibrant-ink",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/vibrant-ink.css"
+            }
+        ]
+    },
+    {
+        "name": "Pastel on Dark",
+        "format": "codemirror",
+        "className": "pastel-on-dark",
+        "credit": "by AtomicPages, from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#pastel-on-dark",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/pastel-on-dark.css"
+            }
+        ]
+    },
+    {
+        "name": "Railscasts",
+        "format": "codemirror",
+        "className": "railscasts",
+        "credit": "by Ryan Bates, from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#railscasts",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/railscasts.css"
+            }
+        ]
+    },
+    {
+        "name": "Rubyblue",
+        "format": "codemirror",
+        "className": "rubyblue",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#rubyblue",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/rubyblue.css"
+            }
+        ]
+    },
+    {
+        "name": "Midnight",
+        "format": "codemirror",
+        "className": "midnight",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#midnight",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/midnight.css"
+            }
+        ]
+    },
+    {
+        "name": "Juejin",
+        "format": "codemirror",
+        "className": "juejin",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#juejin",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/juejin.css"
+            }
+        ]
+    },
+    {
+        "name": "TTCN",
+        "format": "codemirror",
+        "className": "ttcn",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#ttcn",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/ttcn.css"
+            }
+        ]
+    },
+    {
+        "name": "ICEcoder",
+        "format": "codemirror",
+        "className": "icecoder",
+        "credit": "by Matt Pass, from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#icecoder",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/icecoder.css"
+            }
+        ]
+    },
+    {
+        "name": "XQ Dark",
+        "format": "codemirror",
+        "className": "xq-dark",
+        "credit": "by Mike Brevoort, from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#xq-dark",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/xq-dark.css"
+            }
+        ]
+    },
+    {
+        "name": "XQ Light",
+        "format": "codemirror",
+        "className": "xq-light",
+        "credit": "by Mike Brevoort, from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#xq-light",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/xq-light.css"
+            }
+        ]
+    },
+    {
+        "name": "MDN-like",
+        "format": "codemirror",
+        "className": "mdn-like",
+        "credit": "by Peter Kroon, from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#mdn-like",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/mdn-like.css"
+            }
+        ]
+    },
+    {
+        "name": "The Matrix",
+        "format": "codemirror",
+        "className": "the-matrix",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#the-matrix",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/the-matrix.css"
+            }
+        ]
+    },
+    {
+        "name": "colorForth",
+        "format": "codemirror",
+        "className": "colorforth",
+        "credit": "from CodeMirror 5",
+        "homepage": "https://codemirror.net/5/demo/theme.html#colorforth",
+        "licence": "MIT",
+        "sources": [
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/lib/codemirror.css"
+            },
+            {
+                "url": "https://raw.githubusercontent.com/codemirror/codemirror5/9b4f0603cb042286a7ac2262b98245493d0d7e4b/theme/colorforth.css"
+            }
+        ]
+    }
+]

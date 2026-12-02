@@ -76,15 +76,9 @@ target_compile_definitions(padishCore PRIVATE PCRE2_CODE_UNIT_WIDTH=8)
 padish_configure_target(padishCore)
 
 # The built-in themes are compiled in, each as a string of escaped bytes, and named by their file names.
-set(PADISH_THEME_FILES
-    "resources/themes/Gruvbox Dark.ini"
-    "resources/themes/Gruvbox Light.ini"
-    "resources/themes/Padish Dark.ini"
-    "resources/themes/Padish Light.ini"
-    "resources/themes/Solarized Dark.ini"
-    "resources/themes/Solarized Light.ini"
-    "resources/themes/Tomorrow Night.ini"
-    "resources/themes/Tomorrow.ini"
+file(GLOB PADISH_THEME_FILES CONFIGURE_DEPENDS
+    RELATIVE "${PROJECT_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/resources/themes/*.ini"
 )
 set(PADISH_THEME_TEXTS "")
 set(PADISH_THEME_ENTRIES "")
@@ -178,7 +172,7 @@ if(PADISH_BUILD_TESTS)
         tests/resource-access/file.cpp
     )
     target_link_libraries(padishTests PRIVATE padishCore doctest::doctest)
-    target_include_directories(padishTests PRIVATE "${PROJECT_SOURCE_DIR}/tests")
+    target_include_directories(padishTests PRIVATE "${PROJECT_SOURCE_DIR}/tests" "${PROJECT_BINARY_DIR}/generated")
     padish_configure_target(padishTests)
 
     add_test(NAME padishTests COMMAND padishTests)

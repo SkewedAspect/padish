@@ -33,10 +33,20 @@ struct RoleStyle
     bool italic = false;
 };
 
+// Which of Settings' lists, Light Mode Theme or Dark Mode Theme, a theme is for.
+enum class Appearance
+{
+    LIGHT,
+    DARK,
+};
+
 // Every colour is optional. SyntaxStyler fills in what a theme leaves out from the system's colours.
 struct ThemeModel
 {
     wxString name;
+
+    // Empty for a theme that's for both.
+    std::optional<Appearance> appearance;
 
     std::optional<RGBColour> background;
     std::optional<RGBColour> text;
@@ -61,9 +71,9 @@ inline bool operator==(const RoleStyle& first, const RoleStyle& second)
 
 inline bool operator==(const ThemeModel& first, const ThemeModel& second)
 {
-    return std::tie(first.name, first.background, first.text, first.caret, first.selection, first.lineNumberBackground,
-                    first.lineNumberText, first.roles) ==
-           std::tie(second.name, second.background, second.text, second.caret, second.selection,
+    return std::tie(first.name, first.appearance, first.background, first.text, first.caret, first.selection,
+                    first.lineNumberBackground, first.lineNumberText, first.roles) ==
+           std::tie(second.name, second.appearance, second.background, second.text, second.caret, second.selection,
                     second.lineNumberBackground, second.lineNumberText, second.roles);
 }
 

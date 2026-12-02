@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <doctest/doctest.h>
 #include <optional>
+#include <vector>
 
 // Engines
 #include "engines/theme.h"
@@ -16,6 +17,17 @@ namespace
 bool isColour(const std::optional<RGBColour>& colour, int red, int green, int blue)
 {
     return colour.has_value() && colour->red == red && colour->green == green && colour->blue == blue;
+}
+
+std::vector<wxString> listNames(const std::vector<ThemeModel>& themes)
+{
+    std::vector<wxString> names;
+    names.reserve(themes.size());
+    for(const ThemeModel& theme : themes)
+    {
+        names.push_back(theme.name);
+    }
+    return names;
 }
 }
 
@@ -144,10 +156,51 @@ TEST_CASE("parse gives an empty theme for text that isn't a theme")
         INFO(text);
         const ThemeModel theme = ThemeEngine::parse("Empty", text);
         CHECK(theme.name == "Empty");
+        CHECK_FALSE(theme.appearance.has_value());
         CHECK_FALSE(theme.background.has_value());
         CHECK_FALSE(theme.text.has_value());
         CHECK(theme.roles.empty());
     }
+}
+
+TEST_CASE("parse reads whether a theme is for light mode, dark mode or both")
+{
+    CHECK(ThemeEngine::parse("Light", "[theme]\nappearance = light\n").appearance == Appearance::LIGHT);
+    CHECK(ThemeEngine::parse("Dark", "[theme]\nappearance = dark\n").appearance == Appearance::DARK);
+    for(const char* text : {
+            "[editor]\nbackground = #000000\n",
+            "[theme]\nappearance = Dark\n",
+            "[theme]\nappearance = both\n",
+            "[theme]\nappearance = light dark\n",
+            "[editor]\nappearance = dark\n",
+        })
+    {
+        INFO(text);
+        CHECK_FALSE(ThemeEngine::parse("Both", text).appearance.has_value());
+    }
+}
+
+TEST_CASE("filterForAppearance keeps the themes for the appearance, the ones for both, and the named one, in order")
+{
+    const auto buildTheme = [](const wxString& name, std::optional<Appearance> appearance)
+    {
+        ThemeModel theme;
+        theme.name = name;
+        theme.appearance = appearance;
+        return theme;
+    };
+    const std::vector<ThemeModel> themes = {
+        buildTheme("Dark", Appearance::DARK),          buildTheme("Both", std::nullopt),
+        buildTheme("Light", Appearance::LIGHT),        buildTheme("Chosen Dark", Appearance::DARK),
+        buildTheme("Chosen Light", Appearance::LIGHT),
+    };
+
+    CHECK(listNames(ThemeEngine::filterForAppearance(themes, Appearance::LIGHT, "Chosen Dark")) ==
+          std::vector<wxString>{ "Both", "Light", "Chosen Dark", "Chosen Light" });
+    CHECK(listNames(ThemeEngine::filterForAppearance(themes, Appearance::DARK, "Chosen Light")) ==
+          std::vector<wxString>{ "Dark", "Both", "Chosen Dark", "Chosen Light" });
+    CHECK(listNames(ThemeEngine::filterForAppearance(themes, Appearance::DARK, "Gone")) ==
+          std::vector<wxString>{ "Dark", "Both", "Chosen Dark" });
 }
 
 //----------------------------------------------------------------------------------------------------------------------

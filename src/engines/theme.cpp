@@ -2,6 +2,7 @@
 // Theme Engine
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -129,6 +130,24 @@ std::optional<RoleStyle> readRoleStyle(const wxConfigBase& config, const wxStrin
     }
     return style;
 }
+
+std::optional<Appearance> readAppearance(const wxConfigBase& config)
+{
+    const std::vector<wxString> words = splitWords(config.Read("theme/appearance", wxEmptyString));
+    if(words.size() != 1)
+    {
+        return std::nullopt;
+    }
+    if(words[0] == "light")
+    {
+        return Appearance::LIGHT;
+    }
+    if(words[0] == "dark")
+    {
+        return Appearance::DARK;
+    }
+    return std::nullopt;
+}
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -142,6 +161,7 @@ ThemeModel ThemeEngine::parse(const wxString& name, const wxString& text)
 
     ThemeModel theme;
     theme.name = name;
+    theme.appearance = readAppearance(config);
     theme.background = readColour(config, "editor/background");
     theme.text = readColour(config, "editor/text");
     theme.caret = readColour(config, "editor/caret");
@@ -157,6 +177,17 @@ ThemeModel ThemeEngine::parse(const wxString& name, const wxString& text)
         }
     }
     return theme;
+}
+
+std::vector<ThemeModel> ThemeEngine::filterForAppearance(std::vector<ThemeModel> themes, Appearance appearance,
+                                                         const wxString& keepName)
+{
+    const auto isLeftOut = [appearance, &keepName](const ThemeModel& theme)
+    {
+        return theme.appearance && *theme.appearance != appearance && theme.name != keepName;
+    };
+    themes.erase(std::remove_if(themes.begin(), themes.end(), isLeftOut), themes.end());
+    return themes;
 }
 
 //----------------------------------------------------------------------------------------------------------------------
