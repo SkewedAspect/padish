@@ -157,7 +157,7 @@ heading = bold
 link = #1d4f91
 inserted = #2f6f3e
 deleted = #b91c1c
-error = #b91c1c bold
+error = #b91c1c bold squiggle
 ```
 
 It leaves out the line-number colours and the `operator` role, so those get the defaults described below.
@@ -187,19 +187,20 @@ Each key takes one colour.
 
 ### The `[roles]` section
 
-Each key is a role, a kind of highlighted text; [Roles](#roles) lists them. A value is a colour, the word `bold`, the
-word `italic`, or a mix of them, separated by spaces. The colour comes first if there is one. `bold` and `italic` are
-lowercase and can go in either order.
+Each key is a role, a kind of highlighted text; [Roles](#roles) lists them. A value is a colour, the words `bold`,
+`italic` and `squiggle`, or a mix of them, separated by spaces. The colour comes first if there is one. The words are
+lowercase and can go in any order. `squiggle` draws a wavy line under the text, in the role's colour.
 
 ```ini
 keyword = #9b2393 bold
 comment = italic
 string = #c41a16
 heading = #0b4f79 italic bold
+error = #d12f1b squiggle
 ```
 
 A role with no colour uses the text colour. A role the theme doesn't list is plain text: the text colour, neither bold
-nor italic.
+nor italic, and no squiggle. Every built-in theme squiggles `error`.
 
 ### Keys and values padish skips
 
@@ -248,6 +249,9 @@ way.
   keys, YAML keys, CMake parameters (`PRIVATE`, `REQUIRED`), and Rust lifetimes (`'a`).
 - `heading`: Markdown headings, INI sections (`[editor]`) and TOML tables, YAML document markers (`---` and `...`), and
   the file lines at the top of a diff (`--- a/main.c`, `+++ b/main.c`).
+- `strong` and `emphasis`: Markdown's bold (`**bold**`, `__bold__`) and italic (`*italic*`, `_italic_`) text. `strong`
+  is always bold and `emphasis` always italic, even in a theme that leaves them out; a theme can give them a colour
+  and the other style.
 - `link`: Markdown links.
 - `inserted` and `deleted`: added (`+`) and removed (`-`) lines in a diff.
 - `error`: text padish can't make sense of, such as a string with no closing quote. C-family languages, Python, JSON,
@@ -262,6 +266,9 @@ CodeMirror 5 themes, plus Tomorrow Night Bright and Tomorrow Night Eighties. The
 A converted theme differs from its original in places, because padish has one role for each kind of text. For
 example, the `operator` role also colours brackets and punctuation, so the themes that colour operators, such as
 Monokai, Dracula and the GitHub themes, colour braces too. Background images aren't kept; MDN-like's original has one.
+Every converted theme squiggles `error`, and gives `strong` and `emphasis` the colours its original gives bold and
+italic Markdown text, where it has them: TextMate's `markup.bold` and `markup.italic` scopes, JetBrains'
+`MARKDOWN_BOLD` and `MARKDOWN_ITALIC`, and CodeMirror's `cm-strong` and `cm-em` classes.
 
 ### Running the converter
 

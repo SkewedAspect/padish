@@ -55,6 +55,11 @@ enum class Role
     TAG,
     ATTRIBUTE,
     HEADING,
+
+    // Markdown's **bold** and *italic* text, always shown bold and italic whatever the theme says.
+    STRONG,
+    EMPHASIS,
+
     LINK,
     INSERTED,
     DELETED,

@@ -94,10 +94,12 @@ operator = #000007
 tag = #000008
 attribute = #000009
 heading = #00000a
-link = #00000b
-inserted = #00000c
-deleted = #00000d
-error = #00000e
+strong = #00000b
+emphasis = #00000c
+link = #00000d
+inserted = #00000e
+deleted = #00000f
+error = #000010
 )");
 
     REQUIRE(theme.roles.size() == static_cast<std::size_t>(Role::INVALID) + 1);
@@ -105,6 +107,32 @@ error = #00000e
     {
         CHECK(isColour(style.colour, 0, 0, static_cast<int>(role) + 1));
     }
+}
+
+TEST_CASE("parse reads squiggle in any order with bold and italic, after the colour")
+{
+    const ThemeModel theme = ThemeEngine::parse("Squiggles", R"([roles]
+error = #dc322f squiggle
+keyword = bold squiggle italic
+string = squiggle
+comment = italic
+number = squiggle #123456
+)");
+
+    REQUIRE(theme.roles.size() == 4);
+    const RoleStyle& error = theme.roles.at(Role::INVALID);
+    CHECK(isColour(error.colour, 0xdc, 0x32, 0x2f));
+    CHECK(error.squiggle);
+    CHECK_FALSE(error.bold);
+
+    const RoleStyle& keyword = theme.roles.at(Role::KEYWORD);
+    CHECK(keyword.bold);
+    CHECK(keyword.italic);
+    CHECK(keyword.squiggle);
+
+    CHECK_FALSE(theme.roles.at(Role::STRING).colour.has_value());
+    CHECK(theme.roles.at(Role::STRING).squiggle);
+    CHECK_FALSE(theme.roles.at(Role::COMMENT).squiggle);
 }
 
 TEST_CASE("parse takes a role style without a colour")

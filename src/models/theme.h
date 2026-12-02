@@ -31,6 +31,9 @@ struct RoleStyle
 
     bool bold = false;
     bool italic = false;
+
+    // A wavy underline in the role's colour.
+    bool squiggle = false;
 };
 
 // Which of Settings' lists, Light Mode Theme or Dark Mode Theme, a theme is for.
@@ -66,7 +69,8 @@ inline bool operator==(const RGBColour& first, const RGBColour& second)
 
 inline bool operator==(const RoleStyle& first, const RoleStyle& second)
 {
-    return std::tie(first.colour, first.bold, first.italic) == std::tie(second.colour, second.bold, second.italic);
+    return std::tie(first.colour, first.bold, first.italic, first.squiggle) ==
+           std::tie(second.colour, second.bold, second.italic, second.squiggle);
 }
 
 inline bool operator==(const ThemeModel& first, const ThemeModel& second)

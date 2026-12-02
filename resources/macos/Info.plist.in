@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <!-- The fonts padish ships with, in Contents/Resources/Fonts. macOS loads them for padish alone. -->
+    <key>ATSApplicationFontsPath</key>
+    <string>Fonts</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <!--

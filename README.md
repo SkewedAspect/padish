@@ -26,6 +26,12 @@ Version 0.0.0, an early build. Only macOS on Apple Silicon is supported for now.
 padish highlights syntax with a theme you choose in Settings: one theme for light mode and one for dark mode.
 [docs/themes.md](docs/themes.md) lists the built-in themes and describes how to write your own.
 
+## Font
+
+The editor's font is Hack 12 pt until you choose another in Settings. Hack ships with padish
+(`resources/fonts/`), so it needn't be installed. If it can't be loaded, padish uses the system's fixed-width font:
+Menlo on macOS, Consolas or else Courier New on Windows, and fontconfig's Monospace on Linux.
+
 ## Editor settings
 
 Word wrap, line numbers, tab width and Indent Using Spaces can be set at four levels, each overriding the ones before

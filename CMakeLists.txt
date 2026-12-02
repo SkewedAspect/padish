@@ -161,6 +161,25 @@ if(APPLE)
     )
 endif()
 
+# Hack, the default editor font, ships with padish. macOS loads it from the bundle's Resources/Fonts, which Info.plist
+# names; elsewhere padish loads it at startup from a fonts folder beside the executable.
+set(PADISH_FONT_FILES
+    resources/fonts/Hack-Bold.ttf
+    resources/fonts/Hack-BoldItalic.ttf
+    resources/fonts/Hack-Italic.ttf
+    resources/fonts/Hack-Regular.ttf
+)
+if(APPLE)
+    target_sources(padish PRIVATE ${PADISH_FONT_FILES})
+    set_source_files_properties(${PADISH_FONT_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/Fonts)
+else()
+    list(TRANSFORM PADISH_FONT_FILES PREPEND "${PROJECT_SOURCE_DIR}/" OUTPUT_VARIABLE PADISH_FONT_PATHS)
+    add_custom_command(TARGET padish POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:padish>/fonts"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${PADISH_FONT_PATHS} "$<TARGET_FILE_DIR:padish>/fonts"
+    )
+endif()
+
 # macOS takes the app's icon from the bundle. Other systems take it from each window, so the SVG is compiled in for
 # windows to draw it at the sizes they need.
 file(READ "${PROJECT_SOURCE_DIR}/resources/padish.svg" PADISH_ICON_HEX HEX)

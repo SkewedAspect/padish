@@ -21,6 +21,7 @@
 
 // Utils
 #include "utils/app.h"
+#include "utils/font.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -37,6 +38,7 @@ public:
         SetAppName("padish");
         SetAppDisplayName("Padish");
         AppUtil::disableWindowTabbing(*this);
+        FontUtil::addBundledFonts();
 
         // wxFileName::ResolveLink() decodes symlink targets with the C library's character locale, which is ASCII until
         // set. An app launched from Finder has no LANG to set it from, and wxGTK stops GTK from setting it. File names

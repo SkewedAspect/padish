@@ -3,7 +3,10 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <utility>
+#include <vector>
 #include <wx/brush.h>
 #include <wx/dcclient.h>
 #include <wx/pen.h>
@@ -12,6 +15,22 @@
 // Clients
 #include "clients/editorView.h"
 #include "clients/syntax.h"
+
+//----------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+// Scintilla 5 has five margins and Scintilla 3.7, in wxWidgets 3.2, three. A margin it doesn't have is 0 wide.
+constexpr int MARGIN_COUNT = 5;
+
+// Scintilla keeps each character's style in a byte.
+constexpr std::size_t STYLE_COUNT = 256;
+
+// What can change the squiggles on screen: the text or its styling, and scrolling either way.
+constexpr auto SQUIGGLE_UPDATES = static_cast<unsigned int>(wxSTC_UPDATE_CONTENT) |
+                                  static_cast<unsigned int>(wxSTC_UPDATE_V_SCROLL) |
+                                  static_cast<unsigned int>(wxSTC_UPDATE_H_SCROLL);
+}
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -52,17 +71,31 @@ EditorView::EditorView(wxWindow* parent, ThemeModel theme) : wxPanel(parent, wxI
              dc.DrawRectangle(0, 0, _editor->GetMarginWidth(0), _editor->GetPosition().y);
          });
 
-    // The line count changes as the text does, and zoom resizes the digits. The window needs both events too.
+    // The line count changes as the text does, and zoom resizes the digits. Scintilla also reports styling with the
+    // text's changes. The window needs both events too.
     _editor->Bind(wxEVT_STC_UPDATEUI,
                   [this](wxStyledTextEvent& event)
                   {
                       _updateLineNumberWidth();
+                      if((static_cast<unsigned int>(event.GetUpdated()) & SQUIGGLE_UPDATES) != 0)
+                      {
+                          _updateSquiggles();
+                      }
                       event.Skip();
                   });
     _editor->Bind(wxEVT_STC_ZOOM,
                   [this](wxStyledTextEvent& event)
                   {
                       _updateLineNumberWidth();
+                      _updateSquiggles();
+                      event.Skip();
+                  });
+
+    // A taller window shows more lines without scrolling. Scintilla lays them out after the size event.
+    _editor->Bind(wxEVT_SIZE,
+                  [this](wxSizeEvent& event)
+                  {
+                      CallAfter([this] { _updateSquiggles(); });
                       event.Skip();
                   });
 }
@@ -130,7 +163,11 @@ void EditorView::applyEditorSettings(const EditorSettingsModel& settings)
 
 void EditorView::_applyTheme()
 {
-    SyntaxStyler::applyTheme(_editor, _language.value_or(Language::PLAIN_TEXT), _theme);
+    const Language language = _language.value_or(Language::PLAIN_TEXT);
+    SyntaxStyler::applyTheme(_editor, language, _theme);
+    _squiggledStyles = SyntaxStyler::listSquiggledStyles(language, _theme);
+    _clearSquiggles();
+    _updateSquiggles();
 
     // The panel paints the padding above the editor.
     SetBackgroundColour(_editor->StyleGetBackground(wxSTC_STYLE_DEFAULT));
@@ -138,6 +175,126 @@ void EditorView::_applyTheme()
 
     _updateLineNumberWidth();
 }
+
+//----------------------------------------------------------------------------------------------------------------------
+// Squiggles
+//----------------------------------------------------------------------------------------------------------------------
+
+// The text on screen, as far as Scintilla has styled it. Not Colourise(): it would style everything before the visible
+// text at once, which is seconds for the end of a large file. Idle styling reaches it soon and sends an update. A long
+// line counts only where it's on screen.
+std::vector<EditorView::TextRange> EditorView::_findVisibleStyledText() const
+{
+    std::vector<TextRange> spans;
+    const int lineHeight = _editor->TextHeight(0);
+    if(lineHeight <= 0)
+    {
+        return spans;
+    }
+
+    const wxSize size = _editor->GetClientSize();
+    const int endStyled = _editor->GetEndStyled();
+    int textLeft = _editor->GetMarginLeft();
+    for(int margin = 0; margin < MARGIN_COUNT; ++margin)
+    {
+        textLeft += _editor->GetMarginWidth(margin);
+    }
+
+    // A character cut off at either edge counts too.
+    for(int y = lineHeight / 2; y < size.GetHeight() + lineHeight; y += lineHeight)
+    {
+        const int start = _editor->PositionBefore(_editor->PositionFromPoint(wxPoint(textLeft, y)));
+        const int end =
+            std::min(_editor->PositionAfter(_editor->PositionFromPoint(wxPoint(size.GetWidth(), y))), endStyled);
+        if(start >= end)
+        {
+            continue;
+        }
+        if(!spans.empty() && start <= spans.back().end)
+        {
+            spans.back().end = std::max(spans.back().end, end);
+        }
+        else
+        {
+            spans.push_back(TextRange{ start, end });
+        }
+    }
+    return spans;
+}
+
+void EditorView::_updateSquiggles()
+{
+    std::array<int, STYLE_COUNT> indicators{};
+    indicators.fill(-1);
+    for(const SyntaxStyler::SquiggledStyle& squiggled : _squiggledStyles)
+    {
+        indicators.at(static_cast<std::size_t>(squiggled.style)) = squiggled.indicator;
+    }
+
+    std::vector<TextRange> spans = _squiggledStyles.empty() ? std::vector<TextRange>{} : _findVisibleStyledText();
+    std::vector<SquiggleRun> runs;
+    for(const TextRange& span : spans)
+    {
+        // Each character followed by its style.
+        const wxMemoryBuffer styled = _editor->GetStyledText(span.start, span.end);
+        const auto* cells = static_cast<const unsigned char*>(styled.GetData());
+        const auto length = static_cast<int>(styled.GetDataLen() / 2);
+        for(int offset = 0; offset < length; ++offset)
+        {
+            const int indicator = indicators.at(cells[(offset * 2) + 1]);
+            const int position = span.start + offset;
+            if(indicator < 0)
+            {
+                continue;
+            }
+            if(!runs.empty() && runs.back().indicator == indicator && runs.back().range.end == position)
+            {
+                runs.back().range.end = position + 1;
+            }
+            else
+            {
+                runs.push_back(SquiggleRun{ indicator, TextRange{ position, position + 1 } });
+            }
+        }
+    }
+    if(spans == _squiggleSpans && runs == _squiggleRuns)
+    {
+        return;
+    }
+
+    // Squiggles elsewhere stay until their text is on screen again.
+    for(const SyntaxStyler::SquiggledStyle& squiggled : _squiggledStyles)
+    {
+        _editor->SetIndicatorCurrent(squiggled.indicator);
+        for(const TextRange& span : spans)
+        {
+            _editor->IndicatorClearRange(span.start, span.end - span.start);
+        }
+    }
+    for(const SquiggleRun& run : runs)
+    {
+        _editor->SetIndicatorCurrent(run.indicator);
+        _editor->IndicatorFillRange(run.range.start, run.range.end - run.range.start);
+    }
+    _squiggleSpans = std::move(spans);
+    _squiggleRuns = std::move(runs);
+}
+
+// A new theme or language may squiggle other roles, or none.
+void EditorView::_clearSquiggles()
+{
+    for(const int indicator : SyntaxStyler::listSquiggleIndicators())
+    {
+        _editor->SetIndicatorCurrent(indicator);
+        _editor->IndicatorClearRange(0, _editor->GetLength());
+    }
+    _squiggleSpans.clear();
+    _squiggleRuns.clear();
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Line numbers
+//----------------------------------------------------------------------------------------------------------------------
 
 // Room for the last line's number, and at least three digits so the margin doesn't grow while a short file is typed.
 int EditorView::_getLineNumberWidth() const

@@ -542,6 +542,8 @@ constexpr std::array MARKDOWN_STYLES = {
     StyleRole{ wxSTC_MARKDOWN_CODE2, Role::STRING },        StyleRole{ wxSTC_MARKDOWN_CODEBK, Role::STRING },
     StyleRole{ wxSTC_MARKDOWN_BLOCKQUOTE, Role::COMMENT },  StyleRole{ wxSTC_MARKDOWN_ULIST_ITEM, Role::OPERATOR },
     StyleRole{ wxSTC_MARKDOWN_OLIST_ITEM, Role::OPERATOR }, StyleRole{ wxSTC_MARKDOWN_HRULE, Role::OPERATOR },
+    StyleRole{ wxSTC_MARKDOWN_STRONG1, Role::STRONG },      StyleRole{ wxSTC_MARKDOWN_STRONG2, Role::STRONG },
+    StyleRole{ wxSTC_MARKDOWN_EM1, Role::EMPHASIS },        StyleRole{ wxSTC_MARKDOWN_EM2, Role::EMPHASIS },
 };
 
 constexpr std::array YAML_STYLES = {
@@ -784,6 +786,24 @@ wxColour blendColours(const wxColour& foreground, const wxColour& background, do
              wxColour::AlphaBlend(foreground.Green(), background.Green(), share),
              wxColour::AlphaBlend(foreground.Blue(), background.Blue(), share) };
 }
+
+//----------------------------------------------------------------------------------------------------------------------
+// Squiggles
+//----------------------------------------------------------------------------------------------------------------------
+
+// Scintilla's documentation measures the pixmap squiggle 3 to 6 times faster on GTK, and says it looks worse on macOS
+// at high resolution.
+#ifdef __WXGTK__
+constexpr int SQUIGGLE_STYLE = wxSTC_INDIC_SQUIGGLEPIXMAP;
+#else
+constexpr int SQUIGGLE_STYLE = wxSTC_INDIC_SQUIGGLE;
+#endif
+
+// The indicators below wxSTC_INDIC_CONTAINER belong to lexers. Each role has its own, since an indicator has one colour.
+int getSquiggleIndicator(Role role)
+{
+    return wxSTC_INDIC_CONTAINER + static_cast<int>(role);
+}
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -890,25 +910,32 @@ void SyntaxStyler::applyTheme(wxStyledTextCtrl* editor, Language language, const
     // Copies the default style, font included, to every other style.
     editor->StyleClearAll();
 
+    // Bold and italic Markdown text stays bold and italic in a theme that leaves its role out.
     for(const StyleRole& styleRole : getLexer(language).styles)
     {
         const auto found = theme.roles.find(styleRole.role);
-        if(found == theme.roles.end())
-        {
-            continue;
-        }
-        const RoleStyle& roleStyle = found->second;
+        const RoleStyle roleStyle = found != theme.roles.end() ? found->second : RoleStyle{};
         if(roleStyle.colour)
         {
             editor->StyleSetForeground(styleRole.style, toColour(*roleStyle.colour));
         }
-        if(roleStyle.bold)
+        if(roleStyle.bold || styleRole.role == Role::STRONG)
         {
             editor->StyleSetBold(styleRole.style, true);
         }
-        if(roleStyle.italic)
+        if(roleStyle.italic || styleRole.role == Role::EMPHASIS)
         {
             editor->StyleSetItalic(styleRole.style, true);
+        }
+    }
+
+    for(const auto& [role, roleStyle] : theme.roles)
+    {
+        if(roleStyle.squiggle)
+        {
+            const int indicator = getSquiggleIndicator(role);
+            editor->IndicatorSetStyle(indicator, SQUIGGLE_STYLE);
+            editor->IndicatorSetForeground(indicator, roleStyle.colour ? toColour(*roleStyle.colour) : text);
         }
     }
 
@@ -930,6 +957,30 @@ void SyntaxStyler::applyTheme(wxStyledTextCtrl* editor, Language language, const
         true, theme.selection
                   ? toColour(*theme.selection)
                   : ColourUtil::toOpaqueRGB(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT), background));
+}
+
+std::vector<SyntaxStyler::SquiggledStyle> SyntaxStyler::listSquiggledStyles(Language language, const ThemeModel& theme)
+{
+    std::vector<SquiggledStyle> squiggled;
+    for(const StyleRole& styleRole : getLexer(language).styles)
+    {
+        const auto found = theme.roles.find(styleRole.role);
+        if(found != theme.roles.end() && found->second.squiggle)
+        {
+            squiggled.push_back(SquiggledStyle{ styleRole.style, getSquiggleIndicator(styleRole.role) });
+        }
+    }
+    return squiggled;
+}
+
+std::vector<int> SyntaxStyler::listSquiggleIndicators()
+{
+    std::vector<int> indicators;
+    for(int role = 0; role <= static_cast<int>(Role::INVALID); ++role)
+    {
+        indicators.push_back(getSquiggleIndicator(static_cast<Role>(role)));
+    }
+    return indicators;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

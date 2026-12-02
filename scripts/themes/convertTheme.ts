@@ -36,7 +36,7 @@ interface Style
 
 const editorKeys = [ 'background', 'text', 'caret', 'selection', 'lineNumberBackground', 'lineNumberText' ] as const;
 const roleNames = [ 'comment', 'string', 'number', 'keyword', 'type', 'preprocessor', 'operator', 'tag', 'attribute',
-    'heading', 'link', 'inserted', 'deleted', 'error' ] as const;
+    'heading', 'strong', 'emphasis', 'link', 'inserted', 'deleted', 'error' ] as const;
 
 type EditorKey = typeof editorKeys[number];
 type RoleName = typeof roleNames[number];
@@ -362,8 +362,8 @@ function buildCodeMirrorTheme(entry : ThemeEntry, baseCSS : string, themeCSS : s
     const roleClasses : Record<RoleName, string[]> = {
         comment: [ 'comment' ], string: [ 'string' ], number: [ 'number' ], keyword: [ 'keyword' ],
         type: [ 'type', 'variable-3' ], preprocessor: [ 'meta' ], operator: [ 'operator' ], tag: [ 'tag' ],
-        attribute: [ 'attribute' ], heading: [ 'header' ], link: [ 'link' ], inserted: [ 'positive' ],
-        deleted: [ 'negative' ], error: [ 'error' ],
+        attribute: [ 'attribute' ], heading: [ 'header' ], strong: [ 'strong' ], emphasis: [ 'em' ],
+        link: [ 'link' ], inserted: [ 'positive' ], deleted: [ 'negative' ], error: [ 'error' ],
     };
     for(const role of roleNames)
     {
@@ -451,6 +451,8 @@ const roleScopes : Record<RoleName, string[]> = {
     attribute: [ 'text.html.basic', 'meta.tag.structure.div.start.html', 'meta.attribute.class.html',
         'entity.other.attribute-name.html' ],
     heading: [ 'text.html.markdown', 'markup.heading.markdown', 'entity.name.section.markdown' ],
+    strong: [ 'text.html.markdown', 'markup.bold.markdown' ],
+    emphasis: [ 'text.html.markdown', 'markup.italic.markdown' ],
     link: [ 'text.html.markdown', 'meta.link.inline.markdown', 'markup.underline.link.markdown' ],
     inserted: [ 'source.diff', 'markup.inserted.diff' ],
     deleted: [ 'source.diff', 'markup.deleted.diff' ],
@@ -725,6 +727,8 @@ function buildJetBrainsTheme(entry : ThemeEntry, documents : string[],
         tag: [ 'HTML_TAG_NAME', 'XML_TAG_NAME', 'DEFAULT_TAG', 'DEFAULT_KEYWORD' ],
         attribute: [ 'HTML_ATTRIBUTE_NAME', 'XML_ATTRIBUTE_NAME', 'DEFAULT_ATTRIBUTE' ],
         heading: [ 'MARKDOWN_HEADER_LEVEL_1', 'MARKDOWN_HEADER_BOLD', 'MARKDOWN_HEADER' ],
+        strong: [ 'MARKDOWN_BOLD' ],
+        emphasis: [ 'MARKDOWN_ITALIC' ],
         link: [ 'MARKDOWN_EXPLICIT_LINK', 'HYPERLINK_ATTRIBUTES' ],
     };
     for(const role of roleNames)
@@ -813,13 +817,15 @@ function formatTheme(entry : ThemeEntry, theme : Theme) : string
         const colour = theme.editor[key];
         if(colour !== undefined) { lines.push(`${ key } = ${ opaque(colour) }`); }
     }
+    // padish always shows strong text bold and emphasis italic, and squiggles errors.
     lines.push('', '[roles]');
     for(const role of roleNames)
     {
         const style = theme.roles[role];
         const words = style?.colour === undefined ? [] : [ opaque(style.colour) ];
-        if(style?.bold === true) { words.push('bold'); }
-        if(style?.italic === true) { words.push('italic'); }
+        if(style?.bold === true && role !== 'strong') { words.push('bold'); }
+        if(style?.italic === true && role !== 'emphasis') { words.push('italic'); }
+        if(role === 'error') { words.push('squiggle'); }
         if(words.length > 0) { lines.push(`${ role } = ${ words.join(' ') }`); }
     }
     return `${ lines.join('\n') }\n`;

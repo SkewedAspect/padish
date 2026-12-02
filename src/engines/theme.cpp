@@ -32,6 +32,7 @@ constexpr std::array ROLE_KEYS = {
     RoleKey{ Role::TYPE, "type" },           RoleKey{ Role::PREPROCESSOR, "preprocessor" },
     RoleKey{ Role::OPERATOR, "operator" },   RoleKey{ Role::TAG, "tag" },
     RoleKey{ Role::ATTRIBUTE, "attribute" }, RoleKey{ Role::HEADING, "heading" },
+    RoleKey{ Role::STRONG, "strong" },       RoleKey{ Role::EMPHASIS, "emphasis" },
     RoleKey{ Role::LINK, "link" },           RoleKey{ Role::INSERTED, "inserted" },
     RoleKey{ Role::DELETED, "deleted" },     RoleKey{ Role::INVALID, "error" },
 };
@@ -92,7 +93,7 @@ std::optional<RGBColour> readColour(const wxConfigBase& config, const wxString& 
     return parseColour(words[0]);
 }
 
-// An optional colour first, then bold and italic in either order.
+// An optional colour first, then bold, italic and squiggle in any order.
 std::optional<RoleStyle> readRoleStyle(const wxConfigBase& config, const wxString& key)
 {
     const std::vector<wxString> words = splitWords(config.Read(key, wxEmptyString));
@@ -122,6 +123,10 @@ std::optional<RoleStyle> readRoleStyle(const wxConfigBase& config, const wxStrin
         else if(words[index] == "italic")
         {
             style.italic = true;
+        }
+        else if(words[index] == "squiggle")
+        {
+            style.squiggle = true;
         }
         else
         {

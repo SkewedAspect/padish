@@ -84,7 +84,7 @@ TEST_CASE("loadAll gives the built-in themes sorted by name when the folder does
 }
 
 // A misspelt key or a value the parser can't read in a built-in theme is left out, so it fails here.
-TEST_CASE("each built-in theme says whether it's light or dark, and has a value for every line of its file")
+TEST_CASE("each built-in theme says whether it's light or dark, squiggles errors, and has a value for every line")
 {
     const TemporaryFolder folder;
     const std::vector<ThemeModel> themes = ThemeManager::loadAll(folder.getPath("themes"));
@@ -94,6 +94,8 @@ TEST_CASE("each built-in theme says whether it's light or dark, and has a value 
         const ThemeModel* theme = findTheme(themes, wxString::FromUTF8(builtIn.name));
         REQUIRE(theme != nullptr);
         REQUIRE(theme->appearance.has_value());
+        REQUIRE(theme->roles.count(Role::INVALID) == 1);
+        CHECK(theme->roles.at(Role::INVALID).squiggle);
         CHECK(1 + theme->roles.size() + countEditorColours(*theme) == countKeyLines(builtIn.text));
     }
 }

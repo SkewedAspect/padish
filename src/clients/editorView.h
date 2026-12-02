@@ -5,9 +5,13 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 #include <wx/font.h>
 #include <wx/panel.h>
 #include <wx/stc/stc.h>
+
+// Clients
+#include "clients/syntax.h"
 
 // Models
 #include "models/editorSettings.h"
@@ -40,13 +44,46 @@ public:
     void applyEditorSettings(const EditorSettingsModel& settings);
 
 private:
+    // Text by position, from start up to end.
+    struct TextRange
+    {
+        int start = 0;
+        int end = 0;
+
+        bool operator==(const TextRange& other) const
+        {
+            return start == other.start && end == other.end;
+        }
+    };
+
+    struct SquiggleRun
+    {
+        int indicator = 0;
+        TextRange range;
+
+        bool operator==(const SquiggleRun& other) const
+        {
+            return indicator == other.indicator && range == other.range;
+        }
+    };
+
     wxStyledTextCtrl* _editor = nullptr;
     ThemeModel _theme;
 
     // The language Scintilla's lexer is set for. Empty until the first is set.
     std::optional<Language> _language;
 
+    std::vector<SyntaxStyler::SquiggledStyle> _squiggledStyles;
+
+    // The text _updateSquiggles() last read and the squiggles it drew there. Changing an indicator sends
+    // wxEVT_STC_UPDATEUI again, so the squiggles change only when either differs.
+    std::vector<TextRange> _squiggleSpans;
+    std::vector<SquiggleRun> _squiggleRuns;
+
     void _applyTheme();
+    std::vector<TextRange> _findVisibleStyledText() const;
+    void _updateSquiggles();
+    void _clearSquiggles();
     int _getLineNumberWidth() const;
     void _updateLineNumberWidth();
     void _setLineNumberWidth(int width);
