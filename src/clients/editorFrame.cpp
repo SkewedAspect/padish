@@ -18,6 +18,7 @@
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/numdlg.h>
+#include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/statusbr.h>
 #include <wx/stc/stc.h>
@@ -28,10 +29,12 @@
 #include "clients/editorFrame.h"
 #include "clients/fontDialog.h"
 #include "clients/nativeTabArt.h"
+#include "clients/syntax.h"
 
 // Managers
 #include "managers/document.h"
 #include "managers/settings.h"
+#include "managers/theme.h"
 
 // Utils
 #include "utils/dialog.h"
@@ -46,6 +49,7 @@ enum StatusField
     POSITION_FIELD,
     ENCODING_FIELD,
     LINE_ENDING_FIELD,
+    LANGUAGE_FIELD,
     STATUS_FIELD_COUNT,
 };
 
@@ -73,6 +77,16 @@ enum MenuCommand
 };
 
 constexpr int RECENT_FILE_LAST = RECENT_FILE + static_cast<int>(SettingsManager::MAX_RECENT_FILES) - 1;
+
+// View > Language's items take the IDs after Open Recent's, one per language.
+constexpr int LANGUAGE_FIRST = RECENT_FILE_LAST + 1;
+
+// Picked by how dark the window background is rather than by the system's setting: on Windows, an app stays light until
+// it asks for dark mode.
+ThemeModel loadTheme()
+{
+    return ThemeManager::loadDefaultTheme(wxSystemSettings::GetAppearance().IsUsingDarkBackground());
+}
 
 // Format > Line Endings' items, with the line ending each converts to and Scintilla's mode for giving it to new lines.
 struct LineEndingCommand
@@ -270,13 +284,14 @@ void EditorFrame::_buildWindow()
          });
 
     // wxStyledTextCtrl picks its colours once, when it's created, so a switch between light and dark mode would leave
-    // it in the old ones.
+    // it in the old ones, and in the other mode's theme.
     Bind(wxEVT_SYS_COLOUR_CHANGED,
          [this](wxSysColourChangedEvent& event)
          {
+             const ThemeModel theme = loadTheme();
              for(EditorPanel* panel : listPanels())
              {
-                 panel->applyColours();
+                 panel->applyTheme(theme);
              }
              event.Skip();
          });
@@ -443,6 +458,14 @@ void EditorFrame::_buildMenuBar()
     viewMenu->Append(wxID_ZOOM_OUT, "Zoom &Out\tCtrl+-");
     viewMenu->Append(wxID_ZOOM_100, "&Actual Size\tCtrl+0");
     viewMenu->AppendSeparator();
+    auto* languageMenu = new wxMenu();
+    const std::vector<Language> languages = DocumentManager::listLanguages();
+    for(std::size_t index = 0; index < languages.size(); ++index)
+    {
+        languageMenu->AppendRadioItem(LANGUAGE_FIRST + static_cast<int>(index),
+                                      SyntaxStyler::getDisplayName(languages[index]));
+    }
+    viewMenu->AppendSubMenu(languageMenu, "Lan&guage");
     viewMenu->AppendCheckItem(LINE_NUMBERS, "&Line Numbers");
     viewMenu->AppendCheckItem(STATUS_BAR, "&Status Bar");
     viewMenu->AppendSeparator();
@@ -696,6 +719,32 @@ void EditorFrame::_buildMenuBar()
         },
         STATUS_BAR);
 
+    // The checked language is the active tab's, chosen or detected. Choosing one keeps it for the tab, even when it's
+    // the language already shown.
+    const int languageLast = LANGUAGE_FIRST + static_cast<int>(languages.size()) - 1;
+    Bind(
+        wxEVT_UPDATE_UI,
+        [this, languages](wxUpdateUIEvent& event)
+        {
+            const EditorPanel* panel = _getActivePanel();
+            const auto index = static_cast<std::size_t>(event.GetId() - LANGUAGE_FIRST);
+            event.Check(panel != nullptr && index < languages.size() && panel->getLanguage() == languages[index]);
+            event.Enable(_findWindowInFront() == nullptr);
+        },
+        LANGUAGE_FIRST, languageLast);
+    Bind(
+        wxEVT_MENU,
+        [this, languages](wxCommandEvent& event)
+        {
+            const auto index = static_cast<std::size_t>(event.GetId() - LANGUAGE_FIRST);
+            if(index < languages.size())
+            {
+                _getActivePanel()->setLanguage(languages[index]);
+                _updateDocumentStatus();
+            }
+        },
+        LANGUAGE_FIRST, languageLast);
+
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(true); }, NEXT_TAB);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(false); }, PREVIOUS_TAB);
 }
@@ -703,7 +752,7 @@ void EditorFrame::_buildMenuBar()
 void EditorFrame::_buildStatusBar(const SettingsModel& settings)
 {
     CreateStatusBar(STATUS_FIELD_COUNT);
-    const std::array<int, STATUS_FIELD_COUNT> widths = { -1, FromDIP(140), FromDIP(80) };
+    const std::array<int, STATUS_FIELD_COUNT> widths = { -1, FromDIP(140), FromDIP(80), FromDIP(110) };
     SetStatusWidths(STATUS_FIELD_COUNT, widths.data());
     _updateStatusBar(settings);
 }
@@ -718,7 +767,7 @@ void EditorFrame::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
     const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
 
     // The notebook deletes its pages.
-    auto* panel = new EditorPanel(_notebook, settings, tab.tabID);
+    auto* panel = new EditorPanel(_notebook, settings, loadTheme(), tab.tabID);
     _notebook->AddPage(panel, panel->getDisplayName(), false);
     panel->restoreTab(tab, saved, unsavedText, settings);
     _updateTabLabel(panel);
@@ -758,7 +807,7 @@ SessionWindowModel EditorFrame::buildSessionWindow() const
 EditorPanel* EditorFrame::_addPanel()
 {
     // The notebook deletes its pages.
-    auto* panel = new EditorPanel(_notebook, SettingsManager::load(*wxConfig::Get()));
+    auto* panel = new EditorPanel(_notebook, SettingsManager::load(*wxConfig::Get()), loadTheme());
     _notebook->AddPage(panel, panel->getDisplayName(), true);
     _updateTabBarHeight();
     _onActivePanelChanged();
@@ -1443,6 +1492,7 @@ void EditorFrame::_updateDocumentStatus()
     }
     SetStatusText(panel->formatEncoding(), ENCODING_FIELD);
     SetStatusText(formatLineEnding(panel->getDocument().lineEnding), LINE_ENDING_FIELD);
+    SetStatusText(SyntaxStyler::getDisplayName(panel->getLanguage()), LANGUAGE_FIELD);
 }
 
 void EditorFrame::_onActivePanelChanged()

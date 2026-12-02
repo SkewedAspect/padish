@@ -9,6 +9,9 @@
 #include <optional>
 #include <wx/string.h>
 
+// Models
+#include "models/language.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 // What the system reports about a file, to tell whether another program has changed it. A program that saves by
@@ -51,6 +54,9 @@ struct DocumentModel
 
     // As detected when the file was opened.
     LineEnding lineEnding = LineEnding::NONE;
+
+    // Detected from the file's name and first line when it was opened, reloaded or saved under a new name.
+    Language language = Language::PLAIN_TEXT;
 
     // The file as padish last read, wrote or checked it. Empty when it was missing then, and for a document without a
     // file.

@@ -55,12 +55,15 @@ endfunction()
 # Everything below the clients, so the tests can link it without the GUI.
 add_library(padishCore STATIC
     src/engines/encoding.cpp
+    src/engines/language.cpp
     src/engines/lineEnding.cpp
     src/engines/search.cpp
     src/engines/textDiff.cpp
+    src/engines/theme.cpp
     src/managers/document.cpp
     src/managers/session.cpp
     src/managers/settings.cpp
+    src/managers/theme.cpp
     src/resource-access/file.cpp
 )
 target_link_libraries(padishCore PUBLIC wx::base PRIVATE pcre2-8-static)
@@ -68,6 +71,27 @@ target_link_libraries(padishCore PUBLIC wx::base PRIVATE pcre2-8-static)
 # pcre2.h declares the functions for one code unit width. padish searches UTF-8, so 8 bits.
 target_compile_definitions(padishCore PRIVATE PCRE2_CODE_UNIT_WIDTH=8)
 padish_configure_target(padishCore)
+
+# The built-in themes are compiled in, each as a string of escaped bytes, and named by their file names.
+set(PADISH_THEME_FILES
+    "resources/themes/Padish Dark.ini"
+    "resources/themes/Padish Light.ini"
+)
+set(PADISH_THEME_TEXTS "")
+set(PADISH_THEME_ENTRIES "")
+set(PADISH_THEME_INDEX 0)
+foreach(THEME_FILE IN LISTS PADISH_THEME_FILES)
+    get_filename_component(THEME_NAME "${THEME_FILE}" NAME_WLE)
+    file(READ "${PROJECT_SOURCE_DIR}/${THEME_FILE}" THEME_HEX HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "\\\\x\\1" THEME_ESCAPED "${THEME_HEX}")
+    set(THEME_TEXT "THEME_TEXT_${PADISH_THEME_INDEX}")
+    string(APPEND PADISH_THEME_TEXTS "inline constexpr char ${THEME_TEXT}[] = \"${THEME_ESCAPED}\";\n")
+    string(APPEND PADISH_THEME_ENTRIES "    BuiltInTheme{ \"${THEME_NAME}\", ${THEME_TEXT} },\n")
+    math(EXPR PADISH_THEME_INDEX "${PADISH_THEME_INDEX} + 1")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/${THEME_FILE}")
+endforeach()
+configure_file(resources/builtInThemes.h.in "${PROJECT_BINARY_DIR}/generated/builtInThemes.h" @ONLY)
+target_include_directories(padishCore PRIVATE "${PROJECT_BINARY_DIR}/generated")
 
 #-----------------------------------------------------------------------------------------------------------------------
 # Application
@@ -83,6 +107,7 @@ add_executable(padish WIN32 MACOSX_BUNDLE
     src/clients/nativeTabArt.cpp
     src/clients/sessionKeeper.cpp
     src/clients/settingsWindow.cpp
+    src/clients/syntax.cpp
     src/clients/tabGhostFrame.cpp
     src/utils/app.cpp
     src/utils/colour.cpp
@@ -130,12 +155,15 @@ if(PADISH_BUILD_TESTS)
     add_executable(padishTests
         tests/main.cpp
         tests/engines/encoding.cpp
+        tests/engines/language.cpp
         tests/engines/lineEnding.cpp
         tests/engines/search.cpp
         tests/engines/textDiff.cpp
+        tests/engines/theme.cpp
         tests/managers/document.cpp
         tests/managers/session.cpp
         tests/managers/settings.cpp
+        tests/managers/theme.cpp
         tests/resource-access/file.cpp
     )
     target_link_libraries(padishTests PRIVATE padishCore doctest::doctest)

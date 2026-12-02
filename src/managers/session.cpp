@@ -18,6 +18,9 @@
 // Managers
 #include "managers/session.h"
 
+// Engines
+#include "engines/language.h"
+
 // Resource Access
 #include "resource-access/file.h"
 
@@ -41,6 +44,7 @@ constexpr const char* FIRST_VISIBLE_LINE_KEY = "firstVisibleLine";
 constexpr const char* ZOOM_KEY = "zoom";
 constexpr const char* USE_WORD_WRAP_KEY = "useWordWrap";
 constexpr const char* SHOW_LINE_NUMBERS_KEY = "showLineNumbers";
+constexpr const char* LANGUAGE_KEY = "language";
 constexpr const char* ENCODING_KEY = "encoding";
 constexpr const char* LINE_ENDING_KEY = "lineEnding";
 
@@ -140,6 +144,17 @@ LineEnding readLineEnding(const wxConfigBase& config, const wxString& key)
     return LineEnding::NONE;
 }
 
+wxString formatLanguage(Language language)
+{
+    const std::string_view key = LanguageEngine::toKey(language);
+    return wxString::FromUTF8(key.data(), key.size());
+}
+
+std::optional<Language> readLanguage(const wxConfigBase& config, const wxString& key)
+{
+    return LanguageEngine::fromKey(config.Read(key, wxEmptyString).utf8_string());
+}
+
 std::optional<bool> readOptionalBool(const wxConfigBase& config, const wxString& key)
 {
     if(!config.HasEntry(key))
@@ -218,6 +233,7 @@ SessionTabModel readTab(const wxConfigBase& config, const wxString& group)
     tab.zoom = static_cast<int>(config.ReadLong(group + "/" + ZOOM_KEY, 0));
     tab.overrides.useWordWrap = readOptionalBool(config, group + "/" + USE_WORD_WRAP_KEY);
     tab.overrides.showLineNumbers = readOptionalBool(config, group + "/" + SHOW_LINE_NUMBERS_KEY);
+    tab.language = readLanguage(config, group + "/" + LANGUAGE_KEY);
     tab.stamp = readFileStamp(config, group + "/" + FILE_STAMP_KEY);
 
     const wxString unsavedGroup = group + "/" + UNSAVED_GROUP;
@@ -285,6 +301,10 @@ void writeTab(wxConfigBase& config, const wxString& group, const SessionTabModel
     config.Write(group + "/" + ZOOM_KEY, tab.zoom);
     writeOptionalBool(config, group + "/" + USE_WORD_WRAP_KEY, tab.overrides.useWordWrap);
     writeOptionalBool(config, group + "/" + SHOW_LINE_NUMBERS_KEY, tab.overrides.showLineNumbers);
+    if(tab.language)
+    {
+        config.Write(group + "/" + LANGUAGE_KEY, formatLanguage(*tab.language));
+    }
     if(tab.stamp)
     {
         config.Write(group + "/" + FILE_STAMP_KEY, formatFileStamp(*tab.stamp));

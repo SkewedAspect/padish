@@ -63,6 +63,7 @@ SessionModel buildSession()
     saved.firstVisibleLine = 2;
     saved.zoom = -1;
     saved.overrides.useWordWrap = true;
+    saved.language = Language::PYTHON;
     saved.stamp = FileStamp{ 1764547200123456789, 12, 987654 };
 
     SessionTabModel untitled;
@@ -107,6 +108,7 @@ void checkSame(const SessionTabModel& actual, const SessionTabModel& expected)
     CHECK(actual.zoom == expected.zoom);
     CHECK(actual.overrides.useWordWrap == expected.overrides.useWordWrap);
     CHECK(actual.overrides.showLineNumbers == expected.overrides.showLineNumbers);
+    CHECK(actual.language == expected.language);
     REQUIRE(actual.stamp.has_value() == expected.stamp.has_value());
     if(actual.stamp)
     {
@@ -170,6 +172,20 @@ TEST_CASE("a saved session loads back the same with All Documents, with the unsa
     CHECK(readText(textFolder, 5) == "untitled text");
     CHECK(readText(textFolder, 8) == "edited text");
     CHECK_FALSE(wxFileName::FileExists(textFolder + "/3.txt"));
+}
+
+TEST_CASE("a tab whose language padish doesn't know loads without one")
+{
+    const TemporaryFolder folder;
+    SessionConfig session(folder.getRootPath());
+    CHECK(SessionManager::save(session.config, folder.getPath("session"), buildSession(), buildTexts()));
+    session.config.Write("/windows/1/tabs/1/language", "cobol");
+
+    const SessionModel loaded = SessionManager::load(session.config, RestoreSession::ALL_DOCUMENTS);
+    REQUIRE_FALSE(loaded.windows.empty());
+    REQUIRE_FALSE(loaded.windows[0].tabs.empty());
+    CHECK(loaded.windows[0].tabs[0].path == "/folder/saved.txt");
+    CHECK_FALSE(loaded.windows[0].tabs[0].language.has_value());
 }
 
 TEST_CASE("the other choices bring back only the tabs with unsaved changes")

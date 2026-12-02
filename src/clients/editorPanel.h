@@ -19,8 +19,10 @@
 #include "models/document.h"
 #include "models/editorSettings.h"
 #include "models/find.h"
+#include "models/language.h"
 #include "models/session.h"
 #include "models/settings.h"
+#include "models/theme.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -33,7 +35,8 @@ class EditorPanel : public wxPanel
 {
 public:
     // A tab restored from the session keeps its ID, and a new one takes the next.
-    EditorPanel(wxWindow* parent, const SettingsModel& settings, std::optional<int> tabID = std::nullopt);
+    EditorPanel(wxWindow* parent, const SettingsModel& settings, ThemeModel theme,
+                std::optional<int> tabID = std::nullopt);
 
     // New tabs take IDs above this one. A tab's ID names its text file in the session.
     static void startTabIDsAbove(int tabID);
@@ -94,6 +97,12 @@ public:
 
     wxString formatEncoding() const;
 
+    // The language chosen from View > Language, or else the one detected from the file.
+    Language getLanguage() const;
+
+    // The tab keeps the chosen language until it closes, through Save As and in the session.
+    void setLanguage(Language language);
+
     // What this tab sets for itself from the menus, over the defaults in the settings.
     const EditorOverridesModel& getOverrides() const;
     void setOverrides(const EditorOverridesModel& overrides, const SettingsModel& settings);
@@ -101,18 +110,25 @@ public:
     // The one place a tab's settings reach Scintilla. It changes only what differs: each of Scintilla's style setters
     // wraps the whole document again.
     void applySettings(const SettingsModel& settings);
-    void applyColours();
+    void applyTheme(const ThemeModel& theme);
 
 private:
     int _tabID;
     wxStyledTextCtrl* _editor = nullptr;
     DocumentModel _document;
     EditorOverridesModel _overrides;
+    ThemeModel _theme;
+    std::optional<Language> _chosenLanguage;
+
+    // The language Scintilla's lexer is set for. Empty until the first is set.
+    std::optional<Language> _styledLanguage;
 
     // Since the document was loaded, a conversion or a reload has replaced line endings, so undo and redo can bring
     // others back.
     bool _hasReplacedLineEndings = false;
 
+    void _updateLanguage();
+    void _applyTheme();
     TextChange _replaceChangedText(std::string_view text);
     void _detectLineEnding();
     bool _saveTo(const wxString& path);

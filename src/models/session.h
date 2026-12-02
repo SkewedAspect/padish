@@ -13,6 +13,7 @@
 // Models
 #include "models/document.h"
 #include "models/editorSettings.h"
+#include "models/language.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -40,6 +41,9 @@ struct SessionTabModel
 
     int zoom = 0;
     EditorOverridesModel overrides;
+
+    // Chosen from View > Language. Empty when the tab uses the language detected from its file.
+    std::optional<Language> language;
     std::optional<UnsavedDocumentModel> unsaved;
 
     // The file as the tab last saw it. A tab with unsaved changes takes it back, so a change made while padish was

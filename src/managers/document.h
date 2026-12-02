@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <wx/string.h>
 
 // Models
@@ -85,6 +86,10 @@ TextChange findChange(std::string_view before, std::string_view after);
 
 // As LineEndingEngine describes.
 LineEnding detectLineEnding(std::string_view text);
+
+// As LanguageEngine describes, from the file name in path, which is empty for a document that hasn't been saved.
+Language detectLanguage(const wxString& path, std::string_view text);
+std::vector<Language> listLanguages();
 }
 
 //----------------------------------------------------------------------------------------------------------------------

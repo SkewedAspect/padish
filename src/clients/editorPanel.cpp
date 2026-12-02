@@ -14,20 +14,18 @@
 #include <wx/log.h>
 #include <wx/msgdlg.h>
 #include <wx/pen.h>
-#include <wx/settings.h>
 #include <wx/sizer.h>
-#include <wx/textctrl.h>
 #include <wx/toplevel.h>
 
 // Clients
 #include "clients/editorFrame.h"
 #include "clients/editorPanel.h"
+#include "clients/syntax.h"
 
 // Managers
 #include "managers/settings.h"
 
 // Utils
-#include "utils/colour.h"
 #include "utils/dialog.h"
 #include "utils/font.h"
 
@@ -35,14 +33,6 @@
 
 namespace
 {
-// Mixes the given share of the foreground into the background.
-wxColour blendColours(const wxColour& foreground, const wxColour& background, double share)
-{
-    return { wxColour::AlphaBlend(foreground.Red(), background.Red(), share),
-             wxColour::AlphaBlend(foreground.Green(), background.Green(), share),
-             wxColour::AlphaBlend(foreground.Blue(), background.Blue(), share) };
-}
-
 // A file with no line breaks, or with more than one kind, gets LF for new lines.
 int getEOLMode(LineEnding lineEnding)
 {
@@ -167,9 +157,10 @@ wxDEFINE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 // Construction
 //----------------------------------------------------------------------------------------------------------------------
 
-EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, std::optional<int> tabID)
+EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, ThemeModel theme, std::optional<int> tabID)
     : wxPanel(parent, wxID_ANY),
-      _tabID(tabID.value_or(nextTabID))
+      _tabID(tabID.value_or(nextTabID)),
+      _theme(std::move(theme))
 {
     startTabIDsAbove(_tabID);
 
@@ -193,6 +184,11 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, std::o
     _editor->SetScrollWidth(1);
     _editor->SetScrollWidthTracking(true);
 
+    // Scintilla styles the text in idle time, about 20 ms at a time, so a large file can be scrolled and edited while
+    // it's lexed. With wxSTC_IDLESTYLING_AFTERVISIBLE it styles everything below the visible text in one go, which
+    // takes two seconds for a 100 MB Python file.
+    _editor->SetIdleStyling(wxSTC_IDLESTYLING_ALL);
+
     // Scintilla has no top padding setting, so the panel provides it, painted in the editor's background colour.
     const int padding = FromDIP(6);
     _editor->SetMarginLeft(padding);
@@ -203,8 +199,8 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, std::o
 
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
 
-    // applySettings() sets the colours only along with a different font.
-    applyColours();
+    // applySettings() applies the theme only along with a different font.
+    _updateLanguage();
     applySettings(settings);
 
     // The part of the padding above the line number margin is painted in the margin's colour, so the margin runs to
@@ -316,6 +312,7 @@ void EditorPanel::showDocument(const DocumentLoadResult& loaded)
     _editor->GotoPos(0);
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
     _hasReplacedLineEndings = false;
+    _updateLanguage();
 }
 
 void EditorPanel::reloadDocument(const DocumentLoadResult& loaded)
@@ -331,6 +328,7 @@ void EditorPanel::reloadDocument(const DocumentLoadResult& loaded)
     _editor->SetSavePoint();
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
     _hasReplacedLineEndings = true;
+    _updateLanguage();
 
     // Scintilla moves a position inside the replaced text, or at its end, to the start of the replacement, which can be
     // far up a file another program rewrote. Elsewhere it gets them right, and the selection stays.
@@ -427,6 +425,7 @@ SessionTabModel EditorPanel::buildSessionTab() const
     tab.firstVisibleLine = static_cast<std::size_t>(_editor->DocLineFromVisible(_editor->GetFirstVisibleLine()));
     tab.zoom = _editor->GetZoom();
     tab.overrides = _overrides;
+    tab.language = _chosenLanguage;
     tab.stamp = _document.stamp;
     if(hasUnsavedText())
     {
@@ -448,7 +447,10 @@ void EditorPanel::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
         _editor->SetEOLMode(getEOLMode(_document.lineEnding));
         _replaceChangedText(*unsavedText);
         _hasReplacedLineEndings = true;
+        _document.language = DocumentManager::detectLanguage(_document.path, *unsavedText);
     }
+    _chosenLanguage = tab.language;
+    _updateLanguage();
 
     // Wrapping and zoom change how many lines fit above the first visible one, so they come first. Selecting scrolls
     // to the caret, so the scroll position comes last. Until Scintilla has wrapped the lines above, each is one line on
@@ -519,8 +521,13 @@ bool EditorPanel::_saveTo(const wxString& path)
 
     const bool isNewPath = path != _document.path;
     document.stamp = saved.stamp;
+    if(isNewPath)
+    {
+        document.language = DocumentManager::detectLanguage(path, getText());
+    }
     _document = std::move(document);
     _editor->SetSavePoint();
+    _updateLanguage();
 
     if(isNewPath)
     {
@@ -688,7 +695,7 @@ void EditorPanel::applySettings(const SettingsModel& settings)
         _editor->StyleSetFont(wxSTC_STYLE_DEFAULT, font);
 
         // Its StyleClearAll() copies the default style's font to the other styles.
-        applyColours();
+        _applyTheme();
     }
 
     const EditorSettingsModel resolved = SettingsManager::resolveEditorSettings(settings, _overrides);
@@ -700,38 +707,45 @@ void EditorPanel::applySettings(const SettingsModel& settings)
     _setLineNumberWidth(resolved.showLineNumbers ? _getLineNumberWidth() : 0);
 }
 
-void EditorPanel::applyColours()
+void EditorPanel::applyTheme(const ThemeModel& theme)
 {
-    // The colours wxStyledTextCtrl picks when it's created, for the current light or dark mode.
-    const wxVisualAttributes system = wxTextCtrl::GetClassDefaultAttributes();
-    const wxColour background = ColourUtil::toOpaqueRGB(system.colBg);
-    const wxColour text = ColourUtil::toOpaqueRGB(system.colFg, background);
-    _editor->StyleSetForeground(wxSTC_STYLE_DEFAULT, text);
-    _editor->StyleSetBackground(wxSTC_STYLE_DEFAULT, background);
+    _theme = theme;
+    _applyTheme();
+}
 
-    // Copies the default style, font included, to every other style.
-    _editor->StyleClearAll();
-
-    // macOS has no system colour for a margin beside text: its window background matches the text background. So the
-    // margin is the background with a little of the text colour mixed in. The numbers are the text colour at half
-    // strength, as macOS draws secondary text; wxWidgets has no system colour for that.
-    const wxColour gutter = blendColours(text, background, 0.06);
-    _editor->StyleSetBackground(wxSTC_STYLE_LINENUMBER, gutter);
-    _editor->StyleSetForeground(wxSTC_STYLE_LINENUMBER, blendColours(text, gutter, 0.5));
-
-    _editor->SetCaretForeground(text);
-
-    // Selected text keeps its colour, as in macOS's own text views. With a selection text colour, Scintilla also draws
-    // the text on each side of a selection edge separately, which moves the letters there slightly.
-    _editor->SetSelForeground(false, text);
-    _editor->SetSelBackground(true,
-                              ColourUtil::toOpaqueRGB(wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT), background));
+void EditorPanel::_applyTheme()
+{
+    SyntaxStyler::applyTheme(_editor, getLanguage(), _theme);
 
     // The panel paints the padding above the editor.
-    SetBackgroundColour(background);
+    SetBackgroundColour(_editor->StyleGetBackground(wxSTC_STYLE_DEFAULT));
     Refresh();
 
     _updateLineNumberWidth();
+}
+
+Language EditorPanel::getLanguage() const
+{
+    return _chosenLanguage.value_or(_document.language);
+}
+
+void EditorPanel::setLanguage(Language language)
+{
+    _chosenLanguage = language;
+    _updateLanguage();
+}
+
+// Setting a lexer styles the whole text again, so it only happens when the language changes.
+void EditorPanel::_updateLanguage()
+{
+    const Language language = getLanguage();
+    if(language == _styledLanguage)
+    {
+        return;
+    }
+    _styledLanguage = language;
+    SyntaxStyler::setLanguage(_editor, language);
+    _applyTheme();
 }
 
 // Room for the last line's number, and at least three digits so the margin doesn't grow while a short file is typed.

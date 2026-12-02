@@ -97,6 +97,26 @@ TEST_CASE("load reports a file that can't be read")
     CHECK(loaded.text.empty());
 }
 
+TEST_CASE("load detects the language from the file's name, or a shebang in its decoded text")
+{
+    const TemporaryFolder folder;
+    const wxString python = folder.getPath(wxString::FromUTF8("caf\xC3\xA9.py"));
+    createFile(python, "print()\n");
+    CHECK(DocumentManager::load(python).document.language == Language::PYTHON);
+
+    const wxString script = folder.getPath("build");
+    createFile(script, "\xFF\xFE" "#\0!\0/\0b\0i\0n\0/\0s\0h\0\n\0"s);
+    CHECK(DocumentManager::load(script).document.language == Language::SHELL);
+}
+
+TEST_CASE("detectLanguage reads the file name from a path, and a shebang without one")
+{
+    CHECK(DocumentManager::detectLanguage("/projects/padish/CMakeLists.txt", "") == Language::CMAKE);
+    CHECK(DocumentManager::detectLanguage("/projects/padish/main.rb", "#!/bin/sh\n") == Language::RUBY);
+    CHECK(DocumentManager::detectLanguage("", "#!/usr/bin/env ruby\n") == Language::RUBY);
+    CHECK(DocumentManager::detectLanguage("", "") == Language::PLAIN_TEXT);
+}
+
 TEST_CASE("save reports a character the document's encoding can't hold and writes nothing")
 {
     const TemporaryFolder folder;
