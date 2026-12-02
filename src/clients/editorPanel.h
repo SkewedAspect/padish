@@ -35,6 +35,10 @@ wxDECLARE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 // which may have changed the tab's language.
 wxDECLARE_EVENT(EVT_LANGUAGE_DETECTED, wxCommandEvent);
 
+// Sent up to the window each time the tab applies its editor settings, resolved again after a change to the defaults,
+// its language, its modeline or its own choices.
+wxDECLARE_EVENT(EVT_EDITOR_SETTINGS_APPLIED, wxCommandEvent);
+
 // One document in a tab: the text, its file, and saving it. The editor's events propagate up to the window, which
 // keeps the title, tab labels and status bar up to date from them.
 class EditorPanel : public EditorView

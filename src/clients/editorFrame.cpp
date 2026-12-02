@@ -48,6 +48,7 @@ namespace
 enum StatusField
 {
     POSITION_FIELD,
+    INDENTATION_FIELD,
     ENCODING_FIELD,
     LINE_ENDING_FIELD,
     LANGUAGE_FIELD,
@@ -119,6 +120,35 @@ wxString formatLineEnding(LineEnding lineEnding)
             break;
     }
     return "LF";
+}
+
+// What the Tab key inserts and the width that matters for it, then the other width when a modeline sets the two apart,
+// as vim's ts=8 sw=4 does.
+wxString formatIndentation(const EditorSettingsModel& settings)
+{
+    if(settings.indentUsingSpaces)
+    {
+        wxString text = wxString::Format("Spaces: %d", settings.indentWidth);
+        if(settings.tabWidth != settings.indentWidth)
+        {
+            text += wxString::Format(", Tab Width: %d", settings.tabWidth);
+        }
+        return text;
+    }
+
+    wxString text = wxString::Format("Tabs: %d", settings.tabWidth);
+    if(settings.indentWidth != settings.tabWidth)
+    {
+        text += wxString::Format(", Indent: %d", settings.indentWidth);
+    }
+    return text;
+}
+
+// The tab's name as its label and the window's title show it, after a bullet while it has unsaved changes.
+wxString formatTabName(const EditorPanel& panel)
+{
+    const wxString name = panel.getDisplayName();
+    return panel.getEditor()->GetModify() ? L"• " + name : name;
 }
 
 // PCRE2 describes a problem in lowercase, without a full stop.
@@ -342,6 +372,7 @@ void EditorFrame::_buildWindow()
          });
     Bind(EVT_DOCUMENT_SAVED_AS, [](wxCommandEvent& event) { _addRecentFile(event.GetString()); });
     Bind(EVT_LANGUAGE_DETECTED, [this](wxCommandEvent&) { _updateDocumentStatus(); });
+    Bind(EVT_EDITOR_SETTINGS_APPLIED, [this](wxCommandEvent&) { _updateDocumentStatus(); });
 
     // Sent once for each undo and redo, after the tab has looked at its line endings again.
     Bind(wxEVT_STC_MODIFIED,
@@ -872,8 +903,13 @@ wxMenu* EditorFrame::_buildLanguageMenu()
 void EditorFrame::_buildStatusBar(const SettingsModel& settings)
 {
     CreateStatusBar(STATUS_FIELD_COUNT);
-    const std::array<int, STATUS_FIELD_COUNT> widths = { -1, FromDIP(140), FromDIP(80), FromDIP(110) };
+    const std::array<int, STATUS_FIELD_COUNT> widths = { -1, FromDIP(170), FromDIP(140), FromDIP(80), FromDIP(110) };
     SetStatusWidths(STATUS_FIELD_COUNT, widths.data());
+
+    // wxWidgets writes a highlighted menu item's help text over the first field and puts the field back when the menu
+    // closes. On macOS a shortcut highlights its menu and never closes it, so the caret position would stay blank until
+    // the caret moved. padish's menu items have no help text to show.
+    SetStatusBarPane(-1);
     _updateStatusBar(settings);
 }
 
@@ -1593,7 +1629,9 @@ void EditorFrame::_updateTitle()
     {
         return;
     }
-    SetTitle(panel->getDisplayName());
+    // The bullet shows unsaved changes when the tab bar is hidden, and on Windows and Linux, which have no counterpart
+    // to the Mac's dot in the close button.
+    SetTitle(formatTabName(*panel));
     SetRepresentedFilename(panel->getDocument().path);
     OSXSetModified(panel->getEditor()->GetModify());
 }
@@ -1606,8 +1644,7 @@ void EditorFrame::_updateTabLabel(EditorPanel* panel)
         return;
     }
     const auto page = static_cast<size_t>(index);
-    const wxString name = panel->getDisplayName();
-    _notebook->SetPageText(page, panel->getEditor()->GetModify() ? L"• " + name : name);
+    _notebook->SetPageText(page, formatTabName(*panel));
     _notebook->SetPageToolTip(page, panel->getDocument().path);
 }
 
@@ -1632,6 +1669,7 @@ void EditorFrame::_updateDocumentStatus()
     {
         return;
     }
+    SetStatusText(formatIndentation(panel->getEditorSettings()), INDENTATION_FIELD);
     SetStatusText(panel->formatEncoding(), ENCODING_FIELD);
     SetStatusText(formatLineEnding(panel->getDocument().lineEnding), LINE_ENDING_FIELD);
     SetStatusText(SyntaxStyler::getDisplayName(panel->getLanguage()), LANGUAGE_FIELD);

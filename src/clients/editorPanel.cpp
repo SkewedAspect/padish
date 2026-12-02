@@ -153,6 +153,8 @@ int nextTabID = 1;
 wxDEFINE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 wxDEFINE_EVENT(EVT_LANGUAGE_DETECTED, wxCommandEvent);
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+wxDEFINE_EVENT(EVT_EDITOR_SETTINGS_APPLIED, wxCommandEvent);
 
 //----------------------------------------------------------------------------------------------------------------------
 // Construction
@@ -665,6 +667,10 @@ EditorSettingsModel EditorPanel::getEditorSettings() const
 void EditorPanel::_updateEditorSettings()
 {
     applyEditorSettings(getEditorSettings());
+
+    wxCommandEvent event(EVT_EDITOR_SETTINGS_APPLIED);
+    event.SetEventObject(this);
+    ProcessWindowEvent(event);
 }
 
 Language EditorPanel::getLanguage() const

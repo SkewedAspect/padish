@@ -21,6 +21,10 @@ set(wxUSE_LIBJPEG OFF CACHE STRING "")
 set(wxUSE_LIBTIFF OFF CACHE STRING "")
 set(wxUSE_LIBWEBP OFF CACHE STRING "")
 
+# Private fonts are on by default everywhere but GTK. padish needs them on Linux too, to load the Hack it ships beside
+# the executable. Without fontconfig's and PangoFT2's development files, wxWidgets turns them off with a warning.
+set(wxUSE_PRIVATE_FONTS ON CACHE BOOL "")
+
 set(wxUSE_HTML OFF CACHE BOOL "")
 set(wxUSE_WXHTML_HELP OFF CACHE BOOL "")
 set(wxUSE_MEDIACTRL OFF CACHE BOOL "")

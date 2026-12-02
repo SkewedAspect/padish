@@ -58,6 +58,10 @@ it:
    change only the current tab. Format > Use Default Settings clears them all, so the tab follows the levels before
    it again. Zoom, line endings and the tab's language stay.
 
+The status bar shows what the current tab ends up with: `Tabs: 4` when Tab inserts tab characters four columns wide,
+`Spaces: 4` when it inserts four spaces. When a modeline gives the indent and the tab width different values, the
+other one follows, as in `Tabs: 8, Indent: 4`.
+
 padish reads a modeline as you type or undo it, and when it opens or reloads a file or saves it under a new name. It
 never saves a modeline in your settings. A modeline more than 4 KB into its line is read when the file opens, but not
 as you type.
