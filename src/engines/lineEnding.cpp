@@ -9,7 +9,7 @@
 
 //----------------------------------------------------------------------------------------------------------------------
 
-LineEnding LineEndingEngine::detect(const std::string& text)
+LineEnding LineEndingEngine::detect(std::string_view text)
 {
     bool hasLF = false;
     bool hasCRLF = false;

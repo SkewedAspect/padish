@@ -57,6 +57,9 @@ public:
     // are when the change is elsewhere. When it covers them, they stay on the same line numbers.
     void reloadDocument(const DocumentLoadResult& loaded);
 
+    // Converts every line break to LF, CRLF or CR as one undo step, and new lines get the same.
+    void convertLineEndings(LineEnding lineEnding);
+
     // The file as the user has now seen it, after another program changed or removed it.
     void setStamp(const std::optional<FileStamp>& stamp);
 
@@ -106,7 +109,12 @@ private:
     DocumentModel _document;
     EditorOverridesModel _overrides;
 
+    // Since the document was loaded, a conversion or a reload has replaced line endings, so undo and redo can bring
+    // others back.
+    bool _hasReplacedLineEndings = false;
+
     TextChange _replaceChangedText(std::string_view text);
+    void _detectLineEnding();
     bool _saveTo(const wxString& path);
     void _select(std::size_t start, std::size_t end);
     bool _confirmSaveAsUTF8(const UnencodableCharacter& unencodable);

@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include <string>
+#include <string_view>
 
 // Models
 #include "models/document.h"
@@ -14,7 +14,7 @@
 namespace LineEndingEngine
 {
 // Takes UTF-8 text, not file bytes: in UTF-16 a line break is two bytes.
-LineEnding detect(const std::string& text);
+LineEnding detect(std::string_view text);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

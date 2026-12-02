@@ -64,12 +64,29 @@ enum MenuCommand
     NEXT_TAB,
     PREVIOUS_TAB,
     CLEAR_RECENT_FILES,
+    LINE_ENDING_LF,
+    LINE_ENDING_CRLF,
+    LINE_ENDING_CR,
 
     // Open Recent's files take the IDs from here up to RECENT_FILE_LAST, so this stays the last command.
     RECENT_FILE,
 };
 
 constexpr int RECENT_FILE_LAST = RECENT_FILE + static_cast<int>(SettingsManager::MAX_RECENT_FILES) - 1;
+
+// Format > Line Endings' items, with the line ending each converts to and Scintilla's mode for giving it to new lines.
+struct LineEndingCommand
+{
+    int command;
+    LineEnding lineEnding;
+    int eolMode;
+};
+
+constexpr std::array LINE_ENDING_COMMANDS = {
+    LineEndingCommand{ LINE_ENDING_LF, LineEnding::LF, wxSTC_EOL_LF },
+    LineEndingCommand{ LINE_ENDING_CRLF, LineEnding::CRLF, wxSTC_EOL_CRLF },
+    LineEndingCommand{ LINE_ENDING_CR, LineEnding::CR, wxSTC_EOL_CR },
+};
 
 wxString formatLineEnding(LineEnding lineEnding)
 {
@@ -307,6 +324,14 @@ void EditorFrame::_buildWindow()
              }
          });
     Bind(EVT_DOCUMENT_SAVED_AS, [](wxCommandEvent& event) { _addRecentFile(event.GetString()); });
+
+    // Sent once for each undo and redo, after the tab has looked at its line endings again.
+    Bind(wxEVT_STC_MODIFIED,
+         [this](wxStyledTextEvent& event)
+         {
+             _updateDocumentStatus();
+             event.Skip();
+         });
 }
 
 void EditorFrame::_buildNotebook()
@@ -407,6 +432,11 @@ void EditorFrame::_buildMenuBar()
     auto* formatMenu = new wxMenu();
     formatMenu->Append(wxID_SELECT_FONT, "&Font...");
     formatMenu->AppendCheckItem(WORD_WRAP, "&Word Wrap");
+    auto* lineEndingMenu = new wxMenu();
+    lineEndingMenu->AppendRadioItem(LINE_ENDING_LF, "&LF (macOS, Linux)");
+    lineEndingMenu->AppendRadioItem(LINE_ENDING_CRLF, "&CRLF (Windows)");
+    lineEndingMenu->AppendRadioItem(LINE_ENDING_CR, "C&R (classic Mac OS)");
+    formatMenu->AppendSubMenu(lineEndingMenu, "&Line Endings");
 
     auto* viewMenu = new wxMenu();
     viewMenu->Append(wxID_ZOOM_IN, "Zoom &In\tCtrl+=");
@@ -602,6 +632,29 @@ void EditorFrame::_buildMenuBar()
             panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
         },
         WORD_WRAP);
+
+    // The checked item is the ending new lines get. Choosing one converts every line, even when it's already checked,
+    // which is how a file with mixed endings gets one kind.
+    for(const LineEndingCommand& item : LINE_ENDING_COMMANDS)
+    {
+        Bind(
+            wxEVT_UPDATE_UI,
+            [this, item](wxUpdateUIEvent& event)
+            {
+                const EditorPanel* panel = _getActivePanel();
+                event.Check(panel != nullptr && panel->getEditor()->GetEOLMode() == item.eolMode);
+                event.Enable(_findWindowInFront() == nullptr);
+            },
+            item.command);
+        Bind(
+            wxEVT_MENU,
+            [this, item](wxCommandEvent&)
+            {
+                _getActivePanel()->convertLineEndings(item.lineEnding);
+                _updateDocumentStatus();
+            },
+            item.command);
+    }
 
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->ZoomIn(); }, wxID_ZOOM_IN);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->ZoomOut(); }, wxID_ZOOM_OUT);

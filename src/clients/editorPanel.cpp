@@ -181,9 +181,9 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, std::o
     _editor->SetDropTarget(std::make_unique<EditorDropTarget>(_editor).release());
 
     // wxWidgets copies the text of every change into the event it sends, at four bytes per character, which doubles
-    // the memory a large file takes to load. padish follows the save point and the caret instead, whose events don't
-    // need it.
-    _editor->SetModEventMask(0);
+    // the memory a large file takes to load. padish follows the save point and the caret instead, and asks only for
+    // the last step of each undo and redo, which can bring back other line endings.
+    _editor->SetModEventMask(wxSTC_LASTSTEPINUNDOREDO);
 
     // Scintilla starts with a 16-pixel margin for markers such as bookmarks, which padish doesn't use.
     _editor->SetMarginWidth(1, 0);
@@ -229,6 +229,18 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, std::o
                   [this](wxStyledTextEvent& event)
                   {
                       _updateLineNumberWidth();
+                      event.Skip();
+                  });
+
+    // Only converting line endings and reloading replace them throughout, so other documents skip reading their whole
+    // text after each undo. The window updates the status bar from the same event.
+    _editor->Bind(wxEVT_STC_MODIFIED,
+                  [this](wxStyledTextEvent& event)
+                  {
+                      if(_hasReplacedLineEndings)
+                      {
+                          _detectLineEnding();
+                      }
                       event.Skip();
                   });
 
@@ -303,6 +315,7 @@ void EditorPanel::showDocument(const DocumentLoadResult& loaded)
     _editor->SetSavePoint();
     _editor->GotoPos(0);
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
+    _hasReplacedLineEndings = false;
 }
 
 void EditorPanel::reloadDocument(const DocumentLoadResult& loaded)
@@ -317,6 +330,7 @@ void EditorPanel::reloadDocument(const DocumentLoadResult& loaded)
     const TextChange change = _replaceChangedText(loaded.text);
     _editor->SetSavePoint();
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
+    _hasReplacedLineEndings = true;
 
     // Scintilla moves a position inside the replaced text, or at its end, to the start of the replacement, which can be
     // far up a file another program rewrote. Elsewhere it gets them right, and the selection stays.
@@ -348,6 +362,27 @@ TextChange EditorPanel::_replaceChangedText(std::string_view text)
     _editor->SetTargetRange(static_cast<int>(change.start), static_cast<int>(change.beforeEnd));
     _editor->ReplaceTargetRaw(inserted.data(), static_cast<int>(inserted.size()));
     return change;
+}
+
+void EditorPanel::convertLineEndings(LineEnding lineEnding)
+{
+    const int eolMode = getEOLMode(lineEnding);
+    _editor->ConvertEOLs(eolMode);
+    _editor->SetEOLMode(eolMode);
+    _document.lineEnding = lineEnding;
+    _hasReplacedLineEndings = true;
+}
+
+// A text without line breaks keeps the ending new lines get.
+void EditorPanel::_detectLineEnding()
+{
+    const LineEnding lineEnding = DocumentManager::detectLineEnding(getText());
+    if(lineEnding == LineEnding::NONE)
+    {
+        return;
+    }
+    _document.lineEnding = lineEnding;
+    _editor->SetEOLMode(getEOLMode(lineEnding));
 }
 
 void EditorPanel::setStamp(const std::optional<FileStamp>& stamp)
@@ -412,6 +447,7 @@ void EditorPanel::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
         _document.lineEnding = tab.unsaved->lineEnding;
         _editor->SetEOLMode(getEOLMode(_document.lineEnding));
         _replaceChangedText(*unsavedText);
+        _hasReplacedLineEndings = true;
     }
 
     // Wrapping and zoom change how many lines fit above the first visible one, so they come first. Selecting scrolls

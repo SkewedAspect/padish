@@ -142,4 +142,9 @@ TextChange DocumentManager::findChange(std::string_view before, std::string_view
     return TextDiffEngine::findChange(before, after);
 }
 
+LineEnding DocumentManager::detectLineEnding(std::string_view text)
+{
+    return LineEndingEngine::detect(text);
+}
+
 //----------------------------------------------------------------------------------------------------------------------

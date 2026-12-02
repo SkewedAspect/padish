@@ -82,6 +82,9 @@ ReplaceResult listReplacements(std::string_view text, const FindOptions& options
 
 // As TextDiffEngine describes.
 TextChange findChange(std::string_view before, std::string_view after);
+
+// As LineEndingEngine describes.
+LineEnding detectLineEnding(std::string_view text);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
