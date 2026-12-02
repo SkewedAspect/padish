@@ -29,6 +29,9 @@ struct EditorSettingsModel
     bool showLineNumbers = false;
     int tabWidth = 4;
     bool indentUsingSpaces = false;
+
+    // Columns an indent takes: the tab width, unless a modeline sets it.
+    int indentWidth = 4;
 };
 
 //----------------------------------------------------------------------------------------------------------------------

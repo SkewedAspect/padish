@@ -143,4 +143,53 @@ TEST_CASE("every language's key reads back as the same language")
     CHECK_FALSE(LanguageEngine::fromKey("").has_value());
 }
 
+TEST_CASE("fromModelineName reads vim's filetypes and Emacs's mode names")
+{
+    struct NameCase
+    {
+        const char* name;
+        Language language;
+    };
+
+    for(const NameCase& nameCase : {
+            NameCase{ "text", Language::PLAIN_TEXT },   NameCase{ "fundamental", Language::PLAIN_TEXT },
+            NameCase{ "dosbatch", Language::BATCH },    NameCase{ "cpp", Language::CPP },
+            NameCase{ "c++", Language::CPP },           NameCase{ "C++", Language::CPP },
+            NameCase{ "cs", Language::CSHARP },         NameCase{ "csharp", Language::CSHARP },
+            NameCase{ "dosini", Language::INI },        NameCase{ "conf", Language::INI },
+            NameCase{ "js", Language::JAVASCRIPT },     NameCase{ "make", Language::MAKEFILE },
+            NameCase{ "makefile", Language::MAKEFILE }, NameCase{ "ps1", Language::POWERSHELL },
+            NameCase{ "sh", Language::SHELL },          NameCase{ "shell-script", Language::SHELL },
+            NameCase{ "nxml", Language::XML },          NameCase{ "python", Language::PYTHON },
+            NameCase{ "Python", Language::PYTHON },
+        })
+    {
+        INFO(nameCase.name);
+        CHECK(LanguageEngine::fromModelineName(nameCase.name) == nameCase.language);
+    }
+}
+
+TEST_CASE("fromModelineName reads every language's key")
+{
+    for(const Language language : LanguageEngine::listLanguages())
+    {
+        INFO(LanguageEngine::toKey(language));
+        CHECK(LanguageEngine::fromModelineName(LanguageEngine::toKey(language)) == language);
+    }
+}
+
+TEST_CASE("fromModelineName takes vim's first dotted filetype and drops Emacs's -ts")
+{
+    CHECK(LanguageEngine::fromModelineName("cpp.doxygen") == Language::CPP);
+    CHECK(LanguageEngine::fromModelineName("python-ts") == Language::PYTHON);
+    CHECK(LanguageEngine::fromModelineName("c++-ts") == Language::CPP);
+}
+
+TEST_CASE("fromModelineName gives nothing for a name it doesn't know")
+{
+    CHECK_FALSE(LanguageEngine::fromModelineName("cobol").has_value());
+    CHECK_FALSE(LanguageEngine::fromModelineName("").has_value());
+    CHECK_FALSE(LanguageEngine::fromModelineName("off").has_value());
+}
+
 //----------------------------------------------------------------------------------------------------------------------

@@ -196,11 +196,11 @@ TEST_CASE("resolveEditorSettings uses the overrides of the tab's language and no
     settings.languageOverrides[Language::PYTHON].tabWidth = 2;
 
     EditorOverridesModel tab;
-    CHECK(SettingsManager::resolveEditorSettings(settings, Language::PYTHON, tab).tabWidth == 2);
-    CHECK(SettingsManager::resolveEditorSettings(settings, Language::RUBY, tab).tabWidth == 4);
+    CHECK(SettingsManager::resolveEditorSettings(settings, Language::PYTHON, {}, tab).tabWidth == 2);
+    CHECK(SettingsManager::resolveEditorSettings(settings, Language::RUBY, {}, tab).tabWidth == 4);
 
     tab.tabWidth = 8;
-    CHECK(SettingsManager::resolveEditorSettings(settings, Language::PYTHON, tab).tabWidth == 8);
+    CHECK(SettingsManager::resolveEditorSettings(settings, Language::PYTHON, {}, tab).tabWidth == 8);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

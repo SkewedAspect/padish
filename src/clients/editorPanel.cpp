@@ -448,7 +448,7 @@ void EditorPanel::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
         _editor->SetEOLMode(getEOLMode(_document.lineEnding));
         _replaceChangedText(*unsavedText);
         _hasReplacedLineEndings = true;
-        _document.language = DocumentManager::detectLanguage(_document.path, *unsavedText);
+        DocumentManager::detectLanguage(_document, *unsavedText);
     }
     _chosenLanguage = tab.language;
     _updateLanguage();
@@ -524,7 +524,7 @@ bool EditorPanel::_saveTo(const wxString& path)
     document.stamp = saved.stamp;
     if(isNewPath)
     {
-        document.language = DocumentManager::detectLanguage(path, getText());
+        DocumentManager::detectLanguage(document, getText());
     }
     _document = std::move(document);
     _editor->SetSavePoint();
@@ -705,7 +705,8 @@ void EditorPanel::applySettings(const SettingsModel& settings)
 
 void EditorPanel::_applyEditorSettings()
 {
-    const EditorSettingsModel resolved = SettingsManager::resolveEditorSettings(_settings, getLanguage(), _overrides);
+    const EditorSettingsModel resolved =
+        SettingsManager::resolveEditorSettings(_settings, getLanguage(), _document.modeline, _overrides);
     const int wrapMode = resolved.useWordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE;
     if(wrapMode != _editor->GetWrapMode())
     {
@@ -713,10 +714,13 @@ void EditorPanel::_applyEditorSettings()
     }
     _setLineNumberWidth(resolved.showLineNumbers ? _getLineNumberWidth() : 0);
 
-    // Scintilla's indent size stays 0, which follows the tab width.
     if(resolved.tabWidth != _editor->GetTabWidth())
     {
         _editor->SetTabWidth(resolved.tabWidth);
+    }
+    if(resolved.indentWidth != _editor->GetIndent())
+    {
+        _editor->SetIndent(resolved.indentWidth);
     }
     if(resolved.indentUsingSpaces == _editor->GetUseTabs())
     {
@@ -757,18 +761,17 @@ void EditorPanel::setLanguage(Language language)
     _updateLanguage();
 }
 
-// Setting a lexer styles the whole text again, so it only happens when the language changes, along with the settings
-// the language has of its own.
+// Setting a lexer styles the whole text again, so it only happens when the language changes. The settings follow the
+// language and the modeline, which can change without it.
 void EditorPanel::_updateLanguage()
 {
     const Language language = getLanguage();
-    if(language == _styledLanguage)
+    if(language != _styledLanguage)
     {
-        return;
+        _styledLanguage = language;
+        SyntaxStyler::setLanguage(_editor, language);
+        _applyTheme();
     }
-    _styledLanguage = language;
-    SyntaxStyler::setLanguage(_editor, language);
-    _applyTheme();
     _applyEditorSettings();
 }
 

@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <doctest/doctest.h>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <utility>
 #include <vector>
@@ -40,6 +41,14 @@ void setOldModifiedTime(const wxString& path)
 DocumentModel takeStamp(DocumentModel document, const DiskCheckResult& checked)
 {
     document.stamp = checked.stamp;
+    return document;
+}
+
+DocumentModel detectLanguage(const wxString& path, std::string_view text)
+{
+    DocumentModel document;
+    document.path = path;
+    DocumentManager::detectLanguage(document, text);
     return document;
 }
 }
@@ -111,10 +120,34 @@ TEST_CASE("load detects the language from the file's name, or a shebang in its d
 
 TEST_CASE("detectLanguage reads the file name from a path, and a shebang without one")
 {
-    CHECK(DocumentManager::detectLanguage("/projects/padish/CMakeLists.txt", "") == Language::CMAKE);
-    CHECK(DocumentManager::detectLanguage("/projects/padish/main.rb", "#!/bin/sh\n") == Language::RUBY);
-    CHECK(DocumentManager::detectLanguage("", "#!/usr/bin/env ruby\n") == Language::RUBY);
-    CHECK(DocumentManager::detectLanguage("", "") == Language::PLAIN_TEXT);
+    CHECK(detectLanguage("/projects/padish/CMakeLists.txt", "").language == Language::CMAKE);
+    CHECK(detectLanguage("/projects/padish/main.rb", "#!/bin/sh\n").language == Language::RUBY);
+    CHECK(detectLanguage("", "#!/usr/bin/env ruby\n").language == Language::RUBY);
+    CHECK(detectLanguage("", "").language == Language::PLAIN_TEXT);
+}
+
+TEST_CASE("detectLanguage takes a modeline's language over the file name, unless it doesn't know the name")
+{
+    CHECK(detectLanguage("/projects/main.py", "# vim: ft=ruby\n").language == Language::RUBY);
+    CHECK(detectLanguage("/projects/notes.txt", "-*- mode: python -*-\n").language == Language::PYTHON);
+
+    const DocumentModel unknown = detectLanguage("/projects/main.py", "# vim: ft=cobol ts=2\n");
+    CHECK(unknown.language == Language::PYTHON);
+    CHECK(unknown.modeline.languageName == "cobol");
+    CHECK(unknown.modeline.overrides.tabWidth == 2);
+}
+
+TEST_CASE("load reads the file's modeline")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("notes.txt");
+    createFile(path, "# -*- mode: ruby; tab-width: 2 -*-\nputs 1\n# vim: sw=4 et\n");
+
+    const DocumentModel document = DocumentManager::load(path).document;
+    CHECK(document.language == Language::RUBY);
+    CHECK(document.modeline.overrides.tabWidth == 2);
+    CHECK(document.modeline.overrides.indentUsingSpaces == true);
+    CHECK(document.modeline.indentWidth == 4);
 }
 
 TEST_CASE("save reports a character the document's encoding can't hold and writes nothing")

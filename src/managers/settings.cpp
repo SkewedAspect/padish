@@ -166,12 +166,13 @@ bool SettingsManager::save(wxConfigBase& config, const SettingsModel& settings)
 }
 
 EditorSettingsModel SettingsManager::resolveEditorSettings(const SettingsModel& settings, Language language,
+                                                           const ModelineModel& modeline,
                                                            const EditorOverridesModel& overrides)
 {
     const auto found = settings.languageOverrides.find(language);
     const EditorOverridesModel languageOverrides =
         found != settings.languageOverrides.end() ? found->second : EditorOverridesModel{};
-    return EditorSettingsEngine::resolve(settings, languageOverrides, overrides);
+    return EditorSettingsEngine::resolve(settings, languageOverrides, modeline, overrides);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

@@ -11,6 +11,7 @@
 
 // Models
 #include "models/language.h"
+#include "models/modeline.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -55,7 +56,10 @@ struct DocumentModel
     // As detected when the file was opened.
     LineEnding lineEnding = LineEnding::NONE;
 
-    // Detected from the file's name and first line when it was opened, reloaded or saved under a new name.
+    // Read from the text when the file was opened, reloaded or saved under a new name.
+    ModelineModel modeline;
+
+    // The modeline's, or else detected from the file's name and first line, at the same times as the modeline.
     Language language = Language::PLAIN_TEXT;
 
     // The file as padish last read, wrote or checked it. Empty when it was missing then, and for a document without a

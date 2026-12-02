@@ -24,6 +24,9 @@ std::vector<Language> listLanguages();
 // The name the session and settings files store a language by.
 std::string_view toKey(Language language);
 std::optional<Language> fromKey(std::string_view key);
+
+// A vim filetype or an Emacs mode name, in any case. Empty for a language padish doesn't highlight.
+std::optional<Language> fromModelineName(std::string_view name);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

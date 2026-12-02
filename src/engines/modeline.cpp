@@ -1,0 +1,499 @@
+//----------------------------------------------------------------------------------------------------------------------
+// Modeline Engine
+//----------------------------------------------------------------------------------------------------------------------
+
+#include <cstddef>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <vector>
+
+// Engines
+#include "engines/modeline.h"
+
+//----------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+constexpr std::size_t CHECKED_LINES = 5;
+constexpr int MIN_WIDTH = 1;
+constexpr int MAX_WIDTH = 32;
+
+// Versioned modelines, such as "vim700:", are read as Vim 9.1 reads them. Vim writes its version as 100 times the
+// major version plus the minor.
+constexpr long VIM_VERSION = 901;
+
+// vim_isspace() in vim: space, and tab to carriage return.
+bool isVimSpace(char character)
+{
+    return character == ' ' || (character >= '\t' && character <= '\r');
+}
+
+bool startsWith(std::string_view text, std::string_view prefix)
+{
+    return text.substr(0, prefix.size()) == prefix;
+}
+
+std::string_view trim(std::string_view text)
+{
+    while(!text.empty() && (text.front() == ' ' || text.front() == '\t'))
+    {
+        text.remove_prefix(1);
+    }
+    while(!text.empty() && (text.back() == ' ' || text.back() == '\t'))
+    {
+        text.remove_suffix(1);
+    }
+    return text;
+}
+
+std::string toLowerASCII(std::string_view text)
+{
+    std::string lower(text);
+    for(char& character : lower)
+    {
+        if(character >= 'A' && character <= 'Z')
+        {
+            character = static_cast<char>(character - 'A' + 'a');
+        }
+    }
+    return lower;
+}
+
+// Digits only, between MIN_WIDTH and MAX_WIDTH.
+std::optional<int> parseWidth(std::string_view text)
+{
+    if(text.empty() || text.size() > 2)
+    {
+        return std::nullopt;
+    }
+    int width = 0;
+    for(const char character : text)
+    {
+        if(character < '0' || character > '9')
+        {
+            return std::nullopt;
+        }
+        width = (width * 10) + (character - '0');
+    }
+    if(width < MIN_WIDTH || width > MAX_WIDTH)
+    {
+        return std::nullopt;
+    }
+    return width;
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Lines
+//----------------------------------------------------------------------------------------------------------------------
+
+// Where the line that starts at start ends: its line break, or the end of the text. memchr() takes a 50 MB line in a
+// few milliseconds, where find_first_of() compares each character with each break.
+std::size_t findLineEnd(std::string_view text, std::size_t start)
+{
+    // An empty string_view's data() can be null, which memchr() doesn't take.
+    if(start >= text.size())
+    {
+        return text.size();
+    }
+    const std::size_t size = text.size() - start;
+    const void* lineFeed = std::memchr(text.data() + start, '\n', size);
+    const std::size_t lineFeedAt =
+        lineFeed == nullptr ? text.size() : static_cast<std::size_t>(static_cast<const char*>(lineFeed) - text.data());
+    const void* carriageReturn = std::memchr(text.data() + start, '\r', lineFeedAt - start);
+    return carriageReturn == nullptr ? lineFeedAt
+                                     : static_cast<std::size_t>(static_cast<const char*>(carriageReturn) - text.data());
+}
+
+// Past the line break at position, which is CRLF, LF or CR.
+std::size_t skipLineBreak(std::string_view text, std::size_t position)
+{
+    if(text[position] == '\r' && position + 1 < text.size() && text[position + 1] == '\n')
+    {
+        return position + 2;
+    }
+    return position + 1;
+}
+
+// Takes a final line break off the text, which ends the last line rather than starting another.
+std::string_view dropFinalLineBreak(std::string_view text)
+{
+    if(!text.empty() && text.back() == '\n')
+    {
+        text.remove_suffix(1);
+        if(!text.empty() && text.back() == '\r')
+        {
+            text.remove_suffix(1);
+        }
+    }
+    else if(!text.empty() && text.back() == '\r')
+    {
+        text.remove_suffix(1);
+    }
+    return text;
+}
+
+// The first CHECKED_LINES lines, then the last CHECKED_LINES of the ones after them, in order, without reading the
+// lines between.
+std::vector<std::string_view> listCheckedLines(std::string_view text)
+{
+    std::vector<std::string_view> lines;
+    std::size_t start = 0;
+    while(lines.size() < CHECKED_LINES && start < text.size())
+    {
+        const std::size_t end = findLineEnd(text, start);
+        lines.push_back(text.substr(start, end - start));
+        start = end < text.size() ? skipLineBreak(text, end) : end;
+    }
+    if(start >= text.size())
+    {
+        return lines;
+    }
+
+    std::vector<std::string_view> lastLines;
+    std::string_view rest = dropFinalLineBreak(text.substr(start));
+    while(lastLines.size() < CHECKED_LINES)
+    {
+        const std::size_t lineBreak = rest.find_last_of("\r\n");
+        if(lineBreak == std::string_view::npos)
+        {
+            lastLines.push_back(rest);
+            break;
+        }
+        lastLines.push_back(rest.substr(lineBreak + 1));
+        const bool isCRLF = rest[lineBreak] == '\n' && lineBreak > 0 && rest[lineBreak - 1] == '\r';
+        rest = rest.substr(0, isCRLF ? lineBreak - 1 : lineBreak);
+    }
+    lines.insert(lines.end(), lastLines.rbegin(), lastLines.rend());
+    return lines;
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// vim
+//----------------------------------------------------------------------------------------------------------------------
+
+// The version a "vim" marker gives, and whether Vim 9.1 would read the modeline, as chk_modeline() decides. Returns
+// the length of the marker up to its colon, or nothing when the text isn't one.
+std::optional<std::size_t> matchVimMarker(std::string_view text)
+{
+    if(text.size() < 4 || (text[0] != 'v' && text[0] != 'V') || text.substr(1, 2) != "im")
+    {
+        return std::nullopt;
+    }
+    std::size_t end = 3;
+    const char comparison = text[end];
+    if(comparison == '<' || comparison == '=' || comparison == '>')
+    {
+        ++end;
+    }
+    long version = 0;
+    while(end < text.size() && text[end] >= '0' && text[end] <= '9' && version < 100000)
+    {
+        version = (version * 10) + (text[end] - '0');
+        ++end;
+    }
+    if(end >= text.size() || text[end] != ':')
+    {
+        return std::nullopt;
+    }
+
+    const bool applies = comparison == ':' || (comparison >= '0' && comparison <= '9' && VIM_VERSION >= version) ||
+                         (comparison == '<' && VIM_VERSION < version) || (comparison == '>' && VIM_VERSION > version) ||
+                         (comparison == '=' && VIM_VERSION == version);
+    if(!applies)
+    {
+        return std::nullopt;
+    }
+    return end;
+}
+
+// The options after a marker that starts at index: "vi:", "vim:", "Vim:" or "ex:". Each needs a blank before it, except
+// "vi:" and "vim:" at the start of the line, and "Vim:" needs "set" after it.
+std::optional<std::string_view> matchMarkerAt(std::string_view line, std::size_t index)
+{
+    const bool atStart = index == 0;
+    if(!atStart && !isVimSpace(line[index - 1]))
+    {
+        return std::nullopt;
+    }
+    const std::string_view rest = line.substr(index);
+    if(startsWith(rest, "vi:") || (!atStart && startsWith(rest, "ex:")))
+    {
+        return rest.substr(3);
+    }
+    if(const std::optional<std::size_t> colon = matchVimMarker(rest))
+    {
+        const std::string_view options = rest.substr(*colon + 1);
+        std::string_view afterBlanks = options;
+        while(!afterBlanks.empty() && isVimSpace(afterBlanks.front()))
+        {
+            afterBlanks.remove_prefix(1);
+        }
+        if(rest[0] == 'v' || startsWith(afterBlanks, "set"))
+        {
+            return options;
+        }
+    }
+    return std::nullopt;
+}
+
+// The options after the line's first marker, as chk_modeline() finds it. Every marker ends at a colon and has no colon
+// before that, so markers are looked for only where a colon ends one, which keeps a 50 MB line to a few milliseconds.
+std::optional<std::string_view> findVimOptions(std::string_view line)
+{
+    for(std::size_t colon = line.find(':'); colon != std::string_view::npos; colon = line.find(':', colon + 1))
+    {
+        // "vim", then an optional <, = or >, then a version's digits.
+        std::size_t vimEnd = colon;
+        while(vimEnd > 0 && line[vimEnd - 1] >= '0' && line[vimEnd - 1] <= '9')
+        {
+            --vimEnd;
+        }
+        if(vimEnd > 0 && (line[vimEnd - 1] == '<' || line[vimEnd - 1] == '=' || line[vimEnd - 1] == '>'))
+        {
+            --vimEnd;
+        }
+        if(vimEnd >= 3)
+        {
+            if(const std::optional<std::string_view> options = matchMarkerAt(line, vimEnd - 3))
+            {
+                return options;
+            }
+        }
+        if(colon >= 2)
+        {
+            if(const std::optional<std::string_view> options = matchMarkerAt(line, colon - 2))
+            {
+                return options;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+// An option without a value, such as et or nowrap.
+void applyVimFlag(std::string_view name, ModelineModel& modeline)
+{
+    if(name == "et" || name == "expandtab")
+    {
+        modeline.overrides.indentUsingSpaces = true;
+    }
+    else if(name == "noet" || name == "noexpandtab")
+    {
+        modeline.overrides.indentUsingSpaces = false;
+    }
+    else if(name == "wrap")
+    {
+        modeline.overrides.useWordWrap = true;
+    }
+    else if(name == "nowrap")
+    {
+        modeline.overrides.useWordWrap = false;
+    }
+}
+
+// An option with a value, such as ts=4.
+void applyVimValue(std::string_view name, std::string_view value, ModelineModel& modeline)
+{
+    if(name == "ts" || name == "tabstop")
+    {
+        if(const std::optional<int> width = parseWidth(value))
+        {
+            modeline.overrides.tabWidth = width;
+        }
+    }
+    else if(name == "sw" || name == "shiftwidth")
+    {
+        if(value == "0")
+        {
+            modeline.indentWidth.reset();
+        }
+        else if(const std::optional<int> width = parseWidth(value))
+        {
+            modeline.indentWidth = width;
+        }
+    }
+    else if((name == "ft" || name == "filetype" || name == "syn" || name == "syntax") && !value.empty())
+    {
+        modeline.languageName = std::string(value);
+    }
+}
+
+// One ":set" command's arguments, separated by blanks. Options padish doesn't use are skipped; vim would stop at one it
+// doesn't know, but vim knows far more of them.
+void applyVimSetArguments(std::string_view arguments, ModelineModel& modeline)
+{
+    while(!arguments.empty())
+    {
+        while(!arguments.empty() && isVimSpace(arguments.front()))
+        {
+            arguments.remove_prefix(1);
+        }
+        std::size_t end = 0;
+        while(end < arguments.size() && !isVimSpace(arguments[end]))
+        {
+            ++end;
+        }
+        const std::string_view argument = arguments.substr(0, end);
+        arguments.remove_prefix(end);
+
+        const std::size_t equals = argument.find('=');
+        if(equals == std::string_view::npos)
+        {
+            applyVimFlag(argument, modeline);
+        }
+        else
+        {
+            applyVimValue(argument.substr(0, equals), argument.substr(equals + 1), modeline);
+        }
+    }
+}
+
+// The options after a marker: parts separated by colons, each the arguments of a ":set" command. A part that starts
+// with "set " or "se " is the last, and counts only when a colon ends it.
+void applyVimOptions(std::string_view options, ModelineModel& modeline)
+{
+    while(true)
+    {
+        while(!options.empty() && isVimSpace(options.front()))
+        {
+            options.remove_prefix(1);
+        }
+        if(options.empty())
+        {
+            return;
+        }
+
+        // "\:" is a colon inside a value.
+        std::string part;
+        std::size_t end = 0;
+        for(; end < options.size() && options[end] != ':'; ++end)
+        {
+            if(options[end] == '\\' && end + 1 < options.size() && options[end + 1] == ':')
+            {
+                ++end;
+            }
+            part += options[end];
+        }
+        const bool hasColon = end < options.size();
+
+        if(startsWith(part, "set ") || startsWith(part, "se "))
+        {
+            if(hasColon)
+            {
+                applyVimSetArguments(std::string_view(part).substr(part.find(' ') + 1), modeline);
+            }
+            return;
+        }
+        applyVimSetArguments(part, modeline);
+        if(!hasColon)
+        {
+            return;
+        }
+        options.remove_prefix(end + 1);
+    }
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Emacs
+//----------------------------------------------------------------------------------------------------------------------
+
+// The text between the -*- markers, trimmed, as set-auto-mode-1 finds it.
+std::optional<std::string_view> findEmacsVariables(std::string_view text)
+{
+    std::size_t start = 0;
+    while(start < text.size() &&
+          (text[start] == ' ' || text[start] == '\t' || text[start] == '\n' || text[start] == '\r'))
+    {
+        ++start;
+    }
+    const std::string_view firstLine = text.substr(start, findLineEnd(text, start) - start);
+    std::vector<std::string_view> lines = { firstLine };
+    if((startsWith(firstLine, "#!") || startsWith(firstLine, "'\\\"")) && start + firstLine.size() < text.size())
+    {
+        const std::size_t secondStart = skipLineBreak(text, start + firstLine.size());
+        lines.push_back(text.substr(secondStart, findLineEnd(text, secondStart) - secondStart));
+    }
+
+    for(const std::string_view line : lines)
+    {
+        const std::size_t open = line.find("-*-");
+        if(open == std::string_view::npos)
+        {
+            continue;
+        }
+        const std::size_t close = line.find("-*-", open + 3);
+        if(close == std::string_view::npos)
+        {
+            return std::nullopt;
+        }
+        return trim(line.substr(open + 3, close - open - 3));
+    }
+    return std::nullopt;
+}
+
+// "name: value" pairs separated by semicolons, or only a mode's name. Variable names other than mode are
+// case-sensitive, as in Emacs.
+void applyEmacsVariables(std::string_view variables, ModelineModel& modeline)
+{
+    if(variables.find(':') == std::string_view::npos)
+    {
+        if(!variables.empty())
+        {
+            modeline.languageName = toLowerASCII(variables);
+        }
+        return;
+    }
+
+    while(!variables.empty())
+    {
+        const std::size_t semicolon = variables.find(';');
+        const std::string_view pair = variables.substr(0, semicolon);
+        variables.remove_prefix(semicolon == std::string_view::npos ? variables.size() : semicolon + 1);
+
+        const std::size_t colon = pair.find(':');
+        if(colon == std::string_view::npos)
+        {
+            continue;
+        }
+        const std::string_view name = trim(pair.substr(0, colon));
+        const std::string_view value = trim(pair.substr(colon + 1));
+        if(toLowerASCII(name) == "mode" && !value.empty())
+        {
+            modeline.languageName = toLowerASCII(value);
+        }
+        else if(name == "tab-width")
+        {
+            if(const std::optional<int> width = parseWidth(value))
+            {
+                modeline.overrides.tabWidth = width;
+            }
+        }
+        else if(name == "indent-tabs-mode" && !value.empty())
+        {
+            modeline.overrides.indentUsingSpaces = value == "nil";
+        }
+    }
+}
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+
+ModelineModel ModelineEngine::parse(std::string_view text)
+{
+    ModelineModel modeline;
+    if(const std::optional<std::string_view> variables = findEmacsVariables(text))
+    {
+        applyEmacsVariables(*variables, modeline);
+    }
+    for(const std::string_view line : listCheckedLines(text))
+    {
+        if(const std::optional<std::string_view> options = findVimOptions(line))
+        {
+            applyVimOptions(*options, modeline);
+        }
+    }
+    return modeline;
+}
+
+//----------------------------------------------------------------------------------------------------------------------

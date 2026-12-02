@@ -22,6 +22,7 @@ void applyOverrides(EditorSettingsModel& settings, const EditorOverridesModel& o
 
 EditorSettingsModel EditorSettingsEngine::resolve(const SettingsModel& defaults,
                                                   const EditorOverridesModel& languageOverrides,
+                                                  const ModelineModel& modeline,
                                                   const EditorOverridesModel& tabOverrides)
 {
     EditorSettingsModel resolved;
@@ -30,7 +31,9 @@ EditorSettingsModel EditorSettingsEngine::resolve(const SettingsModel& defaults,
     resolved.tabWidth = defaults.tabWidth;
     resolved.indentUsingSpaces = defaults.indentUsingSpaces;
     applyOverrides(resolved, languageOverrides);
+    applyOverrides(resolved, modeline.overrides);
     applyOverrides(resolved, tabOverrides);
+    resolved.indentWidth = modeline.indentWidth.value_or(resolved.tabWidth);
     return resolved;
 }
 

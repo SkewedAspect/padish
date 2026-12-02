@@ -136,6 +136,66 @@ constexpr std::array INTERPRETERS = {
     NamedLanguage{ "make", Language::MAKEFILE },
 };
 
+// vim's filetypes and Emacs's mode names without "-mode", in lowercase. Each language's padish key is here too.
+constexpr std::array MODELINE_NAMES = {
+    NamedLanguage{ "plaintext", Language::PLAIN_TEXT },
+    NamedLanguage{ "text", Language::PLAIN_TEXT },
+    NamedLanguage{ "fundamental", Language::PLAIN_TEXT },
+    NamedLanguage{ "batch", Language::BATCH },
+    NamedLanguage{ "dosbatch", Language::BATCH },
+    NamedLanguage{ "bat", Language::BATCH },
+    NamedLanguage{ "c", Language::C },
+    NamedLanguage{ "csharp", Language::CSHARP },
+    NamedLanguage{ "cs", Language::CSHARP },
+    NamedLanguage{ "cpp", Language::CPP },
+    NamedLanguage{ "c++", Language::CPP },
+    NamedLanguage{ "cmake", Language::CMAKE },
+    NamedLanguage{ "css", Language::CSS },
+    NamedLanguage{ "diff", Language::DIFF },
+    NamedLanguage{ "go", Language::GO },
+    NamedLanguage{ "html", Language::HTML },
+    NamedLanguage{ "mhtml", Language::HTML },
+    NamedLanguage{ "ini", Language::INI },
+    NamedLanguage{ "dosini", Language::INI },
+    NamedLanguage{ "conf", Language::INI },
+    NamedLanguage{ "conf-unix", Language::INI },
+    NamedLanguage{ "conf-windows", Language::INI },
+    NamedLanguage{ "java", Language::JAVA },
+    NamedLanguage{ "javascript", Language::JAVASCRIPT },
+    NamedLanguage{ "js", Language::JAVASCRIPT },
+    NamedLanguage{ "js2", Language::JAVASCRIPT },
+    NamedLanguage{ "json", Language::JSON },
+    NamedLanguage{ "js-json", Language::JSON },
+    NamedLanguage{ "lua", Language::LUA },
+    NamedLanguage{ "makefile", Language::MAKEFILE },
+    NamedLanguage{ "make", Language::MAKEFILE },
+    NamedLanguage{ "makefile-gmake", Language::MAKEFILE },
+    NamedLanguage{ "makefile-bsdmake", Language::MAKEFILE },
+    NamedLanguage{ "markdown", Language::MARKDOWN },
+    NamedLanguage{ "gfm", Language::MARKDOWN },
+    NamedLanguage{ "perl", Language::PERL },
+    NamedLanguage{ "cperl", Language::PERL },
+    NamedLanguage{ "php", Language::PHP },
+    NamedLanguage{ "powershell", Language::POWERSHELL },
+    NamedLanguage{ "ps1", Language::POWERSHELL },
+    NamedLanguage{ "python", Language::PYTHON },
+    NamedLanguage{ "ruby", Language::RUBY },
+    NamedLanguage{ "rust", Language::RUST },
+    NamedLanguage{ "shell", Language::SHELL },
+    NamedLanguage{ "sh", Language::SHELL },
+    NamedLanguage{ "bash", Language::SHELL },
+    NamedLanguage{ "zsh", Language::SHELL },
+    NamedLanguage{ "shell-script", Language::SHELL },
+    NamedLanguage{ "sql", Language::SQL },
+    NamedLanguage{ "swift", Language::SWIFT },
+    NamedLanguage{ "toml", Language::TOML },
+    NamedLanguage{ "conf-toml", Language::TOML },
+    NamedLanguage{ "typescript", Language::TYPESCRIPT },
+    NamedLanguage{ "xml", Language::XML },
+    NamedLanguage{ "nxml", Language::XML },
+    NamedLanguage{ "yaml", Language::YAML },
+};
+
 template<std::size_t Size>
 std::optional<Language> findName(const std::array<NamedLanguage, Size>& table, std::string_view name)
 {
@@ -331,6 +391,19 @@ std::optional<Language> LanguageEngine::fromKey(std::string_view key)
         }
     }
     return std::nullopt;
+}
+
+// vim joins filetypes with dots, as in cpp.doxygen, and Emacs 29 names its tree-sitter modes python-ts-mode.
+std::optional<Language> LanguageEngine::fromModelineName(std::string_view name)
+{
+    std::string lower = toLowerASCII(name.substr(0, name.find('.')));
+    const std::string_view treeSitterSuffix = "-ts";
+    if(lower.size() > treeSitterSuffix.size() &&
+       std::string_view(lower).substr(lower.size() - treeSitterSuffix.size()) == treeSitterSuffix)
+    {
+        lower.resize(lower.size() - treeSitterSuffix.size());
+    }
+    return findName(MODELINE_NAMES, lower);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

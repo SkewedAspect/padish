@@ -12,6 +12,7 @@
 // Models
 #include "models/editorSettings.h"
 #include "models/language.h"
+#include "models/modeline.h"
 #include "models/settings.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -31,9 +32,10 @@ SettingsModel load(const wxConfigBase& config);
 // Returns false when the settings couldn't be written.
 bool save(wxConfigBase& config, const SettingsModel& settings);
 
-// The values a tab uses: its own overrides where it has them, then its language's, then the defaults.
+// The values a tab uses: its own overrides where it has them, then its file's modeline, then its language's overrides,
+// then the defaults.
 EditorSettingsModel resolveEditorSettings(const SettingsModel& settings, Language language,
-                                          const EditorOverridesModel& overrides);
+                                          const ModelineModel& modeline, const EditorOverridesModel& overrides);
 
 // The most recently opened or saved file first.
 std::vector<wxString> loadRecentFiles(const wxConfigBase& config);

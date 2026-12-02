@@ -58,6 +58,7 @@ add_library(padishCore STATIC
     src/engines/encoding.cpp
     src/engines/language.cpp
     src/engines/lineEnding.cpp
+    src/engines/modeline.cpp
     src/engines/search.cpp
     src/engines/textDiff.cpp
     src/engines/theme.cpp
@@ -166,6 +167,7 @@ if(PADISH_BUILD_TESTS)
         tests/engines/encoding.cpp
         tests/engines/language.cpp
         tests/engines/lineEnding.cpp
+        tests/engines/modeline.cpp
         tests/engines/search.cpp
         tests/engines/textDiff.cpp
         tests/engines/theme.cpp

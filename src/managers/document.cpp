@@ -14,6 +14,7 @@
 #include "engines/encoding.h"
 #include "engines/language.h"
 #include "engines/lineEnding.h"
+#include "engines/modeline.h"
 #include "engines/search.h"
 #include "engines/textDiff.h"
 
@@ -64,7 +65,7 @@ DocumentLoadResult DocumentManager::load(const wxString& path)
     result.document.path = path;
     result.document.encoding = decoded.encoding;
     result.document.lineEnding = LineEndingEngine::detect(decoded.text);
-    result.document.language = detectLanguage(path, decoded.text);
+    detectLanguage(result.document, decoded.text);
     result.document.stamp = stamp;
     result.text = std::move(decoded.text);
     return result;
@@ -150,9 +151,16 @@ LineEnding DocumentManager::detectLineEnding(std::string_view text)
     return LineEndingEngine::detect(text);
 }
 
-Language DocumentManager::detectLanguage(const wxString& path, std::string_view text)
+void DocumentManager::detectLanguage(DocumentModel& document, std::string_view text)
 {
-    return LanguageEngine::detect(wxFileName(path).GetFullName().utf8_string(), text);
+    document.modeline = ModelineEngine::parse(text);
+    std::optional<Language> language;
+    if(document.modeline.languageName)
+    {
+        language = LanguageEngine::fromModelineName(*document.modeline.languageName);
+    }
+    document.language =
+        language.value_or(LanguageEngine::detect(wxFileName(document.path).GetFullName().utf8_string(), text));
 }
 
 std::vector<Language> DocumentManager::listLanguages()

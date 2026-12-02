@@ -26,6 +26,25 @@ Version 0.0.0, an early build. Only macOS on Apple Silicon is supported for now.
 padish highlights syntax with a theme you choose in Settings: one theme for light mode and one for dark mode.
 [docs/themes.md](docs/themes.md) lists the built-in themes and describes how to write your own.
 
+## Editor settings
+
+Word wrap, line numbers, tab width and Indent Using Spaces can be set at four levels, each overriding the ones before
+it:
+
+1. All languages: the Editor group on the General page of Settings, with All Languages chosen in its "Settings for:"
+   list. Tab width there is 2, 3, 4 or 8.
+2. One language: the same group with that language chosen in "Settings for:". Each of its values starts at "Same as
+   All Languages".
+3. The file's modeline. padish reads vim modelines (`vim:`, `vi:` or `ex:`) in the first and last five lines, taking
+   `ts`/`tabstop`, `sw`/`shiftwidth`, `et`/`noet` (`expandtab`), `wrap`/`nowrap`, and `ft`/`filetype` or
+   `syn`/`syntax`. It reads an Emacs `-*-` line on the first line, or on the second when the first starts with `#!`,
+   taking `mode`, `tab-width` and `indent-tabs-mode`.
+4. The tab. Word Wrap, Tab Width and Indent Using Spaces in the Format menu, and Line Numbers in the View menu, change
+   only the current tab.
+
+A language chosen from View > Language also overrides one a modeline names. padish reads a modeline when it opens or
+reloads a file or saves it under a new name, not as you type, and never saves it in your settings.
+
 ## Building
 
 Prerequisites:

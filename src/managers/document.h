@@ -87,8 +87,9 @@ TextChange findChange(std::string_view before, std::string_view after);
 // As LineEndingEngine describes.
 LineEnding detectLineEnding(std::string_view text);
 
-// As LanguageEngine describes, from the file name in path, which is empty for a document that hasn't been saved.
-Language detectLanguage(const wxString& path, std::string_view text);
+// Sets the document's modeline from the text, and its language from the modeline, or else as LanguageEngine detects
+// it from the file name in the document's path, which is empty for a document that hasn't been saved.
+void detectLanguage(DocumentModel& document, std::string_view text);
 std::vector<Language> listLanguages();
 }
 

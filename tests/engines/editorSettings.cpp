@@ -17,11 +17,12 @@ TEST_CASE("resolve uses the defaults where no level sets a value")
     defaults.tabWidth = 3;
     defaults.indentUsingSpaces = true;
 
-    const EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, {}, {});
+    const EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, {}, {}, {});
     CHECK(resolved.useWordWrap);
     CHECK_FALSE(resolved.showLineNumbers);
     CHECK(resolved.tabWidth == 3);
     CHECK(resolved.indentUsingSpaces);
+    CHECK(resolved.indentWidth == 3);
 }
 
 TEST_CASE("resolve takes a language's overrides over the defaults")
@@ -35,7 +36,7 @@ TEST_CASE("resolve takes a language's overrides over the defaults")
     language.tabWidth = 2;
     language.indentUsingSpaces = true;
 
-    const EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, language, {});
+    const EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, language, {}, {});
     CHECK_FALSE(resolved.useWordWrap);
     CHECK_FALSE(resolved.showLineNumbers);
     CHECK(resolved.tabWidth == 2);
@@ -58,11 +59,54 @@ TEST_CASE("resolve takes a tab's overrides over the language's and the defaults"
     tab.useWordWrap = false;
     tab.tabWidth = 8;
 
-    const EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, language, tab);
+    const EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, language, {}, tab);
     CHECK_FALSE(resolved.useWordWrap);
     CHECK(resolved.showLineNumbers);
     CHECK(resolved.tabWidth == 8);
     CHECK(resolved.indentUsingSpaces);
+}
+
+TEST_CASE("resolve takes a modeline over the language's overrides, and a tab's over the modeline")
+{
+    SettingsModel defaults;
+    defaults.tabWidth = 4;
+
+    EditorOverridesModel language;
+    language.tabWidth = 2;
+    language.useWordWrap = true;
+
+    ModelineModel modeline;
+    modeline.overrides.tabWidth = 8;
+    modeline.overrides.indentUsingSpaces = true;
+
+    EditorOverridesModel tab;
+    tab.indentUsingSpaces = false;
+
+    const EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, language, modeline, tab);
+    CHECK(resolved.tabWidth == 8);
+    CHECK(resolved.useWordWrap);
+    CHECK_FALSE(resolved.indentUsingSpaces);
+}
+
+TEST_CASE("the indent width is the modeline's, or else the tab width the levels give")
+{
+    SettingsModel defaults;
+    defaults.tabWidth = 4;
+
+    ModelineModel modeline;
+    modeline.overrides.tabWidth = 8;
+    modeline.indentWidth = 2;
+
+    EditorOverridesModel tab;
+    tab.tabWidth = 3;
+
+    EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, {}, modeline, tab);
+    CHECK(resolved.tabWidth == 3);
+    CHECK(resolved.indentWidth == 2);
+
+    modeline.indentWidth.reset();
+    resolved = EditorSettingsEngine::resolve(defaults, {}, modeline, tab);
+    CHECK(resolved.indentWidth == 3);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
