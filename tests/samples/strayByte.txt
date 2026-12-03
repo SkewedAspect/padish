@@ -1,2 +1,0 @@
-caf� au lait, written in Windows-1252
-naïve and €5, written in UTF-8

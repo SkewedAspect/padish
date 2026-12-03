@@ -1,5 +1,2 @@
-# The samples test line endings and encodings, so git must check them out byte for byte.
-tests/samples/** -text
-
 # Batch files run by cmd.exe on the Windows guests, which can misread labels in files with LF line endings.
 *.cmd text eol=crlf

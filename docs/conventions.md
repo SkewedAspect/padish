@@ -154,7 +154,7 @@ less code.
 | Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion, searching and replacing, finding where two texts differ, language detection (`LanguageEngine`), theme parsing (`ThemeEngine`), resolving a tab's editor settings (`EditorSettingsEngine`), reading vim and Emacs modelines (`ModelineEngine`) |
 | Resource Access | `src/resource-access/` | All I/O: `FileResourceAccess` |
 | Models | `src/models/` | Plain data passed between layers: `DocumentModel`, `SessionModel`, `SettingsModel`, `ThemeModel`, `ModelineModel`, `EditorSettingsModel`, `EditorOverridesModel`, the `Language` enum |
-| Utils | `src/utils/` | Helpers any layer may call, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone: `AppUtil`, `ColourUtil`, `ConfigUtil`, `FontUtil`, `SpinCtrlUtil`, `UrlUtil` |
+| Utils | `src/utils/` | Helpers any layer may call, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone: `AppUtil`, `ColourUtil`, `ConfigUtil`, `DialogUtil`, `FontUtil`, `IconUtil`, `PrintUtil`, `SpinCtrlUtil`, `UrlUtil` |
 
 - Clients call managers. Managers call engines and resource access. Engines and resource access call neither each
   other nor anything above them. Models pass between all layers, and any layer may call utils.
@@ -169,7 +169,6 @@ temporary `wxFileConfig`.
 ## Tests
 
 - Tests use doctest and mirror `src/` under `tests/`. Helpers shared by several test files go in `tests/support/`.
-- Files for testing padish by hand go in `tests/samples/`, which `tests/samples/README.md` describes.
 - `tests/main.cpp` runs the tests after setting the same character locale as `PadishApp::OnInit()`.
 - Engines, resource access, managers and the utils in `padishCore` are tested without a GUI.
 - Resource access is tested against real temporary files, with no mocks.
