@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include <wx/aui/auibook.h>
+#include <wx/cmndata.h>
 #include <wx/frame.h>
 
 // Clients
@@ -54,6 +55,9 @@ public:
     // Returns false when it couldn't, after saying why.
     bool openFile(const wxString& path);
 
+    // Prints the current tab after the printer's dialog, on the page set up, which keeps the printer and paper chosen.
+    void print(wxPageSetupDialogData& pageSetup);
+
     // Loads the saved settings, changes them and saves them, then sends EVT_SETTINGS_CHANGED. Loading first means a
     // change made in one place never writes back an older copy of a setting changed in another.
     static void changeSettings(wxWindow* parent, const std::function<void(SettingsModel&)>& change);
@@ -81,6 +85,7 @@ private:
     void _buildNotebook();
     void _buildMenuBar();
     void _bindEncodingCommands();
+    void _bindPrintCommands();
     wxMenu* _buildLanguageMenu();
     void _buildStatusBar(const SettingsModel& settings);
 

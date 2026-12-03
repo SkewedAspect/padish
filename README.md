@@ -98,6 +98,15 @@ The status bar shows the encoding, and saving keeps it.
 The session keeps the encoding each file was read in, so a reopened file opens the same way next time unless it has
 changed since.
 
+## Printing
+
+File > Print prints the current tab, and File > Page Setup chooses the paper and orientation, which padish keeps
+until it quits, with 15 mm margins. A printout is in the Light Mode Theme's colours on white, whichever mode padish is
+in, with the tab's font at its size and its tab width, and its line numbers when the tab shows them. Long lines wrap
+at a word. Each page has the tab's name above the text and "Page 1 of 3" below it. There's no Print Preview.
+
+When the tab has a selection, the print dialog on Windows offers to print only that.
+
 ## Keys on macOS
 
 On macOS the editor takes the keys macOS's own text fields do:

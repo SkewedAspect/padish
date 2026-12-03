@@ -123,6 +123,7 @@ add_executable(padish WIN32 MACOSX_BUNDLE
     src/clients/appIcon.cpp
     src/clients/editorFrame.cpp
     src/clients/editorPanel.cpp
+    src/clients/editorPrintout.cpp
     src/clients/editorView.cpp
     src/clients/findDialog.cpp
     src/clients/fontDialog.cpp

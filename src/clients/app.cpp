@@ -6,10 +6,12 @@
 #include <memory>
 #include <wx/aboutdlg.h>
 #include <wx/app.h>
+#include <wx/cmndata.h>
 #include <wx/config.h>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
 #include <wx/log.h>
+#include <wx/printdlg.h>
 
 // Clients
 #include "clients/editorFrame.h"
@@ -24,6 +26,20 @@
 #include "utils/font.h"
 
 //----------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+// From the paper's edges, on every side.
+constexpr int PAGE_MARGIN_MM = 15;
+
+std::unique_ptr<wxPageSetupDialogData> buildPageSetup()
+{
+    auto pageSetup = std::make_unique<wxPageSetupDialogData>();
+    pageSetup->SetMarginTopLeft(wxPoint(PAGE_MARGIN_MM, PAGE_MARGIN_MM));
+    pageSetup->SetMarginBottomRight(wxPoint(PAGE_MARGIN_MM, PAGE_MARGIN_MM));
+    return pageSetup;
+}
+}
 
 // wxIMPLEMENT_APP generates a wxGetApp() that returns this class; inside an anonymous namespace that function would
 // be unused and fail the build.
@@ -62,6 +78,7 @@ public:
         const bool canChooseAppearance =
             AppUtil::applyAppearance(*this, SettingsManager::load(*wxConfig::Get()).appearance);
         _settingsWindow = std::make_unique<SettingsWindow>(canChooseAppearance);
+        _pageSetup = buildPageSetup();
 
         // On macOS, wxWidgets' Quit menu item ends the app without closing any window, and quitting from the Dock or
         // logging out asks only the first window. Asking every window gives each one its unsaved-changes prompt.
@@ -87,6 +104,20 @@ public:
             },
             wxID_PREFERENCES);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { _showAbout(); }, wxID_ABOUT);
+
+        // The editor windows enable these and leave the rest to the app, which keeps the page set up for them all.
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { _setUpPage(); }, wxID_PRINT_SETUP);
+        Bind(
+            wxEVT_MENU,
+            [this](wxCommandEvent&)
+            {
+                EditorFrame* frame = _findFrontFrame();
+                if(frame != nullptr)
+                {
+                    frame->print(*_pageSetup);
+                }
+            },
+            wxID_PRINT);
 
         // The editor windows send these up as their documents change.
         _sessionKeeper = std::make_unique<SessionKeeper>(dataFolder);
@@ -140,6 +171,10 @@ private:
     // Created in OnInit(), once padish knows whether the system lets it choose an appearance.
     std::unique_ptr<SettingsWindow> _settingsWindow;
 
+    // The paper, orientation, margins and printer, kept until padish quits. Created in OnInit(), once wxWidgets has
+    // its list of paper sizes.
+    std::unique_ptr<wxPageSetupDialogData> _pageSetup;
+
     // Created in OnInit(), once wxWidgets can make its timer.
     std::unique_ptr<SessionKeeper> _sessionKeeper;
 
@@ -168,6 +203,15 @@ private:
             }
         }
         return true;
+    }
+
+    void _setUpPage()
+    {
+        wxPageSetupDialog dialog(_findFrontFrame(), _pageSetup.get());
+        if(dialog.ShowModal() == wxID_OK)
+        {
+            *_pageSetup = dialog.GetPageSetupDialogData();
+        }
     }
 
     // macOS's own About panel shows only a name, version, copyright and description, the description in a scrolling

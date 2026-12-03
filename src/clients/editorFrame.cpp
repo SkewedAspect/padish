@@ -28,6 +28,7 @@
 // Clients
 #include "clients/appIcon.h"
 #include "clients/editorFrame.h"
+#include "clients/editorPrintout.h"
 #include "clients/fontDialog.h"
 #include "clients/nativeTabArt.h"
 #include "clients/syntax.h"
@@ -517,6 +518,11 @@ void EditorFrame::_buildMenuBar()
     fileMenu->Append(RELOAD_FROM_DISK, "Reload from &Disk");
     fileMenu->AppendSubMenu(buildEncodingMenu(EncodingMenu::REOPEN), "Reopen with &Encoding");
     fileMenu->AppendSeparator();
+
+    // PadishApp keeps the page set up for every window, so it answers these.
+    fileMenu->Append(wxID_PRINT_SETUP, "Page Set&up...\tCtrl+Shift+P");
+    fileMenu->Append(wxID_PRINT, "&Print...\tCtrl+P");
+    fileMenu->AppendSeparator();
     fileMenu->Append(wxID_EXIT);
 
     auto* editMenu = new wxMenu();
@@ -705,6 +711,7 @@ void EditorFrame::_buildMenuBar()
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _reloadFromDisk(_getActivePanel()); }, RELOAD_FROM_DISK);
 
     _bindEncodingCommands();
+    _bindPrintCommands();
 
     // Cut, Copy, Paste and Select All go to whichever control has focus, but wxWidgets sends Undo and Redo to the frame
     // even when a text field in the find dialog has focus.
@@ -946,6 +953,16 @@ void EditorFrame::_bindEncodingCommands()
         Bind(
             wxEVT_MENU, [this, item](wxCommandEvent&) { _reloadFromDisk(_getActivePanel(), item.encoding); },
             item.reopenCommand);
+    }
+}
+
+void EditorFrame::_bindPrintCommands()
+{
+    for(const int command : { wxID_PRINT_SETUP, wxID_PRINT })
+    {
+        Bind(
+            wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& event)
+            { event.Enable(_getActivePanel() != nullptr && _findWindowInFront() == nullptr); }, command);
     }
 }
 
@@ -1388,6 +1405,30 @@ bool EditorFrame::_showLoadProblem(const wxString& path, const DocumentLoadResul
         return true;
     }
     return false;
+}
+
+void EditorFrame::print(wxPageSetupDialogData& pageSetup)
+{
+    EditorPanel* panel = _getActivePanel();
+    const wxStyledTextCtrl* editor = panel->getEditor();
+    wxPrintDialogData printDialogData(pageSetup.GetPrintData());
+    printDialogData.EnableSelection(editor->GetSelectionStart() < editor->GetSelectionEnd());
+    wxPrinter printer(&printDialogData);
+
+    // Paper is white, so the printout takes the light mode theme whatever mode the window is in.
+    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+    const ThemeModel theme =
+        ThemeManager::loadTheme(ThemeManager::getThemesFolder(AppUtil::getDataFolder()), settings.lightTheme, false);
+    EditorPrintout printout(*panel, theme, pageSetup, printer);
+    if(printer.Print(this, &printout, true))
+    {
+        pageSetup.SetPrintData(printer.GetPrintDialogData().GetPrintData());
+    }
+    else if(wxPrinter::GetLastError() == wxPRINTER_ERROR)
+    {
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t print “%s”.", panel->getDisplayName()),
+                              L"The system couldn’t start printing.");
+    }
 }
 
 // There's no question first: Undo brings the changes back.
