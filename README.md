@@ -80,6 +80,21 @@ padish found.
 The Editor and Languages pages of Settings each end in a preview: a short sample shown the way a tab would show it,
 with the page's settings and the theme for the mode macOS is in.
 
+## Keys on macOS
+
+On macOS the editor takes the keys macOS's own text fields do:
+
+- Option with Left or Right moves by word, Option+Delete deletes the word before the caret, and Option+Forward Delete
+  (Fn+Option+Delete on a laptop) deletes to the end of the word.
+- Command with Left or Right moves to the start or end of the line as it's wrapped on screen, Command with Up or Down
+  to the start or end of the file, Command+Delete deletes to the line's start, and Command+Forward Delete to its end.
+- Option with Up or Down moves by paragraph, a paragraph being lines between blank lines.
+- Control+A and E go to the line's start and end, B and F move a character, P and N a line, V a page down; D and H
+  delete forward and back, K deletes to the line's end, and L scrolls the caret's line to the middle.
+
+Shift with any of the moves selects as it goes. Control+K doesn't keep what it deletes for Control+Y. Home and End go
+to the line's start and end.
+
 ## Building
 
 Prerequisites:

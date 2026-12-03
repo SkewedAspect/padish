@@ -33,6 +33,92 @@ constexpr std::size_t STYLE_COUNT = 256;
 constexpr auto SQUIGGLE_UPDATES = static_cast<unsigned int>(wxSTC_UPDATE_CONTENT) |
                                   static_cast<unsigned int>(wxSTC_UPDATE_V_SCROLL) |
                                   static_cast<unsigned int>(wxSTC_UPDATE_H_SCROLL);
+
+#ifdef __WXOSX__
+struct KeyBinding
+{
+    int key;
+    unsigned int modifiers;
+    int command;
+};
+
+// What macOS's own text fields do with these keys. wxWidgets' Scintilla starts from the Windows key map and moves only
+// some of it to the Mac's keys, so Option+Delete would be Undo. In Scintilla's terms Command is CTRL, Option is ALT and
+// Control is META.
+constexpr auto COMMAND = static_cast<unsigned int>(wxSTC_KEYMOD_CTRL);
+constexpr auto OPTION = static_cast<unsigned int>(wxSTC_KEYMOD_ALT);
+constexpr auto CONTROL = static_cast<unsigned int>(wxSTC_KEYMOD_META);
+constexpr auto SHIFT = static_cast<unsigned int>(wxSTC_KEYMOD_SHIFT);
+constexpr std::array MAC_KEY_BINDINGS = {
+    KeyBinding{ wxSTC_KEY_BACK, OPTION, wxSTC_CMD_DELWORDLEFT },
+    KeyBinding{ wxSTC_KEY_DELETE, OPTION, wxSTC_CMD_DELWORDRIGHTEND },
+    KeyBinding{ wxSTC_KEY_BACK, COMMAND, wxSTC_CMD_DELLINELEFT },
+    KeyBinding{ wxSTC_KEY_DELETE, COMMAND, wxSTC_CMD_DELLINERIGHT },
+
+    // The ends of the line as it's wrapped on screen.
+    KeyBinding{ wxSTC_KEY_LEFT, COMMAND, wxSTC_CMD_VCHOMEWRAP },
+    KeyBinding{ wxSTC_KEY_LEFT, COMMAND | SHIFT, wxSTC_CMD_VCHOMEWRAPEXTEND },
+    KeyBinding{ wxSTC_KEY_RIGHT, COMMAND, wxSTC_CMD_LINEENDWRAP },
+    KeyBinding{ wxSTC_KEY_RIGHT, COMMAND | SHIFT, wxSTC_CMD_LINEENDWRAPEXTEND },
+
+    KeyBinding{ wxSTC_KEY_UP, OPTION, wxSTC_CMD_PARAUP },
+    KeyBinding{ wxSTC_KEY_UP, OPTION | SHIFT, wxSTC_CMD_PARAUPEXTEND },
+    KeyBinding{ wxSTC_KEY_DOWN, OPTION, wxSTC_CMD_PARADOWN },
+    KeyBinding{ wxSTC_KEY_DOWN, OPTION | SHIFT, wxSTC_CMD_PARADOWNEXTEND },
+
+    // The Emacs keys every macOS text field takes. Its kill buffer (Control+K, then Control+Y) has no Scintilla
+    // command, so Control+K only deletes.
+    KeyBinding{ 'A', CONTROL, wxSTC_CMD_HOME },
+    KeyBinding{ 'A', CONTROL | SHIFT, wxSTC_CMD_HOMEEXTEND },
+    KeyBinding{ 'E', CONTROL, wxSTC_CMD_LINEEND },
+    KeyBinding{ 'E', CONTROL | SHIFT, wxSTC_CMD_LINEENDEXTEND },
+    KeyBinding{ 'B', CONTROL, wxSTC_CMD_CHARLEFT },
+    KeyBinding{ 'B', CONTROL | SHIFT, wxSTC_CMD_CHARLEFTEXTEND },
+    KeyBinding{ 'F', CONTROL, wxSTC_CMD_CHARRIGHT },
+    KeyBinding{ 'F', CONTROL | SHIFT, wxSTC_CMD_CHARRIGHTEXTEND },
+    KeyBinding{ 'P', CONTROL, wxSTC_CMD_LINEUP },
+    KeyBinding{ 'P', CONTROL | SHIFT, wxSTC_CMD_LINEUPEXTEND },
+    KeyBinding{ 'N', CONTROL, wxSTC_CMD_LINEDOWN },
+    KeyBinding{ 'N', CONTROL | SHIFT, wxSTC_CMD_LINEDOWNEXTEND },
+    KeyBinding{ 'V', CONTROL, wxSTC_CMD_PAGEDOWN },
+    KeyBinding{ 'V', CONTROL | SHIFT, wxSTC_CMD_PAGEDOWNEXTEND },
+    KeyBinding{ 'D', CONTROL, wxSTC_CMD_CLEAR },
+    KeyBinding{ 'H', CONTROL, wxSTC_CMD_DELETEBACK },
+    KeyBinding{ 'K', CONTROL, wxSTC_CMD_DELLINERIGHT },
+    KeyBinding{ 'L', CONTROL, wxSTC_CMD_VERTICALCENTRECARET },
+};
+
+constexpr wxChar FIRST_PRINTABLE_CHARACTER = 0x20;
+
+// The characters macOS gives keys such as Forward Delete and Page Up, which aren't text.
+constexpr wxChar FIRST_FUNCTION_KEY_CHARACTER = 0xF700;
+constexpr wxChar LAST_FUNCTION_KEY_CHARACTER = 0xF8FF;
+
+void assignMacKeys(wxStyledTextCtrl* editor)
+{
+    for(const KeyBinding& binding : MAC_KEY_BINDINGS)
+    {
+        editor->CmdKeyAssign(binding.key, static_cast<int>(binding.modifiers), binding.command);
+    }
+
+    // A key Scintilla has no command for comes back as a character to type. With Control that's a control character,
+    // and with Option a function key's character, neither of which belongs in the text. Return and Tab still type.
+    editor->Bind(wxEVT_CHAR,
+                 [](wxKeyEvent& event)
+                 {
+                     const wxChar character = event.GetUnicodeKey();
+                     const bool isControlCharacter = event.RawControlDown() && !event.CmdDown() &&
+                                                     character < FIRST_PRINTABLE_CHARACTER && character != L'\r' &&
+                                                     character != L'\t';
+                     const bool isFunctionKey =
+                         character >= FIRST_FUNCTION_KEY_CHARACTER && character <= LAST_FUNCTION_KEY_CHARACTER;
+                     if(!isControlCharacter && !isFunctionKey)
+                     {
+                         event.Skip();
+                     }
+                 });
+}
+#endif
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -54,6 +140,10 @@ EditorView::EditorView(wxWindow* parent, ThemeModel theme) : wxPanel(parent, wxI
     // it's lexed. With wxSTC_IDLESTYLING_AFTERVISIBLE it styles everything below the visible text in one go, which
     // takes two seconds for a 100 MB Python file.
     _editor->SetIdleStyling(wxSTC_IDLESTYLING_ALL);
+
+#ifdef __WXOSX__
+    assignMacKeys(_editor);
+#endif
 
     // Scintilla has no top padding setting, so the panel provides it, painted in the editor's background colour.
     const int padding = FromDIP(6);
