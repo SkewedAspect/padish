@@ -6,7 +6,9 @@
 #include <array>
 #include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 #include <wx/app.h>
@@ -18,6 +20,7 @@
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/numdlg.h>
+#include <wx/print.h>
 #include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/statusbr.h>
@@ -31,6 +34,7 @@
 #include "clients/editorPrintout.h"
 #include "clients/fontDialog.h"
 #include "clients/nativeTabArt.h"
+#include "clients/printPreviewFrame.h"
 #include "clients/syntax.h"
 
 // Managers
@@ -203,6 +207,25 @@ wxString formatTabName(const EditorPanel& panel)
 {
     const wxString name = panel.getDisplayName();
     return panel.getEditor()->GetModify() ? L"• " + name : name;
+}
+
+// Paper is white, so a printout takes the light mode theme whatever mode the window is in.
+ThemeModel loadPaperTheme()
+{
+    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+    return ThemeManager::loadTheme(ThemeManager::getThemesFolder(AppUtil::getDataFolder()), settings.lightTheme, false);
+}
+
+// wxWidgets shows macOS's print panel with the highest page as the last of a range to print, 9999 when nothing set it,
+// which chooses "Range from 1 to 9999" over All Pages. The largest int is what macOS keeps for all pages, so the panel
+// chooses All Pages; wxWidgets replaces it with the real page count after the panel closes.
+wxPrintDialogData buildPrintDialogData(const wxPageSetupDialogData& pageSetup)
+{
+    wxPrintDialogData printDialogData(pageSetup.GetPrintData());
+#ifdef __WXOSX__
+    printDialogData.SetMaxPage(std::numeric_limits<int>::max());
+#endif
+    return printDialogData;
 }
 
 // PCRE2 describes a problem in lowercase, without a full stop.
@@ -521,6 +544,7 @@ void EditorFrame::_buildMenuBar()
 
     // PadishApp keeps the page set up for every window, so it answers these.
     fileMenu->Append(wxID_PRINT_SETUP, "Page Set&up...\tCtrl+Shift+P");
+    fileMenu->Append(wxID_PREVIEW, "Print Pre&view");
     fileMenu->Append(wxID_PRINT, "&Print...\tCtrl+P");
     fileMenu->AppendSeparator();
     fileMenu->Append(wxID_EXIT);
@@ -958,7 +982,7 @@ void EditorFrame::_bindEncodingCommands()
 
 void EditorFrame::_bindPrintCommands()
 {
-    for(const int command : { wxID_PRINT_SETUP, wxID_PRINT })
+    for(const int command : { wxID_PRINT_SETUP, wxID_PREVIEW, wxID_PRINT })
     {
         Bind(
             wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& event)
@@ -1411,15 +1435,11 @@ void EditorFrame::print(wxPageSetupDialogData& pageSetup)
 {
     EditorPanel* panel = _getActivePanel();
     const wxStyledTextCtrl* editor = panel->getEditor();
-    wxPrintDialogData printDialogData(pageSetup.GetPrintData());
+    wxPrintDialogData printDialogData = buildPrintDialogData(pageSetup);
     printDialogData.EnableSelection(editor->GetSelectionStart() < editor->GetSelectionEnd());
     wxPrinter printer(&printDialogData);
-
-    // Paper is white, so the printout takes the light mode theme whatever mode the window is in.
-    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
-    const ThemeModel theme =
-        ThemeManager::loadTheme(ThemeManager::getThemesFolder(AppUtil::getDataFolder()), settings.lightTheme, false);
-    EditorPrintout printout(*panel, theme, pageSetup, printer);
+    EditorPrintout printout(*panel, loadPaperTheme(), pageSetup,
+                            [&printer] { return printer.GetPrintDialogData().GetSelection(); });
     if(printer.Print(this, &printout, true))
     {
         pageSetup.SetPrintData(printer.GetPrintDialogData().GetPrintData());
@@ -1429,6 +1449,34 @@ void EditorFrame::print(wxPageSetupDialogData& pageSetup)
         DialogUtil::showError(this, wxString::Format(L"Couldn’t print “%s”.", panel->getDisplayName()),
                               L"The system couldn’t start printing.");
     }
+}
+
+void EditorFrame::showPrintPreview(const wxPageSetupDialogData& pageSetup)
+{
+    EditorPanel* panel = _getActivePanel();
+    const ThemeModel theme = loadPaperTheme();
+
+    // The whole tab, also when printed from the preview: its Print button prints through a wxPrinter of the preview's
+    // own, which the printout can't ask about the selection.
+    const auto wholeTab = []
+    {
+        return false;
+    };
+    wxPrintDialogData printDialogData = buildPrintDialogData(pageSetup);
+    auto preview =
+        std::make_unique<wxPrintPreview>(new EditorPrintout(*panel, theme, pageSetup, wholeTab),
+                                         new EditorPrintout(*panel, theme, pageSetup, wholeTab), &printDialogData);
+    if(!preview->IsOk())
+    {
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t preview “%s”.", panel->getDisplayName()),
+                              L"There’s no printer to lay out the pages for.");
+        return;
+    }
+
+    auto* previewFrame = new PrintPreviewFrame(preview.release(), this,
+                                               wxString::Format(L"Print Preview of “%s”", panel->getDisplayName()));
+    previewFrame->Initialize();
+    previewFrame->Show();
 }
 
 // There's no question first: Undo brings the changes back.

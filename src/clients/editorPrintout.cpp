@@ -3,6 +3,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <cstddef>
+#include <utility>
 #include <wx/dc.h>
 #include <wx/font.h>
 
@@ -24,10 +25,10 @@ constexpr int LINES_ABOVE_AND_BELOW = 4;
 }
 
 EditorPrintout::EditorPrintout(EditorPanel& panel, const ThemeModel& theme, const wxPageSetupDialogData& pageSetup,
-                               const wxPrinter& printer)
+                               PrintsSelection printsSelection)
     : wxPrintout(panel.getDisplayName()),
       _pageSetup(pageSetup),
-      _printer(printer),
+      _printsSelection(std::move(printsSelection)),
       _name(panel.getDisplayName())
 {
     wxStyledTextCtrl* editor = panel.getEditor();
@@ -70,19 +71,27 @@ EditorPrintout::EditorPrintout(EditorPanel& panel, const ThemeModel& theme, cons
 
 EditorPrintout::~EditorPrintout()
 {
-    // Gives up its share of the document.
-    _view->Destroy();
+    // Gives up its share of the document, unless it closed with the tab.
+    if(_view.get() != nullptr)
+    {
+        _view->Destroy();
+    }
 }
 
 void EditorPrintout::OnPreparePrinting()
 {
-    const bool printsSelection = _printer.GetPrintDialogData().GetSelection() && _selectionStart < _selectionEnd;
+    _pageStarts.clear();
+    if(_view.get() == nullptr)
+    {
+        return;
+    }
+
+    const bool printsSelection = _selectionStart < _selectionEnd && _printsSelection();
     int position = printsSelection ? _selectionStart : 0;
     _end = printsSelection ? _selectionEnd : _view->GetLength();
 
     _layOutPage();
     wxDC* dc = GetDC();
-    _pageStarts.clear();
     do
     {
         _pageStarts.push_back(position);
@@ -114,7 +123,7 @@ bool EditorPrintout::HasPage(int page)
 bool EditorPrintout::OnPrintPage(int page)
 {
     wxDC* dc = GetDC();
-    if(dc == nullptr || !HasPage(page))
+    if(dc == nullptr || _view.get() == nullptr || !HasPage(page))
     {
         return false;
     }

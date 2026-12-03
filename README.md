@@ -103,7 +103,11 @@ changed since.
 File > Print prints the current tab, and File > Page Setup chooses the paper and orientation, which padish keeps
 until it quits, with 15 mm margins. A printout is in the Light Mode Theme's colours on white, whichever mode padish is
 in, with the tab's font at its size and its tab width, and its line numbers when the tab shows them. Long lines wrap
-at a word. Each page has the tab's name above the text and "Page 1 of 3" below it. There's no Print Preview.
+at a word. Each page has the tab's name above the text and "Page 1 of 3" below it.
+
+File > Print Preview shows the pages in a window of their own, and the other windows can't be used until it's closed
+with its Close button, Escape, or Control+W (Command+W on macOS). It always shows the whole tab, and its Print button
+prints the whole tab.
 
 When the tab has a selection, the print dialog on Windows offers to print only that.
 
@@ -159,9 +163,9 @@ The Mac icon, `resources/macos/padish.icns`, is made from it by a script, which 
 scripts/makeMacIcon.sh
 ```
 
-The Settings pages' icons are Font Awesome Free SVGs in `resources/icons/`, compiled in by file name: `gear.svg` is
-`GEAR_ICON_SVG` in the generated `builtInIcons.h`. padish draws them in its own colour, which replaces their
-`fill="currentColor"`, so another icon added there needs that fill too.
+The icons of the Settings pages and the print preview's buttons are Font Awesome Free SVGs in `resources/icons/`,
+compiled in by file name: `gear.svg` is `GEAR_ICON_SVG` in the generated `builtInIcons.h`. padish draws them in its own
+colour, which replaces their `fill="currentColor"`, so another icon added there needs that fill too.
 
 ## Formatting and linting
 

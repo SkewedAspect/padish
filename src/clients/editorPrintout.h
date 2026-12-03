@@ -4,11 +4,13 @@
 
 #pragma once
 
+#include <functional>
 #include <vector>
 #include <wx/cmndata.h>
 #include <wx/gdicmn.h>
 #include <wx/print.h>
 #include <wx/stc/stc.h>
+#include <wx/weakref.h>
 
 // Clients
 #include "clients/editorPanel.h"
@@ -19,13 +21,16 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 // A tab's text on paper, in the theme's colours on white, with the tab's font, tab width and line numbers. Long lines
-// wrap. Each page has the tab's name above the text and its number below. The tab must outlive the printout.
+// wrap. Each page has the tab's name above the text and its number below. The page setup must outlive the printout; the
+// tab needn't, but once it closes there's nothing left to print.
 class EditorPrintout : public wxPrintout
 {
 public:
-    // The printer's dialog says whether to print only the tab's selection.
+    // Asked as printing starts, once the printer's dialog has closed: whether to print only the tab's selection.
+    using PrintsSelection = std::function<bool()>;
+
     EditorPrintout(EditorPanel& panel, const ThemeModel& theme, const wxPageSetupDialogData& pageSetup,
-                   const wxPrinter& printer);
+                   PrintsSelection printsSelection);
     ~EditorPrintout() override;
 
     EditorPrintout(const EditorPrintout&) = delete;
@@ -40,12 +45,12 @@ public:
 
 private:
     const wxPageSetupDialogData& _pageSetup;
-    const wxPrinter& _printer;
+    PrintsSelection _printsSelection;
     wxString _name;
 
     // Hidden, and sharing the tab's document, so the text and its styling are the tab's but the colours are the
-    // printout's.
-    wxStyledTextCtrl* _view;
+    // printout's. A child of the tab, so it closes with it.
+    wxWeakRef<wxStyledTextCtrl> _view;
 
     int _selectionStart;
     int _selectionEnd;

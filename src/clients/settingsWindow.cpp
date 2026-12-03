@@ -2,8 +2,6 @@
 // Settings Window
 //----------------------------------------------------------------------------------------------------------------------
 
-#include <algorithm>
-#include <array>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -51,6 +49,7 @@
 #include "utils/colour.h"
 #include "utils/dialog.h"
 #include "utils/font.h"
+#include "utils/icon.h"
 
 // Generated
 #include "builtInIcons.h"
@@ -72,57 +71,16 @@ constexpr int LABEL_GAP = 8;
 constexpr int PAGE_ICON_SIZE = 32;
 constexpr double PAGE_PICTURE_SHARE = 17.0 / PAGE_ICON_SIZE;
 
-// Widens an SVG's viewBox into a square around its middle, so the picture takes the given share of the image's side,
-// centred. Without a viewBox of four numbers the SVG is left as it is.
-void padViewBox(wxString& svg, double share)
-{
-    const wxString key = "viewBox=\"";
-    const int keyStart = svg.Find(key);
-    if(keyStart == wxNOT_FOUND)
-    {
-        return;
-    }
-    const std::size_t valueStart = static_cast<std::size_t>(keyStart) + key.length();
-    const std::size_t valueEnd = svg.find('"', valueStart);
-    if(valueEnd == wxString::npos)
-    {
-        return;
-    }
-
-    const wxArrayString numbers = wxSplit(svg.substr(valueStart, valueEnd - valueStart), ' ');
-    std::array<double, 4> box{};
-    if(numbers.size() != box.size())
-    {
-        return;
-    }
-    for(std::size_t index = 0; index < box.size(); ++index)
-    {
-        if(!numbers[index].ToCDouble(&box.at(index)))
-        {
-            return;
-        }
-    }
-
-    const auto [left, top, width, height] = box;
-    const double side = std::max(width, height) / share;
-    svg.replace(valueStart, valueEnd - valueStart,
-                wxString::FromCDouble(left + ((width - side) / 2)) + " " +
-                    wxString::FromCDouble(top + ((height - side) / 2)) + " " + wxString::FromCDouble(side) + " " +
-                    wxString::FromCDouble(side));
-}
-
-// Font Awesome's icons draw in currentColor, the text colour of the HTML around them, which a bitmap doesn't have.
 // macOS draws the icons of pages that aren't selected in its secondary text colour, a grey that the text colour at 60%
 // opacity matches.
+constexpr unsigned char PAGE_ICON_ALPHA = 153;
+
 wxBitmapBundle buildPageIcon(const char* iconSVG)
 {
-    const wxColour colour = ColourUtil::toOpaqueRGB(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT),
-                                                    wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE));
-    wxString svg = wxString::FromUTF8(iconSVG);
-    svg.Replace(R"(fill="currentColor")",
-                wxString::Format(R"(fill="%s" fill-opacity="0.6")", colour.GetAsString(wxC2S_HTML_SYNTAX)));
-    padViewBox(svg, PAGE_PICTURE_SHARE);
-    return wxBitmapBundle::FromSVG(svg.utf8_str().data(), wxSize(PAGE_ICON_SIZE, PAGE_ICON_SIZE));
+    const wxColour text = ColourUtil::toOpaqueRGB(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT),
+                                                  wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE));
+    const wxColour colour(text.Red(), text.Green(), text.Blue(), PAGE_ICON_ALPHA);
+    return IconUtil::fromSVG(iconSVG, colour, PAGE_ICON_SIZE, PAGE_PICTURE_SHARE);
 }
 
 // On macOS, Settings is a frame with a toolbar tool per page, labelled with the page's name. An icon keeps the colour

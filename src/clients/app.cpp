@@ -118,6 +118,17 @@ public:
                 }
             },
             wxID_PRINT);
+        Bind(
+            wxEVT_MENU,
+            [this](wxCommandEvent&)
+            {
+                EditorFrame* frame = _findFrontFrame();
+                if(frame != nullptr)
+                {
+                    frame->showPrintPreview(*_pageSetup);
+                }
+            },
+            wxID_PREVIEW);
 
         // The editor windows send these up as their documents change.
         _sessionKeeper = std::make_unique<SessionKeeper>(dataFolder);

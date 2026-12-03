@@ -617,12 +617,13 @@ Pastel on Dark, ported from the ACE editor by Dennis Thompson, is under the MIT 
 
 ## Font Awesome
 
-The icons of the Settings pages, `resources/icons/gear.svg`, `resources/icons/pen-to-square.svg` and
-`resources/icons/code.svg`, are from Font Awesome Free 7.3.1, Copyright 2026 Fonticons, Inc., https://fontawesome.com.
-They are under the Creative Commons Attribution 4.0 International licence,
-https://creativecommons.org/licenses/by/4.0/, as the Font Awesome Free licence, https://fontawesome.com/license/free,
-says. The files are as Font Awesome publishes them, each with its credit. padish changes how it draws them: in its own
-colour instead of the text colour, and smaller, centred in a square.
+The icons in `resources/icons/`, on the Settings pages (`gear.svg`, `pen-to-square.svg` and `code.svg`) and the print
+preview's buttons (`print.svg`, `angles-left.svg`, `angle-left.svg`, `angle-right.svg`, `angles-right.svg`,
+`magnifying-glass-minus.svg`, `magnifying-glass-plus.svg` and `xmark.svg`), are from Font Awesome Free 7.3.1, Copyright
+2026 Fonticons, Inc., https://fontawesome.com. They are under the Creative Commons Attribution 4.0 International
+licence, https://creativecommons.org/licenses/by/4.0/, as the Font Awesome Free licence,
+https://fontawesome.com/license/free, says. The files are as Font Awesome publishes them, each with its credit. padish
+changes how it draws them: in its own colour instead of the text colour, and smaller, centred in a square.
 
 ## Hack
 

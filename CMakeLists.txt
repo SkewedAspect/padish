@@ -128,6 +128,7 @@ add_executable(padish WIN32 MACOSX_BUNDLE
     src/clients/findDialog.cpp
     src/clients/fontDialog.cpp
     src/clients/nativeTabArt.cpp
+    src/clients/printPreviewFrame.cpp
     src/clients/sessionKeeper.cpp
     src/clients/settingsWindow.cpp
     src/clients/syntax.cpp
@@ -136,6 +137,7 @@ add_executable(padish WIN32 MACOSX_BUNDLE
     src/utils/colour.cpp
     src/utils/dialog.cpp
     src/utils/font.cpp
+    src/utils/icon.cpp
     src/utils/spinCtrl.cpp
 )
 target_link_libraries(padish PRIVATE padishCore wx::aui wx::stc wx::core wx::base)
