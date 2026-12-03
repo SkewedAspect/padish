@@ -80,6 +80,7 @@ private:
     void _buildWindow();
     void _buildNotebook();
     void _buildMenuBar();
+    void _bindEncodingCommands();
     wxMenu* _buildLanguageMenu();
     void _buildStatusBar(const SettingsModel& settings);
 
@@ -120,7 +121,7 @@ private:
 
     static EditorPanel* _showOpenDocument(const wxString& path);
     bool _showLoadProblem(const wxString& path, const DocumentLoadResult& loaded);
-    void _reloadFromDisk(EditorPanel* panel);
+    void _reloadFromDisk(EditorPanel* panel, std::optional<Encoding> encoding = std::nullopt);
     void _checkDiskSoon();
     void _checkDisk(EditorPanel* panel);
     void _onOpen();

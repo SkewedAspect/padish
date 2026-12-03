@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -99,7 +100,7 @@ const char* formatEncoding(Encoding encoding)
     return "utf8";
 }
 
-Encoding readEncoding(const wxConfigBase& config, const wxString& key)
+std::optional<Encoding> readEncoding(const wxConfigBase& config, const wxString& key)
 {
     const wxString value = config.Read(key, wxEmptyString);
     for(const Encoding encoding :
@@ -110,7 +111,7 @@ Encoding readEncoding(const wxConfigBase& config, const wxString& key)
             return encoding;
         }
     }
-    return Encoding::UTF8;
+    return std::nullopt;
 }
 
 const char* formatLineEnding(LineEnding lineEnding)
@@ -218,12 +219,16 @@ SessionTabModel readTab(const wxConfigBase& config, const wxString& group)
     tab.overrides = ConfigUtil::readEditorOverrides(config, group);
     tab.language = readLanguage(config, group + "/" + LANGUAGE_KEY);
     tab.stamp = readFileStamp(config, group + "/" + FILE_STAMP_KEY);
+    if(!tab.path.empty())
+    {
+        tab.encoding = readEncoding(config, group + "/" + ENCODING_KEY);
+    }
 
     const wxString unsavedGroup = group + "/" + UNSAVED_GROUP;
     if(config.HasGroup(unsavedGroup))
     {
         UnsavedDocumentModel unsaved;
-        unsaved.encoding = readEncoding(config, unsavedGroup + "/" + ENCODING_KEY);
+        unsaved.encoding = readEncoding(config, unsavedGroup + "/" + ENCODING_KEY).value_or(Encoding::UTF8);
         unsaved.lineEnding = readLineEnding(config, unsavedGroup + "/" + LINE_ENDING_KEY);
         tab.unsaved = unsaved;
     }
@@ -290,6 +295,10 @@ void writeTab(wxConfigBase& config, const wxString& group, const SessionTabModel
     if(tab.stamp)
     {
         config.Write(group + "/" + FILE_STAMP_KEY, formatFileStamp(*tab.stamp));
+    }
+    if(tab.encoding)
+    {
+        config.Write(group + "/" + ENCODING_KEY, formatEncoding(*tab.encoding));
     }
 
     if(tab.unsaved)

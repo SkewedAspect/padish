@@ -171,6 +171,66 @@ bool isUTF8(const std::string& bytes, std::size_t start)
     return true;
 }
 
+// How many bytes from offset Unicode counts as one ill-formed sequence, to replace with one U+FFFD: the longest start
+// of a well-formed sequence there, or the one byte when none starts there (a "maximal subpart", in section 3.9).
+std::size_t measureIllFormedUTF8(const std::string& bytes, std::size_t offset)
+{
+    const UTF8Lead leadInfo = getUTF8Lead(static_cast<unsigned char>(bytes[offset]));
+    std::size_t length = 1;
+    while(length < leadInfo.length && offset + length < bytes.size())
+    {
+        const auto byte = static_cast<unsigned char>(bytes[offset + length]);
+        const unsigned char min = length == 1 ? leadInfo.secondMin : 0x80;
+        const unsigned char max = length == 1 ? leadInfo.secondMax : 0xBF;
+        if(byte < min || byte > max)
+        {
+            break;
+        }
+        ++length;
+    }
+    return length;
+}
+
+void appendReplacement(DecodeResult& result)
+{
+    if(!result.unreadable)
+    {
+        result.unreadable = UnreadableBytes{ 0, result.text.size() };
+    }
+    ++result.unreadable->count;
+    appendUTF8(result.text, REPLACEMENT_CHARACTER);
+}
+
+DecodeResult decodeUTF8(std::string bytes, std::size_t start)
+{
+    if(isUTF8(bytes, start))
+    {
+        bytes.erase(0, start);
+        return { std::move(bytes), std::nullopt };
+    }
+
+    // Well-formed runs are copied whole.
+    DecodeResult result;
+    result.text.reserve(bytes.size());
+    std::size_t runStart = start;
+    std::size_t offset = start;
+    while(offset < bytes.size())
+    {
+        const UTF8Sequence sequence = readUTF8(bytes, offset);
+        if(sequence.length != 0)
+        {
+            offset += sequence.length;
+            continue;
+        }
+        result.text.append(bytes, runStart, offset - runStart);
+        appendReplacement(result);
+        offset += measureIllFormedUTF8(bytes, offset);
+        runStart = offset;
+    }
+    result.text.append(bytes, runStart, offset - runStart);
+    return result;
+}
+
 EncodeResult buildUnencodableResult(std::size_t offset, char32_t codePoint)
 {
     EncodeResult result;
@@ -209,48 +269,55 @@ void appendUTF16Unit(std::string& bytes, char32_t unit, bool bigEndian)
     }
 }
 
-// Converts the UTF-16 after a 2-byte BOM to UTF-8. Returns nothing when it isn't well-formed: an odd byte count, or a
-// surrogate without its pair.
-std::optional<std::string> readUTF16(const std::string& bytes, Encoding encoding)
+bool isHighSurrogate(char32_t unit)
 {
-    if(bytes.size() % 2 != 0)
-    {
-        return std::nullopt;
-    }
+    return unit >= 0xD800 && unit <= 0xDBFF;
+}
 
-    const bool bigEndian = encoding == Encoding::UTF16BE_BOM;
-    std::string text;
-    std::size_t offset = 2;
-    while(offset < bytes.size())
+bool isLowSurrogate(char32_t unit)
+{
+    return unit >= 0xDC00 && unit <= 0xDFFF;
+}
+
+// Converts the UTF-16 from start to UTF-8, replacing a surrogate without its pair, and an odd last byte, with U+FFFD.
+DecodeResult decodeUTF16(const std::string& bytes, std::size_t start, bool bigEndian)
+{
+    DecodeResult result;
+    result.text.reserve(bytes.size());
+    std::size_t offset = start;
+    while(offset + 1 < bytes.size())
     {
         const char32_t unit = readUTF16Unit(bytes, offset, bigEndian);
         offset += 2;
 
-        if(unit >= 0xDC00 && unit <= 0xDFFF)
+        if(isHighSurrogate(unit) && offset + 1 < bytes.size())
         {
-            return std::nullopt;
-        }
-        if(unit < 0xD800 || unit > 0xDBFF)
-        {
-            appendUTF8(text, unit);
-            continue;
+            const char32_t low = readUTF16Unit(bytes, offset, bigEndian);
+            if(isLowSurrogate(low))
+            {
+                offset += 2;
+
+                // A surrogate pair holds the code point minus 0x10000, ten bits in each half.
+                appendUTF8(result.text, 0x10000 + ((unit - 0xD800) << 10U) + (low - 0xDC00));
+                continue;
+            }
         }
 
-        if(offset >= bytes.size())
+        if(isHighSurrogate(unit) || isLowSurrogate(unit))
         {
-            return std::nullopt;
+            appendReplacement(result);
         }
-        const char32_t low = readUTF16Unit(bytes, offset, bigEndian);
-        offset += 2;
-        if(low < 0xDC00 || low > 0xDFFF)
+        else
         {
-            return std::nullopt;
+            appendUTF8(result.text, unit);
         }
-
-        // A surrogate pair holds the code point minus 0x10000, ten bits in each half.
-        appendUTF8(text, 0x10000 + ((unit - 0xD800) << 10U) + (low - 0xDC00));
     }
-    return text;
+
+    if(offset < bytes.size())
+    {
+        appendReplacement(result);
+    }
+    return result;
 }
 
 EncodeResult writeUTF16(const std::string& text, Encoding encoding)
@@ -357,21 +424,22 @@ DecodedText EncodingEngine::toUTF8(std::string bytes)
         return { Encoding::UTF8_BOM, std::move(bytes) };
     }
 
+    // UTF-16 only when it's well-formed after its BOM.
     if(hasPrefix(bytes, UTF16LE_BOM_BYTES))
     {
-        std::optional<std::string> text = readUTF16(bytes, Encoding::UTF16LE_BOM);
-        if(text)
+        DecodeResult decoded = decodeUTF16(bytes, UTF16LE_BOM_BYTES.size(), false);
+        if(!decoded.unreadable)
         {
-            return { Encoding::UTF16LE_BOM, std::move(*text) };
+            return { Encoding::UTF16LE_BOM, std::move(decoded.text) };
         }
     }
 
     if(hasPrefix(bytes, UTF16BE_BOM_BYTES))
     {
-        std::optional<std::string> text = readUTF16(bytes, Encoding::UTF16BE_BOM);
-        if(text)
+        DecodeResult decoded = decodeUTF16(bytes, UTF16BE_BOM_BYTES.size(), true);
+        if(!decoded.unreadable)
         {
-            return { Encoding::UTF16BE_BOM, std::move(*text) };
+            return { Encoding::UTF16BE_BOM, std::move(decoded.text) };
         }
     }
 
@@ -401,6 +469,26 @@ EncodeResult EncodingEngine::fromUTF8(std::string text, Encoding encoding)
 
     // Windows-1252 returns after the switch, so GCC and MSVC see a return on every control path.
     return writeWindows1252(text);
+}
+
+DecodeResult EncodingEngine::decode(std::string bytes, Encoding encoding)
+{
+    switch(encoding)
+    {
+        case Encoding::UTF8:
+        case Encoding::UTF8_BOM:
+        {
+            const std::size_t start = hasPrefix(bytes, UTF8_BOM_BYTES) ? UTF8_BOM_BYTES.size() : 0;
+            return decodeUTF8(std::move(bytes), start);
+        }
+        case Encoding::UTF16LE_BOM:
+            return decodeUTF16(bytes, hasPrefix(bytes, UTF16LE_BOM_BYTES) ? UTF16LE_BOM_BYTES.size() : 0, false);
+        case Encoding::UTF16BE_BOM:
+            return decodeUTF16(bytes, hasPrefix(bytes, UTF16BE_BOM_BYTES) ? UTF16BE_BOM_BYTES.size() : 0, true);
+        case Encoding::WINDOWS_1252:
+            break;
+    }
+    return { readWindows1252(bytes), std::nullopt };
 }
 
 //----------------------------------------------------------------------------------------------------------------------

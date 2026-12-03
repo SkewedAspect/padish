@@ -4,6 +4,7 @@
 
 #include <cerrno>
 #include <doctest/doctest.h>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
@@ -104,6 +105,69 @@ TEST_CASE("load reports a file that can't be read")
     CHECK(loaded.systemErrorCode == ENOENT);
     CHECK_FALSE(loaded.tooLarge);
     CHECK(loaded.text.empty());
+}
+
+TEST_CASE("load reads a file in the encoding it's given, and says where bytes couldn't be read")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("stray.txt");
+    createFile(path, "caf\xE9 au lait\nna\xC3\xAFve\n");
+
+    const DocumentLoadResult detected = DocumentManager::load(path);
+    CHECK(detected.document.encoding == Encoding::WINDOWS_1252);
+    CHECK(detected.document.fileEncoding == Encoding::WINDOWS_1252);
+    CHECK_FALSE(detected.unreadable);
+
+    const DocumentLoadResult chosen = DocumentManager::load(path, Encoding::UTF8);
+    CHECK(chosen.document.encoding == Encoding::UTF8);
+    CHECK(chosen.document.fileEncoding == Encoding::UTF8);
+    CHECK(chosen.text == "caf\xEF\xBF\xBD au lait\nna\xC3\xAFve\n");
+    CHECK(chosen.document.lineEnding == LineEnding::LF);
+    REQUIRE(chosen.document.stamp.has_value());
+    CHECK(chosen.document.stamp->size == 20);
+    REQUIRE(chosen.unreadable);
+    CHECK(chosen.unreadable->count == 1);
+    CHECK(chosen.unreadable->firstOffset == 3);
+}
+
+TEST_CASE("load in the encoding detection would choose reads the file the same")
+{
+    const TemporaryFolder folder;
+    for(const auto& [name, bytes] : {
+            std::pair{ "utf8.txt", "na\xC3\xAFve"s },
+            std::pair{ "bom.txt", "\xEF\xBB\xBFna\xC3\xAFve"s },
+            std::pair{ "little.txt", "\xFF\xFEn\0a\0\xEF\0"s },
+            std::pair{ "big.txt", "\xFE\xFF\0n\0a\0\xEF"s },
+            std::pair{ "windows.txt", "na\xEFve"s },
+        })
+    {
+        // INFO captures what it's given, and C++17 can't capture a structured binding.
+        const char* fileName = name;
+        INFO(fileName);
+        const wxString path = folder.getPath(fileName);
+        createFile(path, bytes);
+        const DocumentLoadResult detected = DocumentManager::load(path);
+        const DocumentLoadResult chosen = DocumentManager::load(path, detected.document.encoding);
+        CHECK(chosen.text == detected.text);
+        CHECK(chosen.document.encoding == detected.document.encoding);
+        CHECK_FALSE(chosen.unreadable);
+    }
+}
+
+TEST_CASE("findUnencodable finds the first character an encoding has no byte for")
+{
+    const std::string text = "caf\xC3\xA9 \xF0\x9F\x98\x80 \xE2\x98\x83";
+    for(const Encoding encoding : { Encoding::UTF8, Encoding::UTF8_BOM, Encoding::UTF16LE_BOM, Encoding::UTF16BE_BOM })
+    {
+        INFO(static_cast<int>(encoding));
+        CHECK_FALSE(DocumentManager::findUnencodable(text, encoding));
+    }
+
+    const std::optional<UnencodableCharacter> unencodable =
+        DocumentManager::findUnencodable(text, Encoding::WINDOWS_1252);
+    REQUIRE(unencodable);
+    CHECK(unencodable->offset == 6);
+    CHECK(unencodable->codePoint == 0x1F600);
 }
 
 TEST_CASE("load detects the language from the file's name, or a shebang in its decoded text")

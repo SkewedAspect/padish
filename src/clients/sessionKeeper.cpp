@@ -61,7 +61,13 @@ TabDocuments loadTabDocuments(const wxString& textFolder, const SessionTabModel&
 
     if(!tab.path.empty())
     {
-        documents.saved = DocumentManager::load(tab.path);
+        // A file that hasn't changed is read as the tab last read it, which may be in an encoding chosen for it. A
+        // changed one is detected again.
+        DocumentModel file;
+        file.path = tab.path;
+        file.stamp = tab.stamp;
+        const bool isUnchanged = tab.stamp && DocumentManager::checkDisk(file).status == DiskStatus::UNCHANGED;
+        documents.saved = DocumentManager::load(tab.path, isUnchanged ? tab.encoding : std::nullopt);
     }
     const bool isLoaded = !tab.path.empty() && !documents.saved.systemErrorCode && !documents.saved.tooLarge;
     if(!isLoaded)

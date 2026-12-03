@@ -67,6 +67,7 @@ SessionModel buildSession()
     saved.overrides.font = FontModel{ wxString::FromUTF8("\xC3\x89toile Mono"), 15 };
     saved.language = Language::PYTHON;
     saved.stamp = FileStamp{ 1764547200123456789, 12, 987654 };
+    saved.encoding = Encoding::UTF16BE_BOM;
 
     SessionTabModel untitled;
     untitled.tabID = 5;
@@ -85,6 +86,9 @@ SessionModel buildSession()
     edited.path = wxString::FromUTF8("/folder/\xC3\xA9" "dited.txt");
     edited.caret = 7;
     edited.unsaved = UnsavedDocumentModel{ Encoding::WINDOWS_1252, LineEnding::LF };
+
+    // Read as UTF-8, and changed to Windows-1252 since.
+    edited.encoding = Encoding::UTF8;
 
     // A file modified before 1970, and the largest numbers a size and index can hold.
     edited.stamp = FileStamp{ -1, UINT64_MAX, UINT64_MAX };
@@ -122,6 +126,7 @@ void checkSame(const SessionTabModel& actual, const SessionTabModel& expected)
         CHECK(actual.stamp->size == expected.stamp->size);
         CHECK(actual.stamp->index == expected.stamp->index);
     }
+    CHECK(actual.encoding == expected.encoding);
     REQUIRE(actual.unsaved.has_value() == expected.unsaved.has_value());
     if(actual.unsaved)
     {
@@ -192,6 +197,21 @@ TEST_CASE("a tab whose language padish doesn't know loads without one")
     REQUIRE_FALSE(loaded.windows[0].tabs.empty());
     CHECK(loaded.windows[0].tabs[0].path == "/folder/saved.txt");
     CHECK_FALSE(loaded.windows[0].tabs[0].language.has_value());
+}
+
+TEST_CASE("a tab whose file's encoding padish doesn't know loads without one, and an Untitled tab has none")
+{
+    const TemporaryFolder folder;
+    SessionConfig session(folder.getRootPath());
+    CHECK(SessionManager::save(session.config, folder.getPath("session"), buildSession(), buildTexts()));
+    session.config.Write("/windows/1/tabs/1/encoding", "ebcdic");
+
+    const SessionModel loaded = SessionManager::load(session.config, RestoreSession::ALL_DOCUMENTS);
+    REQUIRE_FALSE(loaded.windows.empty());
+    REQUIRE(loaded.windows[0].tabs.size() == 2);
+    CHECK(loaded.windows[0].tabs[0].path == "/folder/saved.txt");
+    CHECK_FALSE(loaded.windows[0].tabs[0].encoding.has_value());
+    CHECK_FALSE(loaded.windows[0].tabs[1].encoding.has_value());
 }
 
 TEST_CASE("the other choices bring back only the tabs with unsaved changes")

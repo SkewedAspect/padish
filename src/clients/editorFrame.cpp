@@ -74,6 +74,16 @@ enum MenuCommand
     LINE_ENDING_LF,
     LINE_ENDING_CRLF,
     LINE_ENDING_CR,
+    ENCODING_UTF8,
+    ENCODING_UTF8_BOM,
+    ENCODING_UTF16LE,
+    ENCODING_UTF16BE,
+    ENCODING_WINDOWS_1252,
+    REOPEN_UTF8,
+    REOPEN_UTF8_BOM,
+    REOPEN_UTF16LE,
+    REOPEN_UTF16BE,
+    REOPEN_WINDOWS_1252,
     INDENT_USING_SPACES,
     USE_DEFAULT_SETTINGS,
     AUTOMATIC_LANGUAGE,
@@ -105,6 +115,48 @@ constexpr std::array LINE_ENDING_COMMANDS = {
     LineEndingCommand{ LINE_ENDING_CRLF, LineEnding::CRLF, wxSTC_EOL_CRLF },
     LineEndingCommand{ LINE_ENDING_CR, LineEnding::CR, wxSTC_EOL_CR },
 };
+
+// Format > Encoding's items and File > Reopen with Encoding's, with the encoding each chooses.
+struct EncodingCommand
+{
+    int changeCommand;
+    int reopenCommand;
+    Encoding encoding;
+};
+
+constexpr std::array ENCODING_COMMANDS = {
+    EncodingCommand{ ENCODING_UTF8, REOPEN_UTF8, Encoding::UTF8 },
+    EncodingCommand{ ENCODING_UTF8_BOM, REOPEN_UTF8_BOM, Encoding::UTF8_BOM },
+    EncodingCommand{ ENCODING_UTF16LE, REOPEN_UTF16LE, Encoding::UTF16LE_BOM },
+    EncodingCommand{ ENCODING_UTF16BE, REOPEN_UTF16BE, Encoding::UTF16BE_BOM },
+    EncodingCommand{ ENCODING_WINDOWS_1252, REOPEN_WINDOWS_1252, Encoding::WINDOWS_1252 },
+};
+
+// File > Reopen with Encoding reads the file again in the encoding chosen. Format > Encoding chooses the one saving
+// writes, so its items are radio items, checked by the tab's.
+enum class EncodingMenu
+{
+    REOPEN,
+    CHANGE,
+};
+
+wxMenu* buildEncodingMenu(EncodingMenu kind)
+{
+    auto* menu = new wxMenu();
+    for(const EncodingCommand& item : ENCODING_COMMANDS)
+    {
+        const wxString label = EditorPanel::formatEncoding(item.encoding);
+        if(kind == EncodingMenu::REOPEN)
+        {
+            menu->Append(item.reopenCommand, label);
+        }
+        else
+        {
+            menu->AppendRadioItem(item.changeCommand, label);
+        }
+    }
+    return menu;
+}
 
 wxString formatLineEnding(LineEnding lineEnding)
 {
@@ -382,7 +434,8 @@ void EditorFrame::_buildWindow()
     Bind(EVT_LANGUAGE_DETECTED, [this](wxCommandEvent&) { _updateDocumentStatus(); });
     Bind(EVT_EDITOR_SETTINGS_APPLIED, [this](wxCommandEvent&) { _updateDocumentStatus(); });
 
-    // Sent once for each undo and redo, after the tab has looked at its line endings again.
+    // Sent once for each undo and redo, after the tab has looked at its line endings again, and for an encoding's undo
+    // and redo after the tab has taken the encoding.
     Bind(wxEVT_STC_MODIFIED,
          [this](wxStyledTextEvent& event)
          {
@@ -462,6 +515,7 @@ void EditorFrame::_buildMenuBar()
     fileMenu->Append(wxID_SAVE);
     fileMenu->Append(wxID_SAVEAS);
     fileMenu->Append(RELOAD_FROM_DISK, "Reload from &Disk");
+    fileMenu->AppendSubMenu(buildEncodingMenu(EncodingMenu::REOPEN), "Reopen with &Encoding");
     fileMenu->AppendSeparator();
     fileMenu->Append(wxID_EXIT);
 
@@ -505,6 +559,7 @@ void EditorFrame::_buildMenuBar()
     lineEndingMenu->AppendRadioItem(LINE_ENDING_CRLF, "&CRLF (Windows)");
     lineEndingMenu->AppendRadioItem(LINE_ENDING_CR, "C&R (classic Mac OS)");
     formatMenu->AppendSubMenu(lineEndingMenu, "&Line Endings");
+    formatMenu->AppendSubMenu(buildEncodingMenu(EncodingMenu::CHANGE), "&Encoding");
     formatMenu->AppendSeparator();
     formatMenu->Append(USE_DEFAULT_SETTINGS, "Use &Default Settings");
 
@@ -648,6 +703,8 @@ void EditorFrame::_buildMenuBar()
         },
         RELOAD_FROM_DISK);
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _reloadFromDisk(_getActivePanel()); }, RELOAD_FROM_DISK);
+
+    _bindEncodingCommands();
 
     // Cut, Copy, Paste and Select All go to whichever control has focus, but wxWidgets sends Undo and Redo to the frame
     // even when a text field in the find dialog has focus.
@@ -845,6 +902,53 @@ void EditorFrame::_buildMenuBar()
 }
 
 // Check items, not radio items: while Automatic is checked, no language is.
+void EditorFrame::_bindEncodingCommands()
+{
+    // The checked encoding is the one saving writes. Choosing another leaves the tab unsaved until the next save.
+    // Reopening reads the file again in the encoding chosen, with no question, since Undo brings back the text before.
+    for(const EncodingCommand& item : ENCODING_COMMANDS)
+    {
+        Bind(
+            wxEVT_UPDATE_UI,
+            [this, item](wxUpdateUIEvent& event)
+            {
+                const EditorPanel* panel = _getActivePanel();
+                event.Check(panel != nullptr && panel->getDocument().encoding == item.encoding);
+                event.Enable(_findWindowInFront() == nullptr);
+            },
+            item.changeCommand);
+        Bind(
+            wxEVT_MENU,
+            [this, item](wxCommandEvent&)
+            {
+                EditorPanel* panel = _getActivePanel();
+                if(panel->getDocument().encoding == item.encoding || !panel->changeEncoding(item.encoding))
+                {
+                    return;
+                }
+
+                // Scintilla doesn't report leaving the save point for this, as it does for an edit.
+                _updateTabLabel(panel);
+                _updateTitle();
+                _updateDocumentStatus();
+                _sendSessionEvent(EVT_SAVE_SESSION);
+            },
+            item.changeCommand);
+
+        Bind(
+            wxEVT_UPDATE_UI,
+            [this](wxUpdateUIEvent& event)
+            {
+                const EditorPanel* panel = _getActivePanel();
+                event.Enable(panel != nullptr && !panel->getDocument().path.empty() && _findWindowInFront() == nullptr);
+            },
+            item.reopenCommand);
+        Bind(
+            wxEVT_MENU, [this, item](wxCommandEvent&) { _reloadFromDisk(_getActivePanel(), item.encoding); },
+            item.reopenCommand);
+    }
+}
+
 wxMenu* EditorFrame::_buildLanguageMenu()
 {
     // The menu bar owns its menus, submenus included.
@@ -1287,9 +1391,9 @@ bool EditorFrame::_showLoadProblem(const wxString& path, const DocumentLoadResul
 }
 
 // There's no question first: Undo brings the changes back.
-void EditorFrame::_reloadFromDisk(EditorPanel* panel)
+void EditorFrame::_reloadFromDisk(EditorPanel* panel, std::optional<Encoding> encoding)
 {
-    const DocumentLoadResult loaded = DocumentManager::load(panel->getDocument().path);
+    const DocumentLoadResult loaded = DocumentManager::load(panel->getDocument().path, encoding);
     if(_showLoadProblem(panel->getDocument().path, loaded))
     {
         return;
@@ -1298,6 +1402,14 @@ void EditorFrame::_reloadFromDisk(EditorPanel* panel)
     _updateTabLabel(panel);
     _updateTitle();
     _updateDocumentStatus();
+
+    // The session keeps the encoding a file was read in, which may have changed without the text.
+    _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+
+    if(loaded.unreadable)
+    {
+        panel->showUnreadableBytes(*loaded.unreadable);
+    }
 }
 
 // Waits until the event that activated the window or showed the tab is done. A window that isn't active, because it's
@@ -1685,7 +1797,7 @@ void EditorFrame::_updateDocumentStatus()
         return;
     }
     SetStatusText(formatIndentation(panel->getEditorSettings()), INDENTATION_FIELD);
-    SetStatusText(panel->formatEncoding(), ENCODING_FIELD);
+    SetStatusText(EditorPanel::formatEncoding(panel->getDocument().encoding), ENCODING_FIELD);
     SetStatusText(formatLineEnding(panel->getDocument().lineEnding), LINE_ENDING_FIELD);
     SetStatusText(SyntaxStyler::getDisplayName(panel->getLanguage()), LANGUAGE_FIELD);
 }

@@ -51,7 +51,11 @@ struct DocumentModel
     // Empty for a document that hasn't been saved yet.
     wxString path;
 
+    // What saving writes.
     Encoding encoding = Encoding::UTF8;
+
+    // What padish last read or wrote the file in. Format > Encoding changes only the encoding above, until a save.
+    Encoding fileEncoding = Encoding::UTF8;
 
     // As detected when the file was opened.
     LineEnding lineEnding = LineEnding::NONE;
@@ -74,6 +78,16 @@ struct UnencodableCharacter
 
     // U+FFFD when the text at offset isn't valid UTF-8.
     char32_t codePoint = 0;
+};
+
+// Bytes a file's encoding couldn't read, each run of them now U+FFFD in the text.
+struct UnreadableBytes
+{
+    // How many U+FFFD were put in.
+    std::size_t count = 0;
+
+    // The first one's byte offset into the UTF-8 text, which is also the editor's position.
+    std::size_t firstOffset = 0;
 };
 
 // Byte offsets where one text differs from another: replacing the first text's bytes from start to beforeEnd with

@@ -64,6 +64,35 @@ std::optional<int> findNewPosition(const TextChange& change, int position)
     return std::nullopt;
 }
 
+// padish's only undo actions of its own are changes of encoding. Each one's token holds the encodings before and after,
+// one in each byte.
+struct EncodingChange
+{
+    Encoding before;
+    Encoding after;
+};
+
+constexpr unsigned int ENCODING_TOKEN_SHIFT = 8;
+constexpr unsigned int ENCODING_TOKEN_MASK = 0xFF;
+
+int buildEncodingToken(EncodingChange change)
+{
+    return static_cast<int>((static_cast<unsigned int>(change.before) << ENCODING_TOKEN_SHIFT) |
+                            static_cast<unsigned int>(change.after));
+}
+
+EncodingChange readEncodingToken(int token)
+{
+    const auto bits = static_cast<unsigned int>(token);
+    return { static_cast<Encoding>(bits >> ENCODING_TOKEN_SHIFT), static_cast<Encoding>(bits & ENCODING_TOKEN_MASK) };
+}
+
+wxString describeUnencodable(const wxString& encodingName, const UnencodableCharacter& unencodable, int line)
+{
+    return wxString::Format(L"%s has no character for “%s” on line %d.", encodingName,
+                            wxString(wxUniChar(unencodable.codePoint)), line + 1);
+}
+
 // Files dropped on the editor open as they would from File > Open. Dropped text goes to Scintilla the way
 // wxStyledTextCtrl's own drop target, which this one replaces, passes it on.
 class EditorDropTarget : public wxDropTarget
@@ -174,8 +203,9 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, ThemeM
 
     // wxWidgets copies the text of every change into the event it sends, at four bytes per character, which doubles
     // the memory a large file takes to load. padish follows the save point and the caret instead, and asks only for
-    // the last step of each undo and redo, which can bring back other line endings.
-    _editor->SetModEventMask(wxSTC_LASTSTEPINUNDOREDO);
+    // the last step of each undo and redo, which can bring back other line endings, and for its own undo actions.
+    _editor->SetModEventMask(static_cast<int>(static_cast<unsigned int>(wxSTC_LASTSTEPINUNDOREDO) |
+                                              static_cast<unsigned int>(wxSTC_MOD_CONTAINER)));
 
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
 
@@ -188,7 +218,14 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, ThemeM
     _editor->Bind(wxEVT_STC_MODIFIED,
                   [this](wxStyledTextEvent& event)
                   {
-                      if(_hasReplacedLineEndings)
+                      const auto type = static_cast<unsigned int>(event.GetModificationType());
+                      if((type & static_cast<unsigned int>(wxSTC_MOD_CONTAINER)) != 0)
+                      {
+                          const EncodingChange change = readEncodingToken(event.GetToken());
+                          const bool isUndo = (type & static_cast<unsigned int>(wxSTC_PERFORMED_UNDO)) != 0;
+                          _document.encoding = isUndo ? change.before : change.after;
+                      }
+                      else if(_hasReplacedLineEndings)
                       {
                           _detectLineEnding();
                       }
@@ -287,8 +324,12 @@ void EditorPanel::reloadDocument(const DocumentLoadResult& loaded)
     const int firstVisibleLine = _editor->DocLineFromVisible(_editor->GetFirstVisibleLine());
     const int firstVisiblePosition = _editor->PositionFromLine(firstVisibleLine);
 
+    const Encoding encoding = _document.encoding;
     _document = loaded.document;
+    _editor->BeginUndoAction();
     const TextChange change = _replaceChangedText(loaded.text);
+    _addEncodingUndoAction(encoding);
+    _editor->EndUndoAction();
     _editor->SetSavePoint();
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
     _hasReplacedLineEndings = true;
@@ -370,6 +411,54 @@ void EditorPanel::showMissingFile()
     dialog.ShowModal();
 }
 
+void EditorPanel::showUnreadableBytes(const UnreadableBytes& unreadable)
+{
+    const int position = static_cast<int>(unreadable.firstOffset);
+    _editor->GotoPos(position);
+
+    const int line = _editor->LineFromPosition(position) + 1;
+    const wxString places = unreadable.count == 1
+                                ? wxString::Format("in 1 place, on line %d", line)
+                                : wxString::Format("in %zu places, the first on line %d", unreadable.count, line);
+    wxMessageDialog dialog(
+        this, wxString::Format(L"Some of “%s” isn’t %s.", getDisplayName(), formatEncoding(_document.encoding)),
+        "Padish", wxOK | wxICON_WARNING);
+    dialog.SetExtendedMessage(
+        wxString::Format(L"Padish shows what it couldn’t read as \uFFFD, %s. Saving writes \uFFFD there.", places));
+    dialog.ShowModal();
+}
+
+bool EditorPanel::changeEncoding(Encoding encoding)
+{
+    const std::optional<UnencodableCharacter> unencodable = DocumentManager::findUnencodable(getText(), encoding);
+    if(unencodable)
+    {
+        const int position = static_cast<int>(unencodable->offset);
+        _editor->GotoPos(position);
+        wxMessageDialog dialog(
+            this, describeUnencodable(formatEncoding(encoding), *unencodable, _editor->LineFromPosition(position)),
+            "Padish", wxOK | wxICON_WARNING);
+        dialog.SetExtendedMessage(L"The file stays " + formatEncoding(_document.encoding) + ".");
+        dialog.ShowModal();
+        return false;
+    }
+
+    const Encoding before = _document.encoding;
+    _document.encoding = encoding;
+    _addEncodingUndoAction(before);
+    return true;
+}
+
+// Scintilla doesn't report leaving the save point for an undo action of padish's own, as it does for a change to the
+// text. Undoing back to the save point is reported.
+void EditorPanel::_addEncodingUndoAction(Encoding before)
+{
+    if(before != _document.encoding)
+    {
+        _editor->AddUndoAction(buildEncodingToken({ before, _document.encoding }), 0);
+    }
+}
+
 std::string_view EditorPanel::getText() const
 {
     // GetCharacterPointer() reads Scintilla's buffer in place, where GetTextRaw() would copy it once more first.
@@ -392,6 +481,10 @@ SessionTabModel EditorPanel::buildSessionTab() const
     tab.overrides = _overrides;
     tab.language = _chosenLanguage;
     tab.stamp = _document.stamp;
+    if(!_document.path.empty())
+    {
+        tab.encoding = _document.fileEncoding;
+    }
     if(hasUnsavedText())
     {
         tab.unsaved = UnsavedDocumentModel{ _document.encoding, _document.lineEnding };
@@ -407,10 +500,14 @@ void EditorPanel::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
     {
         // The unsaved text goes with the file as the tab last saw it, so a change made since shows up when checked.
         _document.stamp = tab.stamp;
+        const Encoding savedEncoding = _document.encoding;
         _document.encoding = tab.unsaved->encoding;
         _document.lineEnding = tab.unsaved->lineEnding;
         _editor->SetEOLMode(getEOLMode(_document.lineEnding));
+        _editor->BeginUndoAction();
         _replaceChangedText(*unsavedText);
+        _addEncodingUndoAction(savedEncoding);
+        _editor->EndUndoAction();
         _hasReplacedLineEndings = true;
         DocumentManager::detectLanguage(_document, *unsavedText);
         _detectionExcerpt = _readDetectionExcerpt();
@@ -487,6 +584,7 @@ bool EditorPanel::_saveTo(const wxString& path)
 
     const bool isNewPath = path != _document.path;
     document.stamp = saved.stamp;
+    document.fileEncoding = document.encoding;
     if(isNewPath)
     {
         DocumentManager::detectLanguage(document, getText());
@@ -512,11 +610,10 @@ bool EditorPanel::_confirmSaveAsUTF8(const UnencodableCharacter& unencodable)
     const int position = static_cast<int>(unencodable.offset);
     _editor->GotoPos(position);
 
-    const wxString message =
-        wxString::Format(L"%s has no character for “%s” on line %d.", formatEncoding(),
-                         wxString(wxUniChar(unencodable.codePoint)), _editor->LineFromPosition(position) + 1);
+    const wxString encodingName = formatEncoding(_document.encoding);
+    const wxString message = describeUnencodable(encodingName, unencodable, _editor->LineFromPosition(position));
     wxMessageDialog dialog(this, message, "Padish", wxYES_NO | wxICON_WARNING);
-    dialog.SetExtendedMessage(L"Save the file as UTF-8 instead? Programs that expect " + formatEncoding() +
+    dialog.SetExtendedMessage(L"Save the file as UTF-8 instead? Programs that expect " + encodingName +
                               L" may show some characters differently.");
     dialog.SetYesNoLabels("Save as UTF-8", "Cancel");
     return dialog.ShowModal() == wxID_YES;
@@ -624,9 +721,9 @@ void EditorPanel::_select(std::size_t start, std::size_t end)
 // Appearance
 //----------------------------------------------------------------------------------------------------------------------
 
-wxString EditorPanel::formatEncoding() const
+wxString EditorPanel::formatEncoding(Encoding encoding)
 {
-    switch(_document.encoding)
+    switch(encoding)
     {
         case Encoding::UTF8:
             return "UTF-8";

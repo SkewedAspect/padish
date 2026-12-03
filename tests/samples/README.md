@@ -75,3 +75,18 @@ In `crlf.txt`, with Regular Expression on:
 `windows1252.txt` holds `café — €5` and `naïve “quotes”`. The €, em dash and curly quotes are bytes in the range
 0x80 to 0x9F, where Windows-1252 differs from ISO-8859-1, so they show correctly only if padish decodes the file as
 Windows-1252.
+
+`strayByte.txt` is UTF-8 with one Windows-1252 byte, the é in its first line, so padish reads it as Windows-1252:
+the status bar says so, the first line's `café` is right, and the second line's `naïve` and `€5` show as `naÃ¯ve`
+and `â‚¬5`.
+
+- File > Reopen with Encoding > UTF-8: padish says some of the file isn't UTF-8, in 1 place, and the caret is on the
+  first line where `café` is now `caf�`. The second line is right and the status bar says UTF-8.
+- Undo: the Windows-1252 reading comes back, with Windows-1252 in the status bar.
+
+Format > Encoding changes what a save writes, not the text. On `utf8.txt`:
+
+- Choose UTF-16 LE: the tab and title show it unsaved and the status bar says UTF-16 LE. Undo goes back to UTF-8 and
+  saved; Redo forward again. Saving writes the file in UTF-16 LE, starting `FF FE`.
+- Choose Windows-1252: padish says Windows-1252 has no character for “👋” and moves the caret to it. The encoding
+  stays as it was.

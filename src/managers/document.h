@@ -30,6 +30,9 @@ struct DocumentLoadResult
 
     // The text is longer than the editor can hold.
     bool tooLarge = false;
+
+    // Not a failure: set when the file was read in a chosen encoding that couldn't read some of its bytes.
+    std::optional<UnreadableBytes> unreadable;
 };
 
 // At most one of the failure fields is set.
@@ -62,10 +65,14 @@ struct DiskCheckResult
 
 namespace DocumentManager
 {
-DocumentLoadResult load(const wxString& path);
+// Reads the file in the encoding given, or else the one EncodingEngine detects.
+DocumentLoadResult load(const wxString& path, std::optional<Encoding> encoding = std::nullopt);
 
 // The text is taken by value so a UTF-8 document's text becomes the file's bytes without a copy.
 DocumentSaveResult save(const DocumentModel& document, std::string text);
+
+// The first character in the UTF-8 text that the encoding has no bytes for, as save() would report it.
+std::optional<UnencodableCharacter> findUnencodable(std::string_view text, Encoding encoding);
 
 // Compares the document's file with its stamp. A file that was already missing at the last check counts as unchanged
 // while it stays missing, so its absence is reported once. A document without a file is always unchanged.

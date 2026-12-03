@@ -40,7 +40,7 @@ bool isSameStamp(const std::optional<FileStamp>& first, const std::optional<File
 
 //----------------------------------------------------------------------------------------------------------------------
 
-DocumentLoadResult DocumentManager::load(const wxString& path)
+DocumentLoadResult DocumentManager::load(const wxString& path, std::optional<Encoding> encoding)
 {
     DocumentLoadResult result;
 
@@ -55,15 +55,28 @@ DocumentLoadResult DocumentManager::load(const wxString& path)
     }
 
     // Windows-1252 text can grow to three times its size as UTF-8, so the limit applies after converting.
-    DecodedText decoded = EncodingEngine::toUTF8(std::move(file.bytes));
+    DecodedText decoded;
+    std::optional<UnreadableBytes> unreadable;
+    if(encoding)
+    {
+        DecodeResult chosen = EncodingEngine::decode(std::move(file.bytes), *encoding);
+        decoded = DecodedText{ *encoding, std::move(chosen.text) };
+        unreadable = chosen.unreadable;
+    }
+    else
+    {
+        decoded = EncodingEngine::toUTF8(std::move(file.bytes));
+    }
     if(decoded.text.size() > MAX_TEXT_SIZE)
     {
         result.tooLarge = true;
         return result;
     }
 
+    result.unreadable = unreadable;
     result.document.path = path;
     result.document.encoding = decoded.encoding;
+    result.document.fileEncoding = decoded.encoding;
     result.document.lineEnding = LineEndingEngine::detect(decoded.text);
     detectLanguage(result.document, decoded.text);
     result.document.stamp = stamp;
@@ -89,6 +102,11 @@ DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::str
         result.stamp = FileResourceAccess::getStamp(document.path);
     }
     return result;
+}
+
+std::optional<UnencodableCharacter> DocumentManager::findUnencodable(std::string_view text, Encoding encoding)
+{
+    return EncodingEngine::fromUTF8(std::string(text), encoding).unencodable;
 }
 
 DiskCheckResult DocumentManager::checkDisk(const DocumentModel& document)

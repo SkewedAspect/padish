@@ -49,6 +49,10 @@ struct SessionTabModel
     // The file as the tab last saw it. A tab with unsaved changes takes it back, so a change made while padish was
     // closed shows up at the first check.
     std::optional<FileStamp> stamp;
+
+    // The encoding the tab last read or wrote its file in. While the file keeps its stamp it's read in this again, so a
+    // file reopened in another encoding stays that way. Empty for an Untitled tab.
+    std::optional<Encoding> encoding;
 };
 
 struct SessionWindowModel

@@ -64,10 +64,14 @@ public:
 
     void showDocument(const DocumentLoadResult& loaded);
 
-    // Replaces the text with the file's as one undo step and marks it saved. Only the part that differs is replaced:
-    // Scintilla's undo history keeps both the removed and the inserted text, and the caret and view stay where they
-    // are when the change is elsewhere. When it covers them, they stay on the same line numbers.
+    // Replaces the text and encoding with the file's as one undo step and marks it saved. Only the part that differs
+    // is replaced: Scintilla's undo history keeps both the removed and the inserted text, and the caret and view stay
+    // where they are when the change is elsewhere. When it covers them, they stay on the same line numbers.
     void reloadDocument(const DocumentLoadResult& loaded);
+
+    // Gives the document the encoding for its next save, as an undo step of its own, so the tab shows as changed. When
+    // the encoding has no character for some of the text, says so, moves the caret there and returns false.
+    bool changeEncoding(Encoding encoding);
 
     // Converts every line break to LF, CRLF or CR as one undo step, and new lines get the same.
     void convertLineEndings(LineEnding lineEnding);
@@ -80,6 +84,9 @@ public:
 
     // Says the file was deleted or moved, and that its text is still open.
     void showMissingFile();
+
+    // Says the file had bytes its encoding couldn't read, and moves the caret to the first.
+    void showUnreadableBytes(const UnreadableBytes& unreadable);
 
     SessionTabModel buildSessionTab() const;
 
@@ -104,7 +111,7 @@ public:
     // Replaces every match as one undo action. The result has no match.
     SearchResult replaceAll(const FindOptions& options);
 
-    wxString formatEncoding() const;
+    static wxString formatEncoding(Encoding encoding);
 
     // The language chosen from View > Language, or else the detected one.
     Language getLanguage() const;
@@ -155,6 +162,7 @@ private:
     void _updateEditorSettings();
     TextChange _replaceChangedText(std::string_view text);
     void _detectLineEnding();
+    void _addEncodingUndoAction(Encoding before);
     bool _saveTo(const wxString& path);
     void _select(std::size_t start, std::size_t end);
     bool _confirmSaveAsUTF8(const UnencodableCharacter& unencodable);

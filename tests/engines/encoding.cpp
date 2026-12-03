@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -52,6 +53,24 @@ std::string widenLatin1(const std::string& latin1, Encoding encoding)
         bytes += bigEndian ? "\0"s + character : character + "\0"s;
     }
     return bytes;
+}
+
+// The pattern with each ? as U+FFFD, which UTF-8 writes as EF BF BD.
+std::string withReplacements(std::string_view pattern)
+{
+    std::string text;
+    for(const char character : pattern)
+    {
+        if(character == '?')
+        {
+            text += "\xEF\xBF\xBD";
+        }
+        else
+        {
+            text += character;
+        }
+    }
+    return text;
 }
 }
 
@@ -284,6 +303,118 @@ TEST_CASE("fromUTF8 passes invalid UTF-8 through to UTF-8 and rejects it for the
         CHECK(result.unencodable->codePoint == U'�');
         CHECK(result.bytes.empty());
     }
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Reading as a chosen encoding
+//----------------------------------------------------------------------------------------------------------------------
+
+TEST_CASE("decode reads well-formed bytes in the chosen encoding, and fromUTF8 gives them back")
+{
+    const std::string text = "caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80\r\nend";
+    for(const Encoding encoding : { Encoding::UTF8, Encoding::UTF8_BOM, Encoding::UTF16LE_BOM, Encoding::UTF16BE_BOM })
+    {
+        INFO(static_cast<int>(encoding));
+        const std::string bytes = EncodingEngine::fromUTF8(text, encoding).bytes;
+        const DecodeResult decoded = EncodingEngine::decode(bytes, encoding);
+        CHECK(decoded.text == text);
+        CHECK_FALSE(decoded.unreadable);
+        CHECK(EncodingEngine::fromUTF8(decoded.text, encoding).bytes == bytes);
+    }
+}
+
+TEST_CASE("decode reads nothing as nothing in every encoding")
+{
+    for(const Encoding encoding :
+        { Encoding::UTF8, Encoding::UTF8_BOM, Encoding::UTF16LE_BOM, Encoding::UTF16BE_BOM, Encoding::WINDOWS_1252 })
+    {
+        INFO(static_cast<int>(encoding));
+        const DecodeResult decoded = EncodingEngine::decode("", encoding);
+        CHECK(decoded.text.empty());
+        CHECK_FALSE(decoded.unreadable);
+    }
+}
+
+TEST_CASE("decode drops the chosen encoding's BOM, and reads the bytes without one")
+{
+    CHECK(EncodingEngine::decode("\xEF\xBB\xBF" "abc", Encoding::UTF8).text == "abc");
+    CHECK(EncodingEngine::decode("\xEF\xBB\xBF" "abc", Encoding::UTF8_BOM).text == "abc");
+    CHECK(EncodingEngine::decode("abc", Encoding::UTF8_BOM).text == "abc");
+    CHECK(EncodingEngine::decode("\xFF\xFE" "a\0b\0"s, Encoding::UTF16LE_BOM).text == "ab");
+    CHECK(EncodingEngine::decode("a\0b\0"s, Encoding::UTF16LE_BOM).text == "ab");
+    CHECK(EncodingEngine::decode("\xFE\xFF" "\0a\0b"s, Encoding::UTF16BE_BOM).text == "ab");
+    CHECK(EncodingEngine::decode("\0a\0b"s, Encoding::UTF16BE_BOM).text == "ab");
+
+    // Another encoding's BOM is text: FF FE read big-endian is U+FFFE, which UTF-8 can hold.
+    CHECK(EncodingEngine::decode("\xFF\xFE" "\0a"s, Encoding::UTF16BE_BOM).text == "\xEF\xBF\xBE" "a");
+}
+
+TEST_CASE("decode reads every byte as Windows-1252, even UTF-8 and a BOM")
+{
+    const DecodeResult decoded = EncodingEngine::decode("\xEF\xBB\xBF" "caf\xC3\xA9 \x80", Encoding::WINDOWS_1252);
+    CHECK(decoded.text == "\xC3\xAF\xC2\xBB\xC2\xBF" "caf\xC3\x83\xC2\xA9 \xE2\x82\xAC");
+    CHECK_FALSE(decoded.unreadable);
+
+    std::string everyByte;
+    for(int value = 0; value < 256; ++value)
+    {
+        everyByte += static_cast<char>(value);
+    }
+    const DecodeResult all = EncodingEngine::decode(everyByte, Encoding::WINDOWS_1252);
+    CHECK_FALSE(all.unreadable);
+    CHECK(EncodingEngine::fromUTF8(all.text, Encoding::WINDOWS_1252).bytes == everyByte);
+}
+
+TEST_CASE("decode replaces a stray byte in UTF-8 and says where it is")
+{
+    for(const Encoding encoding : { Encoding::UTF8, Encoding::UTF8_BOM })
+    {
+        INFO(static_cast<int>(encoding));
+        const DecodeResult decoded = EncodingEngine::decode("caf\xE9 au lait \xC3\xA9", encoding);
+        CHECK(decoded.text == "caf\xEF\xBF\xBD au lait \xC3\xA9");
+        REQUIRE(decoded.unreadable);
+        CHECK(decoded.unreadable->count == 1);
+        CHECK(decoded.unreadable->firstOffset == 3);
+    }
+}
+
+TEST_CASE("decode replaces each of Unicode's maximal subparts of bad UTF-8 with one U+FFFD")
+{
+    // E2 82 starts the euro sign but stops short: one. C0 AF is an overlong slash, and C0 never starts a sequence:
+    // two. ED A0 80 is a surrogate, which ED's second byte can't reach: three. F4 90 is past U+10FFFF: two. A
+    // sequence cut short by the end: one.
+    const DecodeResult decoded =
+        EncodingEngine::decode("a\xE2\x82z\xC0\xAF" "b\xED\xA0\x80" "c\xF4\x90" "d\xF0\x9F\x98", Encoding::UTF8);
+    CHECK(decoded.text == withReplacements("a?z??b???c??d?"));
+    REQUIRE(decoded.unreadable);
+    CHECK(decoded.unreadable->count == 9);
+    CHECK(decoded.unreadable->firstOffset == 1);
+}
+
+TEST_CASE("decode replaces a lone surrogate and an odd last byte in UTF-16")
+{
+    // A high surrogate followed by a letter, a low surrogate alone, then a pair that makes U+1F600.
+    const DecodeResult little =
+        EncodingEngine::decode("\xFF\xFE" "a\0\x3D\xD8" "b\0\x00\xDE" "c\0\x3D\xD8\x00\xDE"s, Encoding::UTF16LE_BOM);
+    CHECK(little.text == withReplacements("a?b?c\xF0\x9F\x98\x80"));
+    REQUIRE(little.unreadable);
+    CHECK(little.unreadable->count == 2);
+    CHECK(little.unreadable->firstOffset == 1);
+
+    // A high surrogate at the very end, then a byte left over.
+    const DecodeResult big = EncodingEngine::decode("\xFE\xFF" "\0a\xD8\x3D" "b"s, Encoding::UTF16BE_BOM);
+    CHECK(big.text == withReplacements("a??"));
+    REQUIRE(big.unreadable);
+    CHECK(big.unreadable->count == 2);
+    CHECK(big.unreadable->firstOffset == 1);
+}
+
+TEST_CASE("decode gives the first replacement's place in the UTF-8 text, not in the file's bytes")
+{
+    // é is 2 bytes of UTF-16 and 2 of UTF-8; the euro sign 2 and 3.
+    const DecodeResult decoded = EncodingEngine::decode("\xFF\xFE" "\xE9\0\xAC\x20\x00\xDC"s, Encoding::UTF16LE_BOM);
+    REQUIRE(decoded.unreadable);
+    CHECK(decoded.unreadable->firstOffset == 5);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

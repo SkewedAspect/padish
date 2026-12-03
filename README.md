@@ -81,6 +81,23 @@ padish found.
 The Editor and Languages pages of Settings each end in a preview: a short sample shown the way a tab would show it,
 with the page's settings and the theme for the mode padish is in.
 
+## Encodings
+
+padish reads and writes UTF-8, UTF-8 with a BOM, UTF-16 LE and UTF-16 BE with a BOM, and Windows-1252. It detects a
+file's encoding as it opens it: a BOM decides it, and a file without one is UTF-8 when it can be, else Windows-1252.
+The status bar shows the encoding, and saving keeps it.
+
+- Format > Encoding chooses the encoding the next save writes. The text doesn't change, but the tab shows as unsaved,
+  and Undo goes back to the encoding before. When the new encoding has no character for some of the text, padish
+  says where and keeps the encoding it had.
+- File > Reopen with Encoding reads the file again in the encoding chosen, for a file detection got wrong, such as a
+  UTF-8 file with one stray byte, which reads as Windows-1252. Bytes the encoding can't read show as �, which saving
+  writes back; padish says how many there are and moves the caret to the first. Undo brings back the text and the
+  encoding from before.
+
+The session keeps the encoding each file was read in, so a reopened file opens the same way next time unless it has
+changed since.
+
 ## Keys on macOS
 
 On macOS the editor takes the keys macOS's own text fields do:

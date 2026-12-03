@@ -26,6 +26,14 @@ struct EncodeResult
     std::optional<UnencodableCharacter> unencodable;
 };
 
+struct DecodeResult
+{
+    std::string text;
+
+    // Set when some bytes couldn't be read in the encoding.
+    std::optional<UnreadableBytes> unreadable;
+};
+
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace EncodingEngine
@@ -39,6 +47,11 @@ DecodedText toUTF8(std::string bytes);
 // fail on text that isn't valid UTF-8, and Windows-1252 also fails on a character it has no byte for. Taken by value
 // for the same reason as toUTF8().
 EncodeResult fromUTF8(std::string text, Encoding encoding);
+
+// Converts the bytes to UTF-8 as the encoding, whatever toUTF8() would detect. A BOM of the encoding at the start is
+// dropped; either UTF-8 drops UTF-8's. Bytes the encoding can't read become U+FFFD: each of Unicode's maximal subparts
+// of ill-formed UTF-8, a UTF-16 surrogate without its pair, and UTF-16's odd last byte. Windows-1252 reads every byte.
+DecodeResult decode(std::string bytes, Encoding encoding);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
