@@ -7,6 +7,9 @@
 #include <wx/app.h>
 #include <wx/string.h>
 
+// Models
+#include "models/settings.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace AppUtil
@@ -14,6 +17,11 @@ namespace AppUtil
 // Turns off macOS's own window tabs, and with them Show Tab Bar and Show All Tabs in the View menu. Called before the
 // first window is made.
 void disableWindowTabbing(wxApp& app);
+
+// Makes padish's windows light or dark, or follow the system, and tells every window its colours changed. False when
+// the system won't let padish choose: GTK with GTK_THEME set or no settings portal, Windows before 10 1809, or any
+// build on wxWidgets 3.2.
+bool applyAppearance(wxApp& app, AppAppearance appearance);
 
 // Where padish keeps its settings, session and themes: ~/Library/Application Support/padish on macOS.
 wxString getDataFolder();

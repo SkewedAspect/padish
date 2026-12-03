@@ -153,7 +153,7 @@ void followAppearance(wxWindow* panel, const wxString& pageName, const char* ico
 
 // Shows the saved settings now, then again after every change, whenever Settings comes to the front, and when light or
 // dark mode changes. A change can also come from Format > Font... while Settings is open, themes from the themes folder
-// while another app is in front, and the previews show the theme for the mode the system is in.
+// while another app is in front, and the previews show the theme for the mode padish is in.
 void followSettings(wxWindow* panel, const std::function<void()>& showSettings)
 {
     showSettings();
@@ -268,7 +268,7 @@ wxString describeFont(const FontModel& font)
     return wxString::Format("%s %d pt", FontUtil::buildEditorFont(font.face, font.size).GetFaceName(), font.size);
 }
 
-// A short sample in a language, shown the way a tab would show it, with the theme for the mode the system is in. A
+// A short sample in a language, shown the way a tab would show it, with the theme for the mode padish is in. A
 // theme takes the colours it leaves out from the system, so another mode's theme can't be shown as it would look. The
 // sample can't be edited.
 class SettingsPreview : public EditorView
@@ -304,11 +304,14 @@ void addPreview(wxSizer* layout, wxStaticText* label, SettingsPreview* preview)
 class GeneralSettingsPanel : public wxPanel
 {
 public:
-    explicit GeneralSettingsPanel(wxWindow* parent);
+    GeneralSettingsPanel(wxWindow* parent, bool canChooseAppearance);
 
 private:
     void _showSettings();
 
+    wxRadioButton* _matchSystem;
+    wxRadioButton* _light;
+    wxRadioButton* _dark;
     wxRadioButton* _allDocuments;
     wxRadioButton* _unsavedDocuments;
     wxRadioButton* _noDocuments;
@@ -365,11 +368,17 @@ private:
 
 // macOS shows each page's icon in the window's toolbar, and tints only its own images, so padish draws the icons in the
 // colour of label text.
-template<typename Panel>
 class SettingsPage : public wxPreferencesPage
 {
 public:
-    SettingsPage(const char* name, const char* iconSVG) : _name(name), _iconSVG(iconSVG) { }
+    using CreatePanel = std::function<wxWindow*(wxWindow* parent)>;
+
+    SettingsPage(const char* name, const char* iconSVG, CreatePanel createPanel)
+        : _name(name),
+          _iconSVG(iconSVG),
+          _createPanel(std::move(createPanel))
+    {
+    }
 
     wxString GetName() const override
     {
@@ -383,7 +392,7 @@ public:
 
     wxWindow* CreateWindow(wxWindow* parent) override
     {
-        auto* panel = new Panel(parent);
+        wxWindow* panel = _createPanel(parent);
         followAppearance(panel, _name, _iconSVG);
         return panel;
     }
@@ -391,6 +400,7 @@ public:
 private:
     wxString _name;
     const char* _iconSVG;
+    CreatePanel _createPanel;
 };
 }
 
@@ -442,8 +452,11 @@ void SettingsPreview::show(Language language, const SettingsModel& settings, con
 // General page
 //----------------------------------------------------------------------------------------------------------------------
 
-GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
+GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent, bool canChooseAppearance) : wxPanel(parent, wxID_ANY)
 {
+    _matchSystem = new wxRadioButton(this, wxID_ANY, "Match System", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
+    _light = new wxRadioButton(this, wxID_ANY, "Light");
+    _dark = new wxRadioButton(this, wxID_ANY, "Dark");
     _allDocuments = new wxRadioButton(this, wxID_ANY, "All Documents", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
     _unsavedDocuments = new wxRadioButton(this, wxID_ANY, "Unsaved Documents");
     _noDocuments = new wxRadioButton(this, wxID_ANY, "No Documents");
@@ -451,6 +464,21 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
     _hideTabBarWithOneTab = new wxCheckBox(this, wxID_ANY, "Hide Tab Bar With One Tab");
 
     const int lineGap = FromDIP(LINE_GAP);
+
+    auto* appearance = new wxBoxSizer(wxVERTICAL);
+    appearance->Add(_matchSystem);
+    appearance->Add(_light, wxSizerFlags().Border(wxTOP, lineGap));
+    appearance->Add(_dark, wxSizerFlags().Border(wxTOP, lineGap));
+    if(!canChooseAppearance)
+    {
+        for(wxRadioButton* choice : { _matchSystem, _light, _dark })
+        {
+            choice->Disable();
+        }
+        auto* note = new wxStaticText(this, wxID_ANY, "This system doesn\u2019t let Padish choose.");
+        note->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+        appearance->Add(note, wxSizerFlags().Border(wxTOP, lineGap));
+    }
 
     auto* restoreSession = new wxBoxSizer(wxVERTICAL);
     restoreSession->Add(_allDocuments);
@@ -463,6 +491,8 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
 
     // Labels on the left and controls on the right, as macOS lays out its own settings.
     auto* form = new wxFlexGridSizer(2, FromDIP(wxSize(LABEL_GAP, ROW_GAP)));
+    form->Add(new wxStaticText(this, wxID_ANY, "Appearance:"), wxSizerFlags().Right());
+    form->Add(appearance);
     form->Add(new wxStaticText(this, wxID_ANY, "Restore Session:"), wxSizerFlags().Right());
     form->Add(restoreSession);
     form->Add(new wxStaticText(this, wxID_ANY, "Windows:"), wxSizerFlags().Right());
@@ -472,6 +502,21 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
     auto* layout = new wxBoxSizer(wxVERTICAL);
     layout->Add(form, wxSizerFlags().Border(wxALL, FromDIP(MARGIN)).CentreHorizontal());
     SetSizerAndFit(layout);
+
+    for(const auto& [button, value] : {
+            std::pair{ _matchSystem, AppAppearance::SYSTEM },
+            std::pair{ _light, AppAppearance::LIGHT },
+            std::pair{ _dark, AppAppearance::DARK },
+        })
+    {
+        const AppAppearance choice = value;
+        button->Bind(wxEVT_RADIOBUTTON,
+                     [this, choice](wxCommandEvent&)
+                     {
+                         EditorFrame::changeSettings(this, [choice](SettingsModel& settings)
+                                                     { settings.appearance = choice; });
+                     });
+    }
 
     _allDocuments->Bind(wxEVT_RADIOBUTTON,
                         [this](wxCommandEvent&)
@@ -515,6 +560,19 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent) : wxPanel(parent, w
 void GeneralSettingsPanel::_showSettings()
 {
     const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+    switch(settings.appearance)
+    {
+        case AppAppearance::SYSTEM:
+            _matchSystem->SetValue(true);
+            break;
+        case AppAppearance::LIGHT:
+            _light->SetValue(true);
+            break;
+        case AppAppearance::DARK:
+            _dark->SetValue(true);
+            break;
+    }
+
     switch(settings.restoreSession)
     {
         case RestoreSession::ALL_DOCUMENTS:
@@ -884,10 +942,16 @@ void SettingsWindow::open(wxWindow& opener)
         _editor = std::make_unique<wxPreferencesEditor>("Settings");
 
         // The editor owns its pages.
-        _editor->AddPage(std::make_unique<SettingsPage<GeneralSettingsPanel>>("General", GEAR_ICON_SVG).release());
         _editor->AddPage(
-            std::make_unique<SettingsPage<EditorSettingsPanel>>("Editor", PEN_TO_SQUARE_ICON_SVG).release());
-        _editor->AddPage(std::make_unique<SettingsPage<LanguageSettingsPanel>>("Languages", CODE_ICON_SVG).release());
+            std::make_unique<SettingsPage>("General", GEAR_ICON_SVG, [this](wxWindow* parent)
+                                           { return new GeneralSettingsPanel(parent, _canChooseAppearance); })
+                .release());
+        _editor->AddPage(std::make_unique<SettingsPage>("Editor", PEN_TO_SQUARE_ICON_SVG, [](wxWindow* parent)
+                                                        { return new EditorSettingsPanel(parent); })
+                             .release());
+        _editor->AddPage(std::make_unique<SettingsPage>("Languages", CODE_ICON_SVG, [](wxWindow* parent)
+                                                        { return new LanguageSettingsPanel(parent); })
+                             .release());
     }
 
     // wxPreferencesEditor needs Dismiss() before the window it was shown from is destroyed, and on Linux the dialog

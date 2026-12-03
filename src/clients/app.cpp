@@ -58,6 +58,11 @@ public:
         config->SetExpandEnvVars(false);
         wxConfigBase::Set(config.release());
 
+        // Before the first window, which would otherwise show the system's appearance first.
+        const bool canChooseAppearance =
+            AppUtil::applyAppearance(*this, SettingsManager::load(*wxConfig::Get()).appearance);
+        _settingsWindow = std::make_unique<SettingsWindow>(canChooseAppearance);
+
         // On macOS, wxWidgets' Quit menu item ends the app without closing any window, and quitting from the Dock or
         // logging out asks only the first window. Asking every window gives each one its unsaved-changes prompt.
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { _closeAllWindows(); }, wxID_EXIT);
@@ -77,7 +82,7 @@ public:
                 EditorFrame* frame = _findFrontFrame();
                 if(frame != nullptr)
                 {
-                    _settingsWindow.open(*frame);
+                    _settingsWindow->open(*frame);
                 }
             },
             wxID_PREFERENCES);
@@ -132,7 +137,8 @@ public:
 #endif
 
 private:
-    SettingsWindow _settingsWindow;
+    // Created in OnInit(), once padish knows whether the system lets it choose an appearance.
+    std::unique_ptr<SettingsWindow> _settingsWindow;
 
     // Created in OnInit(), once wxWidgets can make its timer.
     std::unique_ptr<SessionKeeper> _sessionKeeper;

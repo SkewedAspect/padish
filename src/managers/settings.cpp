@@ -31,6 +31,7 @@ constexpr const char* INDENT_USING_SPACES_KEY = "indentUsingSpaces";
 constexpr const char* SHOW_STATUS_BAR_KEY = "showStatusBar";
 constexpr const char* SHOW_TAB_BAR_WITH_ONE_TAB_KEY = "showTabBarWithOneTab";
 constexpr const char* RESTORE_SESSION_KEY = "restoreSession";
+constexpr const char* APPEARANCE_KEY = "appearance";
 constexpr const char* LIGHT_THEME_KEY = "lightTheme";
 constexpr const char* DARK_THEME_KEY = "darkTheme";
 constexpr const char* RECENT_FILES_GROUP = "recentFiles";
@@ -84,6 +85,33 @@ RestoreSession readRestoreSession(const wxConfigBase& config, RestoreSession def
     return defaultValue;
 }
 
+const char* formatAppearance(AppAppearance choice)
+{
+    switch(choice)
+    {
+        case AppAppearance::SYSTEM:
+            return "system";
+        case AppAppearance::LIGHT:
+            return "light";
+        case AppAppearance::DARK:
+            return "dark";
+    }
+    return "system";
+}
+
+AppAppearance readAppearance(const wxConfigBase& config, AppAppearance defaultValue)
+{
+    const wxString value = config.Read(APPEARANCE_KEY, wxEmptyString);
+    for(const AppAppearance choice : { AppAppearance::SYSTEM, AppAppearance::LIGHT, AppAppearance::DARK })
+    {
+        if(value == formatAppearance(choice))
+        {
+            return choice;
+        }
+    }
+    return defaultValue;
+}
+
 wxString getLanguageGroup(Language language)
 {
     const std::string_view key = LanguageEngine::toKey(language);
@@ -126,6 +154,7 @@ SettingsModel SettingsManager::load(const wxConfigBase& config)
     settings.showStatusBar = config.ReadBool(SHOW_STATUS_BAR_KEY, defaults.showStatusBar);
     settings.showTabBarWithOneTab = config.ReadBool(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, defaults.showTabBarWithOneTab);
     settings.restoreSession = readRestoreSession(config, defaults.restoreSession);
+    settings.appearance = readAppearance(config, defaults.appearance);
     settings.lightTheme = readThemeName(config, LIGHT_THEME_KEY, defaults.lightTheme);
     settings.darkTheme = readThemeName(config, DARK_THEME_KEY, defaults.darkTheme);
     for(const Language language : LanguageEngine::listLanguages())
@@ -153,6 +182,7 @@ bool SettingsManager::save(wxConfigBase& config, const SettingsModel& settings)
     config.Write(SHOW_STATUS_BAR_KEY, settings.showStatusBar);
     config.Write(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, settings.showTabBarWithOneTab);
     config.Write(RESTORE_SESSION_KEY, formatRestoreSession(settings.restoreSession));
+    config.Write(APPEARANCE_KEY, formatAppearance(settings.appearance));
     config.Write(LIGHT_THEME_KEY, settings.lightTheme);
     config.Write(DARK_THEME_KEY, settings.darkTheme);
 

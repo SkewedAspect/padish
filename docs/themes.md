@@ -13,13 +13,17 @@ colour, bold and italic of each kind of highlighted text. padish has 44 built-in
 
 ## Choosing a theme
 
-Open Settings (Padish > Settings…, or ⌘,). The Editor page has two lists: padish uses the Light Mode Theme while macOS
-is in light mode and the Dark Mode Theme while it's in dark mode, and switches between them when macOS does. The
-defaults are Padish Light and Padish Dark. A theme you choose applies at once to every tab in every window.
+Open Settings (Padish > Settings…, or ⌘,). The Editor page has two lists: padish uses the Light Mode Theme while
+it's in light mode and the Dark Mode Theme while it's in dark mode. The defaults are Padish Light and Padish Dark. A
+theme you choose applies at once to every tab in every window.
 
-The preview at the bottom of the page shows the theme for the mode macOS is in now. To preview the other list's theme,
-switch macOS to that mode: the preview follows, as the windows do. A theme takes the colours it leaves out, such as
-Padish Light's background, from macOS, so the preview can't show another mode's theme the way that mode would.
+Appearance, on the General page, decides padish's mode: Match System, the default, follows macOS and switches when
+macOS does, while Light and Dark keep padish's windows in that mode whatever macOS is in.
+
+The preview at the bottom of the page shows the theme for the mode padish is in now. To preview the other list's
+theme, switch padish to that mode with Appearance: the preview follows, as the windows do. A theme takes the colours it
+leaves out, such as Padish Light's background, from the system, so the preview can't show another mode's theme the way
+that mode would.
 
 Both lists are in name order, ignoring case, with your own themes sorted in among the built-in ones. The Light Mode
 Theme list shows the themes for light mode and the Dark Mode Theme list the themes for dark mode, as each theme's file
@@ -115,7 +119,7 @@ Folder button below the theme lists opens it in Finder, and creates it first if 
 
 ### Seeing changes to a theme
 
-padish reads the file of the theme in use when a tab opens, when any setting changes, and when macOS switches between
+padish reads the file of the theme in use when a tab opens, when any setting changes, and when padish switches between
 light and dark mode. After you edit the theme you're using, choose another theme and then yours again to see the change.
 
 ### When a theme's file is deleted

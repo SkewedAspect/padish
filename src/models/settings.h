@@ -21,6 +21,14 @@ enum class RestoreSession
     NO_DOCUMENTS,
 };
 
+// Whether padish's windows are light or dark. SYSTEM follows the system as it changes.
+enum class AppAppearance
+{
+    SYSTEM,
+    LIGHT,
+    DARK,
+};
+
 // The member initializers are padish's defaults, used until the user changes something. Tabs and windows start from
 // these and follow changes to them, except for what a tab or window sets for itself from the menus.
 struct SettingsModel
@@ -37,8 +45,9 @@ struct SettingsModel
     bool showStatusBar = true;
     bool showTabBarWithOneTab = true;
     RestoreSession restoreSession = RestoreSession::UNSAVED_DOCUMENTS;
+    AppAppearance appearance = AppAppearance::SYSTEM;
 
-    // Theme names, one for each of the system's light and dark modes.
+    // Theme names, one for each of padish's light and dark modes.
     wxString lightTheme = "Padish Light";
     wxString darkTheme = "Padish Dark";
 

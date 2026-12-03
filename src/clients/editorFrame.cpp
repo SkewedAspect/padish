@@ -1534,6 +1534,7 @@ void EditorFrame::changeSettings(wxWindow* parent, const std::function<void(Sett
 {
     wxConfigBase& config = *wxConfig::Get();
     SettingsModel settings = SettingsManager::load(config);
+    const AppAppearance appearance = settings.appearance;
     change(settings);
 
     // The config keeps the change even when its file can't be written, so the windows still take it.
@@ -1548,6 +1549,12 @@ void EditorFrame::changeSettings(wxWindow* parent, const std::function<void(Sett
         wxCommandEvent event(EVT_SETTINGS_CHANGED);
         event.SetEventObject(window);
         window->ProcessWindowEventLocally(event);
+    }
+
+    // The windows take their new colours from the system's colour change event, once the settings are saved.
+    if(settings.appearance != appearance)
+    {
+        AppUtil::applyAppearance(*wxTheApp, settings.appearance);
     }
 }
 

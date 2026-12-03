@@ -64,7 +64,7 @@ public:
     // Asks for a font, starting on the one given, whose empty face the dialog shows by its name. Empty when cancelled.
     static std::optional<FontModel> askForFont(wxWindow* parent, const FontModel& font);
 
-    // The theme the settings choose for the mode the system is in now.
+    // The theme the settings choose for the mode padish is in now.
     static ThemeModel loadTheme(const SettingsModel& settings);
 
 private:

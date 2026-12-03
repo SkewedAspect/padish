@@ -3,8 +3,17 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <wx/stdpaths.h>
+#include <wx/toplevel.h>
 #include <wx/utils.h>
 #include <wx/version.h>
+
+#ifdef __WXOSX__
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+#ifdef __WXMSW__
+#include <wx/msw/wrapwin.h>
+#endif
 
 // Utils
 #include "utils/app.h"
@@ -21,6 +30,67 @@ void AppUtil::disableWindowTabbing([[maybe_unused]] wxApp& app)
 {
 #ifdef __WXOSX__
     app.OSXEnableAutomaticTabbing(false);
+#endif
+}
+
+#ifdef __WXOSX__
+namespace
+{
+// wxWidgets' Appearance::System gives the app, by name, the appearance in use at the time, so padish would stay light
+// or dark when the system changes. AppKit follows the system only when the app has no appearance of its own, which is
+// [NSApp setAppearance:nil].
+void followSystemAppearance()
+{
+    // objc_msgSend has to be cast to the method's own signature before it's called.
+    using SendToClass = id (*)(Class, SEL);
+    using SendObject = void (*)(id, SEL, id);
+    reinterpret_cast<SendObject>(objc_msgSend)(
+        reinterpret_cast<SendToClass>(objc_msgSend)(objc_getClass("NSApplication"),
+                                                    sel_registerName("sharedApplication")),
+        sel_registerName("setAppearance:"), nil);
+}
+}
+#endif
+
+bool AppUtil::applyAppearance([[maybe_unused]] wxApp& app, [[maybe_unused]] AppAppearance appearance)
+{
+#if wxCHECK_VERSION(3, 3, 0)
+#ifdef __WXOSX__
+    if(appearance == AppAppearance::SYSTEM)
+    {
+        followSystemAppearance();
+        return true;
+    }
+#endif
+
+    wxApp::Appearance choice = wxApp::Appearance::System;
+    switch(appearance)
+    {
+        case AppAppearance::SYSTEM:
+            choice = wxApp::Appearance::System;
+            break;
+        case AppAppearance::LIGHT:
+            choice = wxApp::Appearance::Light;
+            break;
+        case AppAppearance::DARK:
+            choice = wxApp::Appearance::Dark;
+            break;
+    }
+    const bool applied = app.SetAppearance(choice) == wxApp::AppearanceResult::Ok;
+
+#ifdef __WXMSW__
+    // wxWidgets tells only the app's top window. macOS and GTK tell every window themselves.
+    for(wxWindow* window : wxTopLevelWindows)
+    {
+        if(applied && window != app.GetTopWindow())
+        {
+            ::SendMessage(window->GetHWND(), WM_SYSCOLORCHANGE, 0, 0);
+        }
+    }
+#endif
+    return applied;
+#else
+    return false;
 #endif
 }
 

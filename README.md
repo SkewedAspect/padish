@@ -30,6 +30,7 @@ addresses come from `HOMEPAGE_URL` in `CMakeLists.txt`, and the issue's form is 
 ## Themes
 
 padish highlights syntax with a theme you choose in Settings: one theme for light mode and one for dark mode.
+Appearance, on the General page of Settings, keeps padish in light or dark mode, or matches the system's, the default.
 [docs/themes.md](docs/themes.md) lists the built-in themes and describes how to write your own.
 
 ## Font
@@ -78,7 +79,7 @@ Choosing a language by name keeps it for the tab, through Save As and the next s
 padish found.
 
 The Editor and Languages pages of Settings each end in a preview: a short sample shown the way a tab would show it,
-with the page's settings and the theme for the mode macOS is in.
+with the page's settings and the theme for the mode padish is in.
 
 ## Keys on macOS
 

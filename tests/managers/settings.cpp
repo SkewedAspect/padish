@@ -10,6 +10,7 @@
 #include <initializer_list>
 #include <string_view>
 #include <sys/stat.h>
+#include <utility>
 #include <vector>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
@@ -47,6 +48,7 @@ void checkSame(const SettingsModel& actual, const SettingsModel& expected)
     CHECK(actual.showStatusBar == expected.showStatusBar);
     CHECK(actual.showTabBarWithOneTab == expected.showTabBarWithOneTab);
     CHECK(actual.restoreSession == expected.restoreSession);
+    CHECK(actual.appearance == expected.appearance);
     CHECK(actual.lightTheme == expected.lightTheme);
     CHECK(actual.darkTheme == expected.darkTheme);
 
@@ -90,6 +92,7 @@ TEST_CASE("saved settings load back the same")
     settings.showStatusBar = false;
     settings.showTabBarWithOneTab = false;
     settings.restoreSession = RestoreSession::ALL_DOCUMENTS;
+    settings.appearance = AppAppearance::DARK;
     settings.lightTheme = "Solarized Light";
     settings.darkTheme = wxString::FromUTF8("Th\xC3\xA8me sombre");
     settings.languageOverrides[Language::PYTHON].tabWidth = 4;
@@ -154,6 +157,7 @@ TEST_CASE("load uses the default for a value padish doesn't accept")
 {
     wxStringInputStream stream(R"(fontSize=0
 restoreSession=sometimes
+appearance=sepia
 useWordWrap=1
 lightTheme=
 tabWidth=5
@@ -175,6 +179,7 @@ tabWidth=8
     const SettingsModel defaults;
     CHECK(loaded.fontSize == defaults.fontSize);
     CHECK(loaded.restoreSession == defaults.restoreSession);
+    CHECK(loaded.appearance == defaults.appearance);
     CHECK(loaded.lightTheme == defaults.lightTheme);
     CHECK(loaded.tabWidth == defaults.tabWidth);
     CHECK(loaded.useWordWrap);
@@ -205,6 +210,31 @@ TEST_CASE("each Restore Session choice loads back the same")
         CHECK(SettingsManager::save(config, settings));
         CHECK(SettingsManager::load(config).restoreSession == choice);
     }
+}
+
+TEST_CASE("each Appearance choice loads back the same, stored by name")
+{
+    for(const auto& [choice, line] : {
+            std::pair{ AppAppearance::SYSTEM, "appearance=system" },
+            std::pair{ AppAppearance::LIGHT, "appearance=light" },
+            std::pair{ AppAppearance::DARK, "appearance=dark" },
+        })
+    {
+        SettingsModel settings;
+        settings.appearance = choice;
+
+        const wxString text = saveToText(settings);
+        CHECK(text.Contains(line));
+
+        wxStringInputStream input(text);
+        const wxFileConfig reread(input);
+        CHECK(SettingsManager::load(reread).appearance == choice);
+    }
+}
+
+TEST_CASE("Appearance matches the system until the user chooses")
+{
+    CHECK(SettingsModel{}.appearance == AppAppearance::SYSTEM);
 }
 
 TEST_CASE("resolveEditorSettings uses the overrides of the tab's language and no other")
