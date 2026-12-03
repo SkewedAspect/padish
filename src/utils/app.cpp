@@ -36,6 +36,13 @@ void AppUtil::disableWindowTabbing([[maybe_unused]] wxApp& app)
 #ifdef __WXOSX__
 namespace
 {
+// NSEventTypeKeyDown.
+constexpr unsigned long KEY_DOWN_EVENT = 10;
+
+// NSUpArrowFunctionKey to NSModeSwitchFunctionKey.
+constexpr wxUniChar::value_type FIRST_FUNCTION_KEY = 0xF700;
+constexpr wxUniChar::value_type LAST_FUNCTION_KEY = 0xF747;
+
 // wxWidgets' Appearance::System gives the app, by name, the appearance in use at the time, so padish would stay light
 // or dark when the system changes. AppKit follows the system only when the app has no appearance of its own, which is
 // [NSApp setAppearance:nil].
@@ -91,6 +98,42 @@ bool AppUtil::applyAppearance([[maybe_unused]] wxApp& app, [[maybe_unused]] AppA
     return applied;
 #else
     return false;
+#endif
+}
+
+wxString AppUtil::readPrivateUseKeyText()
+{
+#ifdef __WXOSX__
+    using SendToClass = id (*)(Class, SEL);
+    using SendForObject = id (*)(id, SEL);
+    using SendForNumber = unsigned long (*)(id, SEL);
+    using SendForUTF8 = const char* (*)(id, SEL);
+
+    id app = reinterpret_cast<SendToClass>(objc_msgSend)(objc_getClass("NSApplication"),
+                                                         sel_registerName("sharedApplication"));
+    id event = reinterpret_cast<SendForObject>(objc_msgSend)(app, sel_registerName("currentEvent"));
+    if(event == nil || reinterpret_cast<SendForNumber>(objc_msgSend)(event, sel_registerName("type")) != KEY_DOWN_EVENT)
+    {
+        return {};
+    }
+    id characters = reinterpret_cast<SendForObject>(objc_msgSend)(event, sel_registerName("characters"));
+    if(characters == nil)
+    {
+        return {};
+    }
+
+    wxString text =
+        wxString::FromUTF8(reinterpret_cast<SendForUTF8>(objc_msgSend)(characters, sel_registerName("UTF8String")));
+    for(const wxUniChar character : text)
+    {
+        if(character.GetValue() >= FIRST_FUNCTION_KEY && character.GetValue() <= LAST_FUNCTION_KEY)
+        {
+            return {};
+        }
+    }
+    return text;
+#else
+    return {};
 #endif
 }
 

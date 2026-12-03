@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include <wx/app.h>
 #include <wx/config.h>
@@ -46,6 +47,7 @@
 #include "utils/app.h"
 #include "utils/dialog.h"
 #include "utils/font.h"
+#include "utils/print.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -85,7 +87,6 @@ enum MenuCommand
     ENCODING_UTF16BE,
     ENCODING_WINDOWS_1252,
     REOPEN_UTF8,
-    REOPEN_UTF8_BOM,
     REOPEN_UTF16LE,
     REOPEN_UTF16BE,
     REOPEN_WINDOWS_1252,
@@ -121,44 +122,47 @@ constexpr std::array LINE_ENDING_COMMANDS = {
     LineEndingCommand{ LINE_ENDING_CR, LineEnding::CR, wxSTC_EOL_CR },
 };
 
-// Format > Encoding's items and File > Reopen with Encoding's, with the encoding each chooses.
+// A Format > Encoding or File > Reopen with Encoding item, with the encoding it chooses.
 struct EncodingCommand
 {
-    int changeCommand;
-    int reopenCommand;
+    int command;
     Encoding encoding;
 };
 
-constexpr std::array ENCODING_COMMANDS = {
-    EncodingCommand{ ENCODING_UTF8, REOPEN_UTF8, Encoding::UTF8 },
-    EncodingCommand{ ENCODING_UTF8_BOM, REOPEN_UTF8_BOM, Encoding::UTF8_BOM },
-    EncodingCommand{ ENCODING_UTF16LE, REOPEN_UTF16LE, Encoding::UTF16LE_BOM },
-    EncodingCommand{ ENCODING_UTF16BE, REOPEN_UTF16BE, Encoding::UTF16BE_BOM },
-    EncodingCommand{ ENCODING_WINDOWS_1252, REOPEN_WINDOWS_1252, Encoding::WINDOWS_1252 },
+// Format > Encoding chooses what saving writes, so its items are radio items, checked by the tab's.
+constexpr std::array CHANGE_ENCODING_COMMANDS = {
+    EncodingCommand{ ENCODING_UTF8, Encoding::UTF8 },
+    EncodingCommand{ ENCODING_UTF8_BOM, Encoding::UTF8_BOM },
+    EncodingCommand{ ENCODING_UTF16LE, Encoding::UTF16LE_BOM },
+    EncodingCommand{ ENCODING_UTF16BE, Encoding::UTF16BE_BOM },
+    EncodingCommand{ ENCODING_WINDOWS_1252, Encoding::WINDOWS_1252 },
 };
 
-// File > Reopen with Encoding reads the file again in the encoding chosen. Format > Encoding chooses the one saving
-// writes, so its items are radio items, checked by the tab's.
-enum class EncodingMenu
-{
-    REOPEN,
-    CHANGE,
+// File > Reopen with Encoding reads the file again in the encoding chosen. UTF-8 reads the same with a BOM or without,
+// and the tab keeps what the file has, so it's offered once.
+constexpr std::array REOPEN_ENCODING_COMMANDS = {
+    EncodingCommand{ REOPEN_UTF8, Encoding::UTF8 },
+    EncodingCommand{ REOPEN_UTF16LE, Encoding::UTF16LE_BOM },
+    EncodingCommand{ REOPEN_UTF16BE, Encoding::UTF16BE_BOM },
+    EncodingCommand{ REOPEN_WINDOWS_1252, Encoding::WINDOWS_1252 },
 };
 
-wxMenu* buildEncodingMenu(EncodingMenu kind)
+wxMenu* buildChangeEncodingMenu()
 {
     auto* menu = new wxMenu();
-    for(const EncodingCommand& item : ENCODING_COMMANDS)
+    for(const EncodingCommand& item : CHANGE_ENCODING_COMMANDS)
     {
-        const wxString label = EditorPanel::formatEncoding(item.encoding);
-        if(kind == EncodingMenu::REOPEN)
-        {
-            menu->Append(item.reopenCommand, label);
-        }
-        else
-        {
-            menu->AppendRadioItem(item.changeCommand, label);
-        }
+        menu->AppendRadioItem(item.command, EditorPanel::formatEncoding(item.encoding));
+    }
+    return menu;
+}
+
+wxMenu* buildReopenMenu()
+{
+    auto* menu = new wxMenu();
+    for(const EncodingCommand& item : REOPEN_ENCODING_COMMANDS)
+    {
+        menu->Append(item.command, EditorPanel::formatEncoding(item.encoding));
     }
     return menu;
 }
@@ -227,6 +231,53 @@ wxPrintDialogData buildPrintDialogData(const wxPageSetupDialogData& pageSetup)
 #endif
     return printDialogData;
 }
+
+// Prints after the printer's dialog, or without it when not asked to. On success the page setup keeps the printer and
+// paper chosen; a failure is reported and a cancel isn't.
+bool printPages(wxWindow* parent, wxPrinter& printer, wxPrintout& printout, wxPageSetupDialogData& pageSetup,
+                const wxString& name, bool prompt)
+{
+    if(printer.Print(parent, &printout, prompt))
+    {
+        pageSetup.SetPrintData(printer.GetPrintDialogData().GetPrintData());
+        return true;
+    }
+    if(PrintUtil::hasFailed(printout))
+    {
+        DialogUtil::showError(parent, wxString::Format(L"Couldn’t print “%s”.", name),
+                              L"The system couldn’t start printing.");
+    }
+    return false;
+}
+
+// wxWidgets' preview prints through a printer of its own and forgets the printer chosen, so this one prints as File >
+// Print... does.
+class EditorPrintPreview : public wxPrintPreview
+{
+public:
+    EditorPrintPreview(wxPrintout* previewPrintout, wxPrintout* printPrintout, wxPrintDialogData* printDialogData,
+                       wxPageSetupDialogData& pageSetup, wxString name)
+        : wxPrintPreview(previewPrintout, printPrintout, printDialogData),
+          _pageSetup(pageSetup),
+          _name(std::move(name))
+    {
+    }
+
+    bool Print(bool interactive) override
+    {
+        wxPrintout* printout = GetPrintoutForPrinting();
+        if(printout == nullptr)
+        {
+            return false;
+        }
+        wxPrinter printer(&GetPrintDialogData());
+        return printPages(GetFrame(), printer, *printout, _pageSetup, _name, interactive);
+    }
+
+private:
+    wxPageSetupDialogData& _pageSetup;
+    wxString _name;
+};
 
 // PCRE2 describes a problem in lowercase, without a full stop.
 wxString formatPatternError(const std::string& error)
@@ -539,7 +590,7 @@ void EditorFrame::_buildMenuBar()
     fileMenu->Append(wxID_SAVE);
     fileMenu->Append(wxID_SAVEAS);
     fileMenu->Append(RELOAD_FROM_DISK, "Reload from &Disk");
-    fileMenu->AppendSubMenu(buildEncodingMenu(EncodingMenu::REOPEN), "Reopen with &Encoding");
+    fileMenu->AppendSubMenu(buildReopenMenu(), "Reopen with &Encoding");
     fileMenu->AppendSeparator();
 
     // PadishApp keeps the page set up for every window, so it answers these.
@@ -589,7 +640,7 @@ void EditorFrame::_buildMenuBar()
     lineEndingMenu->AppendRadioItem(LINE_ENDING_CRLF, "&CRLF (Windows)");
     lineEndingMenu->AppendRadioItem(LINE_ENDING_CR, "C&R (classic Mac OS)");
     formatMenu->AppendSubMenu(lineEndingMenu, "&Line Endings");
-    formatMenu->AppendSubMenu(buildEncodingMenu(EncodingMenu::CHANGE), "&Encoding");
+    formatMenu->AppendSubMenu(buildChangeEncodingMenu(), "&Encoding");
     formatMenu->AppendSeparator();
     formatMenu->Append(USE_DEFAULT_SETTINGS, "Use &Default Settings");
 
@@ -932,12 +983,10 @@ void EditorFrame::_buildMenuBar()
     Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(false); }, PREVIOUS_TAB);
 }
 
-// Check items, not radio items: while Automatic is checked, no language is.
 void EditorFrame::_bindEncodingCommands()
 {
     // The checked encoding is the one saving writes. Choosing another leaves the tab unsaved until the next save.
-    // Reopening reads the file again in the encoding chosen, with no question, since Undo brings back the text before.
-    for(const EncodingCommand& item : ENCODING_COMMANDS)
+    for(const EncodingCommand& item : CHANGE_ENCODING_COMMANDS)
     {
         Bind(
             wxEVT_UPDATE_UI,
@@ -947,7 +996,7 @@ void EditorFrame::_bindEncodingCommands()
                 event.Check(panel != nullptr && panel->getDocument().encoding == item.encoding);
                 event.Enable(_findWindowInFront() == nullptr);
             },
-            item.changeCommand);
+            item.command);
         Bind(
             wxEVT_MENU,
             [this, item](wxCommandEvent&)
@@ -964,8 +1013,12 @@ void EditorFrame::_bindEncodingCommands()
                 _updateDocumentStatus();
                 _sendSessionEvent(EVT_SAVE_SESSION);
             },
-            item.changeCommand);
+            item.command);
+    }
 
+    // Reopening reads the file again in the encoding chosen, with no question, since Undo brings back the text before.
+    for(const EncodingCommand& item : REOPEN_ENCODING_COMMANDS)
+    {
         Bind(
             wxEVT_UPDATE_UI,
             [this](wxUpdateUIEvent& event)
@@ -973,10 +1026,10 @@ void EditorFrame::_bindEncodingCommands()
                 const EditorPanel* panel = _getActivePanel();
                 event.Enable(panel != nullptr && !panel->getDocument().path.empty() && _findWindowInFront() == nullptr);
             },
-            item.reopenCommand);
+            item.command);
         Bind(
             wxEVT_MENU, [this, item](wxCommandEvent&) { _reloadFromDisk(_getActivePanel(), item.encoding); },
-            item.reopenCommand);
+            item.command);
     }
 }
 
@@ -990,6 +1043,7 @@ void EditorFrame::_bindPrintCommands()
     }
 }
 
+// Check items, not radio items: while Automatic is checked, no language is.
 wxMenu* EditorFrame::_buildLanguageMenu()
 {
     // The menu bar owns its menus, submenus included.
@@ -1440,32 +1494,24 @@ void EditorFrame::print(wxPageSetupDialogData& pageSetup)
     wxPrinter printer(&printDialogData);
     EditorPrintout printout(*panel, loadPaperTheme(), pageSetup,
                             [&printer] { return printer.GetPrintDialogData().GetSelection(); });
-    if(printer.Print(this, &printout, true))
-    {
-        pageSetup.SetPrintData(printer.GetPrintDialogData().GetPrintData());
-    }
-    else if(wxPrinter::GetLastError() == wxPRINTER_ERROR)
-    {
-        DialogUtil::showError(this, wxString::Format(L"Couldn’t print “%s”.", panel->getDisplayName()),
-                              L"The system couldn’t start printing.");
-    }
+    printPages(this, printer, printout, pageSetup, panel->getDisplayName(), true);
 }
 
-void EditorFrame::showPrintPreview(const wxPageSetupDialogData& pageSetup)
+void EditorFrame::showPrintPreview(wxPageSetupDialogData& pageSetup)
 {
     EditorPanel* panel = _getActivePanel();
     const ThemeModel theme = loadPaperTheme();
 
-    // The whole tab, also when printed from the preview: its Print button prints through a wxPrinter of the preview's
-    // own, which the printout can't ask about the selection.
+    // The whole tab, also when printed from the preview, whose printer's dialog the printout can't ask about the
+    // selection.
     const auto wholeTab = []
     {
         return false;
     };
     wxPrintDialogData printDialogData = buildPrintDialogData(pageSetup);
-    auto preview =
-        std::make_unique<wxPrintPreview>(new EditorPrintout(*panel, theme, pageSetup, wholeTab),
-                                         new EditorPrintout(*panel, theme, pageSetup, wholeTab), &printDialogData);
+    auto preview = std::make_unique<EditorPrintPreview>(new EditorPrintout(*panel, theme, pageSetup, wholeTab),
+                                                        new EditorPrintout(*panel, theme, pageSetup, wholeTab),
+                                                        &printDialogData, pageSetup, panel->getDisplayName());
     if(!preview->IsOk())
     {
         DialogUtil::showError(this, wxString::Format(L"Couldn’t preview “%s”.", panel->getDisplayName()),

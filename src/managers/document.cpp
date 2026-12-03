@@ -60,7 +60,7 @@ DocumentLoadResult DocumentManager::load(const wxString& path, std::optional<Enc
     if(encoding)
     {
         DecodeResult chosen = EncodingEngine::decode(std::move(file.bytes), *encoding);
-        decoded = DecodedText{ *encoding, std::move(chosen.text) };
+        decoded = DecodedText{ chosen.encoding, std::move(chosen.text) };
         unreadable = chosen.unreadable;
     }
     else

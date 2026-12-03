@@ -17,6 +17,7 @@
 #include "clients/syntax.h"
 
 // Utils
+#include "utils/app.h"
 #include "utils/font.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -90,10 +91,6 @@ constexpr std::array MAC_KEY_BINDINGS = {
 
 constexpr wxChar FIRST_PRINTABLE_CHARACTER = 0x20;
 
-// The characters macOS gives keys such as Forward Delete and Page Up, which aren't text.
-constexpr wxChar FIRST_FUNCTION_KEY_CHARACTER = 0xF700;
-constexpr wxChar LAST_FUNCTION_KEY_CHARACTER = 0xF8FF;
-
 void assignMacKeys(wxStyledTextCtrl* editor)
 {
     for(const KeyBinding& binding : MAC_KEY_BINDINGS)
@@ -102,17 +99,27 @@ void assignMacKeys(wxStyledTextCtrl* editor)
     }
 
     // A key Scintilla has no command for comes back as a character to type. With Control that's a control character,
-    // and with Option a function key's character, neither of which belongs in the text. Return and Tab still type.
+    // which doesn't belong in the text; Return and Tab still type. wxWidgets gives a character in Unicode's private
+    // use area, such as the Apple logo, as no character at all, which Scintilla would type as NUL, so it's read from
+    // AppKit instead.
     editor->Bind(wxEVT_CHAR,
-                 [](wxKeyEvent& event)
+                 [editor](wxKeyEvent& event)
                  {
                      const wxChar character = event.GetUnicodeKey();
+                     if(character == WXK_NONE && event.GetKeyCode() == WXK_NONE)
+                     {
+                         const wxString text = AppUtil::readPrivateUseKeyText();
+                         if(!text.empty())
+                         {
+                             editor->ReplaceSelection(text);
+                         }
+                         return;
+                     }
+
                      const bool isControlCharacter = event.RawControlDown() && !event.CmdDown() &&
                                                      character < FIRST_PRINTABLE_CHARACTER && character != L'\r' &&
                                                      character != L'\t';
-                     const bool isFunctionKey =
-                         character >= FIRST_FUNCTION_KEY_CHARACTER && character <= LAST_FUNCTION_KEY_CHARACTER;
-                     if(!isControlCharacter && !isFunctionKey)
+                     if(!isControlCharacter)
                      {
                          event.Skip();
                      }

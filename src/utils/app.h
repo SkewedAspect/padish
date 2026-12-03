@@ -23,6 +23,11 @@ void disableWindowTabbing(wxApp& app);
 // build on wxWidgets 3.2.
 bool applyAppearance(wxApp& app, AppAppearance appearance);
 
+// What the key being pressed types, for a key event that wxWidgets gave no character. It does that for all of
+// Unicode's private use area, where AppKit puts the arrow and function keys, so the Apple logo that Option+Shift+K
+// types arrives as nothing. Empty for a function key, outside a key press, and off macOS.
+wxString readPrivateUseKeyText();
+
 // Where padish keeps its settings, session and themes: ~/Library/Application Support/padish on macOS.
 wxString getDataFolder();
 

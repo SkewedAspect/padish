@@ -58,8 +58,9 @@ public:
     // Prints the current tab after the printer's dialog, on the page set up, which keeps the printer and paper chosen.
     void print(wxPageSetupDialogData& pageSetup);
 
-    // Shows the current tab's pages on the page set up, in a window of their own.
-    void showPrintPreview(const wxPageSetupDialogData& pageSetup);
+    // Shows the current tab's pages on the page set up, in a window of their own, whose Print button prints as print()
+    // does.
+    void showPrintPreview(wxPageSetupDialogData& pageSetup);
 
     // Loads the saved settings, changes them and saves them, then sends EVT_SETTINGS_CHANGED. Loading first means a
     // change made in one place never writes back an older copy of a setting changed in another.

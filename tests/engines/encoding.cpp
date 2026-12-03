@@ -349,6 +349,28 @@ TEST_CASE("decode drops the chosen encoding's BOM, and reads the bytes without o
     CHECK(EncodingEngine::decode("\xFF\xFE" "\0a"s, Encoding::UTF16BE_BOM).text == "\xEF\xBF\xBE" "a");
 }
 
+TEST_CASE("decode reads either UTF-8 the same, and says whether the bytes had UTF-8's BOM")
+{
+    for(const Encoding encoding : { Encoding::UTF8, Encoding::UTF8_BOM })
+    {
+        INFO(static_cast<int>(encoding));
+        CHECK(EncodingEngine::decode("\xEF\xBB\xBF" "abc", encoding).encoding == Encoding::UTF8_BOM);
+        CHECK(EncodingEngine::decode("abc", encoding).encoding == Encoding::UTF8);
+        CHECK(EncodingEngine::decode("\xEF\xBB\xBF" "a\x80", encoding).encoding == Encoding::UTF8_BOM);
+        CHECK(EncodingEngine::decode("", encoding).encoding == Encoding::UTF8);
+    }
+}
+
+TEST_CASE("decode gives UTF-16 and Windows-1252 as they were chosen, with a BOM or without")
+{
+    for(const Encoding encoding : { Encoding::UTF16LE_BOM, Encoding::UTF16BE_BOM, Encoding::WINDOWS_1252 })
+    {
+        INFO(static_cast<int>(encoding));
+        CHECK(EncodingEngine::decode("ab", encoding).encoding == encoding);
+        CHECK(EncodingEngine::decode("\xEF\xBB\xBF" "ab", encoding).encoding == encoding);
+    }
+}
+
 TEST_CASE("decode reads every byte as Windows-1252, even UTF-8 and a BOM")
 {
     const DecodeResult decoded = EncodingEngine::decode("\xEF\xBB\xBF" "caf\xC3\xA9 \x80", Encoding::WINDOWS_1252);

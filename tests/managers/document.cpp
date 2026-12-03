@@ -130,6 +130,19 @@ TEST_CASE("load reads a file in the encoding it's given, and says where bytes co
     CHECK(chosen.unreadable->firstOffset == 3);
 }
 
+TEST_CASE("load as UTF-8 keeps a file's UTF-8 BOM, so saving writes it again")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("bom.txt");
+    createFile(path, "\xEF\xBB\xBFna\xC3\xAFve");
+
+    const DocumentLoadResult loaded = DocumentManager::load(path, Encoding::UTF8);
+    CHECK(loaded.text == "na\xC3\xAFve");
+    CHECK(loaded.document.encoding == Encoding::UTF8_BOM);
+    CHECK(loaded.document.fileEncoding == Encoding::UTF8_BOM);
+    CHECK_FALSE(loaded.unreadable);
+}
+
 TEST_CASE("load in the encoding detection would choose reads the file the same")
 {
     const TemporaryFolder folder;

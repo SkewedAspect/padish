@@ -28,6 +28,8 @@ struct EncodeResult
 
 struct DecodeResult
 {
+    // What the bytes were read as, which for UTF-8 says whether they had its BOM.
+    Encoding encoding = Encoding::UTF8;
     std::string text;
 
     // Set when some bytes couldn't be read in the encoding.
@@ -49,8 +51,10 @@ DecodedText toUTF8(std::string bytes);
 EncodeResult fromUTF8(std::string text, Encoding encoding);
 
 // Converts the bytes to UTF-8 as the encoding, whatever toUTF8() would detect. A BOM of the encoding at the start is
-// dropped; either UTF-8 drops UTF-8's. Bytes the encoding can't read become U+FFFD: each of Unicode's maximal subparts
-// of ill-formed UTF-8, a UTF-16 surrogate without its pair, and UTF-16's odd last byte. Windows-1252 reads every byte.
+// dropped. Either UTF-8 reads the bytes the same way, and the result is UTF-8 with BOM exactly when they start with
+// one, so saving writes what the file has. Bytes the encoding can't read become U+FFFD: each of Unicode's maximal
+// subparts of ill-formed UTF-8, a UTF-16 surrogate without its pair, and UTF-16's odd last byte. Windows-1252 reads
+// every byte.
 DecodeResult decode(std::string bytes, Encoding encoding);
 }
 

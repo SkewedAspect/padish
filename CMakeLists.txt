@@ -138,6 +138,7 @@ add_executable(padish WIN32 MACOSX_BUNDLE
     src/utils/dialog.cpp
     src/utils/font.cpp
     src/utils/icon.cpp
+    src/utils/print.cpp
     src/utils/spinCtrl.cpp
 )
 target_link_libraries(padish PRIVATE padishCore wx::aui wx::stc wx::core wx::base)

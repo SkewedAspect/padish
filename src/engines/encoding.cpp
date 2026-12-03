@@ -203,14 +203,16 @@ void appendReplacement(DecodeResult& result)
 
 DecodeResult decodeUTF8(std::string bytes, std::size_t start)
 {
+    const Encoding encoding = start == 0 ? Encoding::UTF8 : Encoding::UTF8_BOM;
     if(isUTF8(bytes, start))
     {
         bytes.erase(0, start);
-        return { std::move(bytes), std::nullopt };
+        return { encoding, std::move(bytes), std::nullopt };
     }
 
     // Well-formed runs are copied whole.
     DecodeResult result;
+    result.encoding = encoding;
     result.text.reserve(bytes.size());
     std::size_t runStart = start;
     std::size_t offset = start;
@@ -283,6 +285,7 @@ bool isLowSurrogate(char32_t unit)
 DecodeResult decodeUTF16(const std::string& bytes, std::size_t start, bool bigEndian)
 {
     DecodeResult result;
+    result.encoding = bigEndian ? Encoding::UTF16BE_BOM : Encoding::UTF16LE_BOM;
     result.text.reserve(bytes.size());
     std::size_t offset = start;
     while(offset + 1 < bytes.size())
@@ -488,7 +491,7 @@ DecodeResult EncodingEngine::decode(std::string bytes, Encoding encoding)
         case Encoding::WINDOWS_1252:
             break;
     }
-    return { readWindows1252(bytes), std::nullopt };
+    return { Encoding::WINDOWS_1252, readWindows1252(bytes), std::nullopt };
 }
 
 //----------------------------------------------------------------------------------------------------------------------
