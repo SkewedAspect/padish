@@ -8,6 +8,8 @@
 #include <variant>
 #include <wx/app.h>
 #include <wx/confbase.h>
+#include <wx/file.h>
+#include <wx/string.h>
 #include <wx/thread.h>
 #include <wx/timer.h>
 
@@ -16,6 +18,7 @@
 #include "managers/update.h"
 
 // Resource Access
+#include "resource-access/file.h"
 #include "resource-access/update.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -104,7 +107,8 @@ bool isBusy(const UpdateStatusModel& status)
 
 //----------------------------------------------------------------------------------------------------------------------
 
-UpdateManager::UpdateManager(const wxConfigBase& config, std::function<void(const UpdateStatusModel&)> onStatusChanged)
+UpdateManager::UpdateManager(const wxString& dataFolder, const wxConfigBase& config,
+                             std::function<void(const UpdateStatusModel&)> onStatusChanged)
     : _config(config),
       _onStatusChanged(std::move(onStatusChanged)),
       _link(std::make_shared<UpdateLink>())
@@ -118,6 +122,10 @@ UpdateManager::UpdateManager(const wxConfigBase& config, std::function<void(cons
         return;
     }
 
+    if(FileResourceAccess::createFolder(dataFolder))
+    {
+        _instanceLock = FileResourceAccess::shareFile(dataFolder + "/instances.lock");
+    }
     _timer = std::make_unique<wxTimer>();
     _timer->Bind(wxEVT_TIMER, [this](wxTimerEvent&) { _onCheckDue(); });
     _timer->StartOnce(FIRST_CHECK_DELAY_MS);
@@ -152,20 +160,31 @@ void UpdateManager::checkForUpdates()
         return;
     }
 
-    // A detached thread deletes itself when it finishes, unless it never starts.
-    auto* thread = new UpdateThread(_link);
+    auto thread = std::make_unique<UpdateThread>(_link);
     if(thread->Run() != wxTHREAD_NO_ERROR)
     {
-        delete thread;
         _setStatus(UpdateStatus::Failed{});
         return;
     }
+
+    // A detached thread deletes itself when it finishes, so once it has started it owns itself.
+    // NOLINTNEXTLINE(bugprone-unused-return-value)
+    thread.release();
     _setStatus(UpdateStatus::Checking{});
+}
+
+bool UpdateManager::canApplyUpdate() const
+{
+    if(!std::holds_alternative<UpdateStatus::Ready>(_status))
+    {
+        return false;
+    }
+    return _instanceLock == nullptr || !FileResourceAccess::hasOtherLocks(*_instanceLock);
 }
 
 void UpdateManager::applyUpdate(bool restart) const
 {
-    if(!std::holds_alternative<UpdateStatus::Ready>(_status))
+    if(!canApplyUpdate())
     {
         return;
     }

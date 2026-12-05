@@ -564,7 +564,7 @@ bool EditorPanel::_saveTo(const wxString& path)
     DocumentModel document = _document;
     document.path = path;
 
-    DocumentSaveResult saved = DocumentManager::save(document, std::string(getText()));
+    DocumentSaveResult saved = DocumentManager::save(document, getText());
     if(saved.unencodable)
     {
         if(!_confirmSaveAsUTF8(*saved.unencodable))
@@ -572,9 +572,16 @@ bool EditorPanel::_saveTo(const wxString& path)
             return false;
         }
         document.encoding = Encoding::UTF8;
-        saved = DocumentManager::save(document, std::string(getText()));
+        saved = DocumentManager::save(document, getText());
     }
 
+    if(saved.outOfMemory)
+    {
+        DialogUtil::showError(
+            this, wxString::Format(L"Couldn’t save “%s”.", wxFileName(path).GetFullName()),
+            L"There isn’t enough memory to prepare its text. Close other documents or programs, and " L"try again.");
+        return false;
+    }
     if(saved.systemErrorCode)
     {
         DialogUtil::showError(this, wxString::Format(L"Couldn’t save “%s”.", wxFileName(path).GetFullName()),

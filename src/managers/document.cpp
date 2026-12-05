@@ -5,6 +5,9 @@
 #include <climits>
 #include <cstddef>
 #include <new>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <wx/filename.h>
 
@@ -101,18 +104,29 @@ DocumentLoadResult DocumentManager::load(const wxString& path, std::optional<Enc
     }
 }
 
-DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::string text)
+DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::string_view text)
 {
     DocumentSaveResult result;
 
-    const EncodeResult encoded = EncodingEngine::fromUTF8(std::move(text), document.encoding);
-    if(encoded.unencodable)
+    // Encoding takes a copy of the text, and often a second, so a large file can run out of memory where opening it
+    // didn't.
+    std::optional<EncodeResult> encoded;
+    try
     {
-        result.unencodable = encoded.unencodable;
+        encoded = EncodingEngine::fromUTF8(std::string(text), document.encoding);
+    }
+    catch(const std::bad_alloc&)
+    {
+        result.outOfMemory = true;
+        return result;
+    }
+    if(encoded->unencodable)
+    {
+        result.unencodable = encoded->unencodable;
         return result;
     }
 
-    const FileSaveResult file = FileResourceAccess::save(document.path, encoded.bytes);
+    const FileSaveResult file = FileResourceAccess::save(document.path, encoded->bytes);
     result.systemErrorCode = file.systemErrorCode;
     if(!file.systemErrorCode)
     {

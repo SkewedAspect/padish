@@ -7,6 +7,8 @@
 #include <functional>
 #include <memory>
 #include <wx/confbase.h>
+#include <wx/file.h>
+#include <wx/string.h>
 #include <wx/timer.h>
 
 // Models
@@ -22,8 +24,10 @@ class UpdateManager
 {
 public:
     // Reads the settings from the config before each scheduled check. Calls onStatusChanged on the main thread with
-    // each change.
-    UpdateManager(const wxConfigBase& config, std::function<void(const UpdateStatusModel&)> onStatusChanged);
+    // each change. Every running copy that can update marks itself in the data folder, so none applies an update
+    // while another runs.
+    UpdateManager(const wxString& dataFolder, const wxConfigBase& config,
+                  std::function<void(const UpdateStatusModel&)> onStatusChanged);
     ~UpdateManager();
 
     UpdateManager(const UpdateManager&) = delete;
@@ -42,8 +46,13 @@ public:
     // Does nothing while a check or download is running, or once an update is ready.
     void checkForUpdates();
 
+    // Whether an update is ready and no other copy of padish is running. Velopack's updater on Windows stops every
+    // running copy to apply an update, and another copy's unsaved text would go with it.
+    bool canApplyUpdate() const;
+
     // Hands a downloaded update to Velopack's updater, which applies it once padish has quit, then starts padish again
-    // when restart is true. Called as padish quits.
+    // when restart is true. Called as padish quits, and does nothing unless canApplyUpdate(); the update then waits for
+    // a later quit.
     void applyUpdate(bool restart) const;
 
 private:
@@ -52,6 +61,9 @@ private:
     UpdateStatusModel _status;
     std::unique_ptr<wxTimer> _timer;
     std::shared_ptr<UpdateLink> _link;
+
+    // Shared by every copy that can update. Null when it can't be opened, which leaves no way to tell.
+    std::unique_ptr<wxFile> _instanceLock;
 
     void _onCheckDue();
     void _setStatus(const UpdateStatusModel& status);

@@ -33,7 +33,8 @@ padish is C++17 on wxWidgets, with Scintilla doing the actual editing.
 
 ## Status
 
-Version 0.0.0. It runs on macOS on Apple Silicon. It also builds on Linux and Windows, but neither is supported yet.
+Version 0.0.1. It runs on macOS, on Apple Silicon and Intel Macs. It also builds on Linux and Windows, but neither is
+supported yet.
 Expect rough edges, and [report them](#bugs).
 
 ## Documentation

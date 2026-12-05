@@ -2,63 +2,61 @@
 // Linux Release
 //
 // Builds padish in the Ubuntu 22.04 image from scripts/linux, so the binary runs on any distribution with glibc 2.35 or
-// newer, and packs it into build/release. Needs Docker, which emulates x86_64 on an ARM machine.
+// newer, and packs it into build/release: a tarball, and Velopack's AppImage and update packages. The AppImage needs
+// mksquashfs: squashfs-tools on Linux, `brew install squashfs` on macOS.
 //----------------------------------------------------------------------------------------------------------------------
 
-import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { userInfo } from 'node:os';
-import { join, resolve } from 'node:path';
+import { renameSync } from 'node:fs';
+import { join } from 'node:path';
 
-const repoFolder = resolve(import.meta.dirname, '..', '..');
-const releaseFolder = join(repoFolder, 'build', 'release');
-const IMAGE = 'padish-linux:x64';
-const PLATFORM = 'linux/amd64';
+import { buildInContainer } from './lib/container.ts';
+import { LEGAL_FILES, readProject, releaseFolder, repoFolder, resetFolder, stageFolder } from './lib/project.ts';
+import { downloadLatestRelease, packRelease } from './lib/velopack.ts';
 
-//----------------------------------------------------------------------------------------------------------------------
+const CHANNEL = 'linux-x64';
 
-function readVersion() : string
-{
-    const listing = readFileSync(join(repoFolder, 'CMakeLists.txt'), 'utf8');
-    const version = /project\(padish VERSION (\S+)/.exec(listing)?.[1];
-    if(!version) { throw new Error('CMakeLists.txt has no project(padish VERSION ...)'); }
-    return version;
-}
-
-// The repository is mounted at /src and the container runs as this user, so what it builds is ours to delete.
-function runInContainer(script : string) : void
-{
-    const { uid, gid } = userInfo();
-    execFileSync('docker', [
-        'run', '--rm', '--platform', PLATFORM, '-u', `${ uid }:${ gid }`, '-v', `${ repoFolder }:/src`, '-w', '/src',
-        '-e', 'CCACHE_DIR=/src/build/ccache-linux', IMAGE, 'bash', '-ec', script,
-    ], { stdio: 'inherit' });
-}
+const project = readProject();
+const tarballName = `padish-${ project.version }-linux-x64.tar.gz`;
+const outputFolder = join(stageFolder, 'linux');
+const channelFolder = join(releaseFolder, 'velopack', CHANNEL);
 
 //----------------------------------------------------------------------------------------------------------------------
 
-const version = readVersion();
-const name = `padish-${ version }-linux-x64`;
-const stageFolder = join(releaseFolder, 'linux-x64');
+// The tarball unpacks to one padish folder, with the fonts beside the binary where padish looks for them. The AppImage
+// holds the same folder.
+buildInContainer({
+    image: 'padish-linux:x64',
+    imageFolder: join(repoFolder, 'scripts', 'linux'),
+    cacheVolume: 'padish-linux-build',
+    script: [
+        'cmake --preset linux-release -B /work/build',
+        'cmake --build /work/build',
+        'mkdir -p /work/out/padish',
+        'strip -o /work/out/padish/padish /work/build/padish',
+        'cp -R /work/build/fonts /work/out/padish/',
+        `cp ${ LEGAL_FILES.join(' ') } /work/out/padish/`,
+        `tar --owner=0 --group=0 --numeric-owner -czf /work/out/${ tarballName } -C /work/out padish`,
+    ].join('\n'),
+    outputFolder,
+});
+renameSync(join(outputFolder, tarballName), join(releaseFolder, tarballName));
 
-execFileSync('docker', [ 'build', '-q', '--platform', PLATFORM, '-t', IMAGE, join(repoFolder, 'scripts', 'linux') ],
-    { stdio: 'inherit' });
-runInContainer('cmake --workflow --preset linux-release');
+resetFolder(channelFolder);
+downloadLatestRelease(project.homepage, CHANNEL, channelFolder);
+packRelease({
+    platform: 'linux',
+    channel: CHANNEL,
+    version: project.version,
+    packFolder: join(outputFolder, 'padish'),
+    mainExe: 'padish',
+    outputFolder: channelFolder,
+    platformArgs: [
+        '--runtime', CHANNEL, '--icon', join(repoFolder, 'resources', 'linux', 'padish.png'),
+        '--categories', 'Utility;TextEditor',
+    ],
+});
 
-// The tarball unpacks to one padish folder, with the fonts beside the binary where padish looks for them.
-rmSync(stageFolder, { recursive: true, force: true });
-mkdirSync(join(stageFolder, 'padish'), { recursive: true });
-cpSync(join(repoFolder, 'build', 'linux-release', 'fonts'), join(stageFolder, 'padish', 'fonts'), { recursive: true });
-for(const file of [ 'LICENSE', 'THIRD_PARTY_NOTICES.md' ])
-{
-    cpSync(join(repoFolder, file), join(stageFolder, 'padish', file));
-}
-
-runInContainer([
-    'strip -o build/release/linux-x64/padish/padish build/linux-release/padish',
-    `tar --owner=0 --group=0 --numeric-owner -czf build/release/${ name }.tar.gz -C build/release/linux-x64 padish`,
-].join('\n'));
-
-console.log(join(releaseFolder, `${ name }.tar.gz`));
+console.log(join(releaseFolder, tarballName));
+console.log(channelFolder);
 
 //----------------------------------------------------------------------------------------------------------------------

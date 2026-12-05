@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <map>
+#include <new>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,6 +47,21 @@ struct TabDocuments
     std::optional<unsigned long> unreadableError;
 };
 
+// Why a tab from the session couldn't come back, as restore() tells the user.
+struct RestoreProblem
+{
+    wxString message;
+    wxString details;
+};
+
+// The first tab whose unsaved changes couldn't come back, which keeps the session as it is, and the first tab whose
+// file couldn't, which doesn't.
+struct RestoreProblems
+{
+    std::optional<RestoreProblem> text;
+    std::optional<RestoreProblem> file;
+};
+
 TabDocuments loadTabDocuments(const wxString& textFolder, const SessionTabModel& tab)
 {
     TabDocuments documents;
@@ -80,6 +96,60 @@ TabDocuments loadTabDocuments(const wxString& textFolder, const SessionTabModel&
     // An Untitled tab without unsaved changes was empty, and comes back empty.
     documents.hasDocument = isLoaded || documents.unsavedText || (tab.path.empty() && !tab.unsaved);
     return documents;
+}
+
+// Adds the tab to the window, which is made with its first tab, and notes why when the tab can't come back. Returns
+// the window.
+EditorFrame* addSessionTab(const wxString& textFolder, const SessionWindowModel& window, const SessionTabModel& tab,
+                           EditorFrame* frame, RestoreProblems& problems)
+{
+    const wxString name = tab.path.empty() ? wxString("Untitled") : wxFileName(tab.path).GetFullName();
+    const wxString textMessage = wxString::Format(L"Couldn’t restore the unsaved changes to “%s”.", name);
+    const RestoreProblem textOutOfMemory{ textMessage, L"There isn’t enough memory to hold them." };
+    const wxString fileMessage = wxString::Format(L"Couldn’t reopen “%s”.", name);
+    const RestoreProblem fileOutOfMemory{ fileMessage, L"There isn’t enough memory to hold it." };
+
+    // Only reading the unsaved text can run out here; the file's load reports it instead.
+    TabDocuments documents;
+    try
+    {
+        documents = loadTabDocuments(textFolder, tab);
+    }
+    catch(const std::bad_alloc&)
+    {
+        problems.text = problems.text.value_or(textOutOfMemory);
+        return frame;
+    }
+    if(documents.unreadableError && !problems.text)
+    {
+        problems.text = RestoreProblem{ textMessage, wxSysErrorMsgStr(*documents.unreadableError) };
+    }
+    if(documents.saved.outOfMemory && !documents.unsavedText)
+    {
+        problems.file = problems.file.value_or(fileOutOfMemory);
+    }
+    if(!documents.hasDocument)
+    {
+        return frame;
+    }
+
+    // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
+    if(frame == nullptr)
+    {
+        frame = new EditorFrame(window);
+    }
+    if(!frame->restoreTab(tab, documents.saved, documents.unsavedText))
+    {
+        if(documents.unsavedText)
+        {
+            problems.text = problems.text.value_or(textOutOfMemory);
+        }
+        else
+        {
+            problems.file = problems.file.value_or(fileOutOfMemory);
+        }
+    }
+    return frame;
 }
 }
 
@@ -118,35 +188,23 @@ EditorFrame* SessionKeeper::restore(RestoreSession choice)
     }
     EditorPanel::startTabIDsAbove(SessionManager::findHighestTabID(*_config, _textFolder));
 
+    RestoreProblems problems;
     EditorFrame* front = nullptr;
-    wxString unreadableName;
-    unsigned long unreadableError = 0;
     for(const SessionWindowModel& window : SessionManager::load(*_config, choice).windows)
     {
         EditorFrame* frame = nullptr;
         for(const SessionTabModel& tab : window.tabs)
         {
-            const TabDocuments documents = loadTabDocuments(_textFolder, tab);
-            if(documents.unreadableError && unreadableName.empty())
-            {
-                unreadableName = tab.path.empty() ? wxString("Untitled") : wxFileName(tab.path).GetFullName();
-                unreadableError = *documents.unreadableError;
-            }
-            if(!documents.hasDocument)
-            {
-                continue;
-            }
-
-            // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
-            if(frame == nullptr)
-            {
-                frame = new EditorFrame(window);
-            }
-            frame->restoreTab(tab, documents.saved, documents.unsavedText);
+            frame = addSessionTab(_textFolder, window, tab, frame, problems);
         }
 
-        // Shown from back to front, so the last is in front.
-        if(frame != nullptr)
+        // A window whose every tab ran out of memory has nothing to show. Shown from back to front, so the last is in
+        // front.
+        if(frame != nullptr && frame->listPanels().empty())
+        {
+            frame->Destroy();
+        }
+        else if(frame != nullptr)
         {
             frame->showRestoredTab(window.activeTabID);
             frame->Show();
@@ -154,15 +212,18 @@ EditorFrame* SessionKeeper::restore(RestoreSession choice)
         }
     }
 
-    // Saving now would delete the text that couldn't be read.
-    if(!unreadableName.empty())
+    // Saving now would delete the text that couldn't be restored.
+    if(problems.text)
     {
         _state = State::LEFT_ALONE;
-        const wxString message = wxString::Format(L"Couldn’t restore the unsaved changes to “%s”.", unreadableName);
-        const wxString details = wxSysErrorMsgStr(unreadableError) +
-                                 L" Padish won’t save your open documents for next time until it starts again.";
-        DialogUtil::showError(front, message, details);
+        DialogUtil::showError(front, problems.text->message,
+                              problems.text->details +
+                                  L" Padish won’t save your open documents for next time until it starts again.");
         return front;
+    }
+    if(problems.file)
+    {
+        DialogUtil::showError(front, problems.file->message, problems.file->details);
     }
     _state = State::KEEPING;
     return front;

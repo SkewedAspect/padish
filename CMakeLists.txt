@@ -4,7 +4,7 @@
 
 cmake_minimum_required(VERSION 3.28)
 
-project(padish VERSION 0.0.0 HOMEPAGE_URL "https://github.com/SkewedAspect/padish" LANGUAGES C CXX)
+project(padish VERSION 0.0.1 HOMEPAGE_URL "https://github.com/SkewedAspect/padish" LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

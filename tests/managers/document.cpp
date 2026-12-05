@@ -84,14 +84,14 @@ TEST_CASE("a file opened and saved without edits keeps every byte")
         const wxString path = folder.getPath(fixture.name + ".txt");
         createFile(path, fixture.bytes);
 
-        DocumentLoadResult loaded = DocumentManager::load(path);
+        const DocumentLoadResult loaded = DocumentManager::load(path);
         CHECK_FALSE(loaded.systemErrorCode.has_value());
         CHECK_FALSE(loaded.tooLarge);
         CHECK(loaded.document.path == path);
         CHECK(loaded.document.encoding == fixture.encoding);
         CHECK(loaded.document.lineEnding == fixture.lineEnding);
 
-        const DocumentSaveResult saved = DocumentManager::save(loaded.document, std::move(loaded.text));
+        const DocumentSaveResult saved = DocumentManager::save(loaded.document, loaded.text);
         CHECK_FALSE(saved.systemErrorCode.has_value());
         CHECK_FALSE(saved.unencodable.has_value());
         CHECK(FileResourceAccess::load(path).bytes == fixture.bytes);

@@ -134,6 +134,51 @@ std::optional<FileDetails> readFileDetails(const wxString& path)
     };
 }
 #endif
+
+// Each lock covers the file's first byte, which LockFileEx() allows past the end of the empty file. The system releases
+// flock() and LockFileEx() locks when their process ends, so a crash leaves nothing behind.
+#ifdef _WIN32
+// The C runtime keeps the Windows handle behind each file descriptor as an integer.
+HANDLE getHandle(const wxFile& file)
+{
+    return reinterpret_cast<HANDLE>(_get_osfhandle(file.fd()));
+}
+
+bool takeExclusiveLock(const wxFile& file)
+{
+    OVERLAPPED start{};
+    return LockFileEx(getHandle(file), LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &start) != 0;
+}
+
+// Waits while another file holds an exclusive lock, which hasOtherLocks() takes only for a moment.
+bool takeSharedLock(const wxFile& file)
+{
+    OVERLAPPED start{};
+    return LockFileEx(getHandle(file), 0, 0, 1, 0, &start) != 0;
+}
+
+void releaseLock(const wxFile& file)
+{
+    OVERLAPPED start{};
+    UnlockFileEx(getHandle(file), 0, 1, 0, &start);
+}
+#else
+bool takeExclusiveLock(const wxFile& file)
+{
+    return flock(file.fd(), LOCK_EX | LOCK_NB) == 0;
+}
+
+// Waits while another file holds an exclusive lock, which hasOtherLocks() takes only for a moment.
+bool takeSharedLock(const wxFile& file)
+{
+    return flock(file.fd(), LOCK_SH) == 0;
+}
+
+void releaseLock(const wxFile& file)
+{
+    flock(file.fd(), LOCK_UN);
+}
+#endif
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -282,32 +327,43 @@ bool FileResourceAccess::deleteFile(const wxString& path)
 }
 
 // A lock on the open file rather than wxSingleInstanceChecker, which on macOS and Linux treats a lock file left by a
-// crash as held whenever its process ID belongs to a running process. After a restart that can be any program. The
-// system releases flock() and LockFileEx() locks when their process ends, so a crash leaves nothing behind.
+// crash as held whenever its process ID belongs to a running process. After a restart that can be any program.
 std::unique_ptr<wxFile> FileResourceAccess::lockFile(const wxString& path)
 {
     const wxLogNull noLog;
 
     auto file = std::make_unique<wxFile>();
-    if(!file->Open(path, wxFile::write_append))
+    if(!file->Open(path, wxFile::write_append) || !takeExclusiveLock(*file))
     {
         return nullptr;
     }
-#ifdef _WIN32
-    // Locks the first byte, which LockFileEx() allows past the end of the empty file.
-    auto* const handle = reinterpret_cast<HANDLE>(_get_osfhandle(file->fd()));
-    OVERLAPPED start{};
-    if(LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &start) == 0)
-    {
-        return nullptr;
-    }
-#else
-    if(flock(file->fd(), LOCK_EX | LOCK_NB) != 0)
-    {
-        return nullptr;
-    }
-#endif
     return file;
+}
+
+std::unique_ptr<wxFile> FileResourceAccess::shareFile(const wxString& path)
+{
+    const wxLogNull noLog;
+
+    auto file = std::make_unique<wxFile>();
+    if(!file->Open(path, wxFile::write_append) || !takeSharedLock(*file))
+    {
+        return nullptr;
+    }
+    return file;
+}
+
+// Neither system turns a shared lock into an exclusive one without letting go of it first, so this file's lock is
+// briefly released, and then taken again as shared whatever the answer.
+bool FileResourceAccess::hasOtherLocks(const wxFile& file)
+{
+    releaseLock(file);
+    const bool isAlone = takeExclusiveLock(file);
+    if(isAlone)
+    {
+        releaseLock(file);
+    }
+    takeSharedLock(file);
+    return !isAlone;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

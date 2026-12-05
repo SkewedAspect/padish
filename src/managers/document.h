@@ -47,6 +47,9 @@ struct DocumentSaveResult
     // The document's encoding has no bytes for this character. Nothing was written.
     std::optional<UnencodableCharacter> unencodable;
 
+    // There wasn't enough memory to encode the text. Nothing was written.
+    bool outOfMemory = false;
+
     // The file as it was written.
     std::optional<FileStamp> stamp;
 };
@@ -72,7 +75,7 @@ namespace DocumentManager
 DocumentLoadResult load(const wxString& path, std::optional<Encoding> encoding = std::nullopt);
 
 // The text is taken by value so a UTF-8 document's text becomes the file's bytes without a copy.
-DocumentSaveResult save(const DocumentModel& document, std::string text);
+DocumentSaveResult save(const DocumentModel& document, std::string_view text);
 
 // The first character in the UTF-8 text that the encoding has no bytes for, as save() would report it.
 std::optional<UnencodableCharacter> findUnencodable(std::string_view text, Encoding encoding);

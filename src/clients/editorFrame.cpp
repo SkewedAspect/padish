@@ -1152,7 +1152,7 @@ void EditorFrame::_buildStatusBar(const SettingsModel& settings)
 // Session
 //----------------------------------------------------------------------------------------------------------------------
 
-void EditorFrame::restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
+bool EditorFrame::restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
                              const std::optional<std::string>& unsavedText)
 {
     const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
@@ -1160,8 +1160,18 @@ void EditorFrame::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
     // The notebook deletes its pages.
     auto* panel = new EditorPanel(_notebook, settings, loadTheme(settings), tab.tabID);
     _notebook->AddPage(panel, panel->getDisplayName(), false);
-    panel->restoreTab(tab, saved, unsavedText, settings);
+    try
+    {
+        panel->restoreTab(tab, saved, unsavedText, settings);
+    }
+    catch(const std::bad_alloc&)
+    {
+        // Running out partway can leave the tab's document damaged.
+        _notebook->DeletePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
+        return false;
+    }
     _updateTabLabel(panel);
+    return true;
 }
 
 // Shows the first tab when none has the ID.
@@ -1297,6 +1307,38 @@ void EditorFrame::_discardPanel(EditorPanel* panel)
     _updateTabBarHeight();
     _onActivePanelChanged();
     _sendAppEvent(EVT_SAVE_SESSION);
+}
+
+// Swaps a tab damaged by running out of memory for a new one in its place, holding the unsaved text it had as changes
+// to its file, as the session brings them back. The damaged tab goes first, to make room. False when the new tab runs
+// out of memory too, and is discarded in turn.
+bool EditorFrame::_restoreDamagedPanel(EditorPanel* panel, const SessionTabModel& tab,
+                                       const std::optional<std::string>& unsavedText)
+{
+    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+
+    // The notebook deletes its pages.
+    auto* restored = new EditorPanel(_notebook, settings, loadTheme(settings), tab.tabID);
+    _notebook->InsertPage(static_cast<size_t>(_notebook->GetPageIndex(panel)), restored, restored->getDisplayName(),
+                          true);
+    _notebook->DeletePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
+
+    DocumentLoadResult saved;
+    saved.document.path = tab.path;
+    try
+    {
+        restored->restoreTab(tab, saved, unsavedText, settings);
+    }
+    catch(const std::bad_alloc&)
+    {
+        _discardPanel(restored);
+        return false;
+    }
+    _updateTabLabel(restored);
+    _updateTabBarHeight();
+    _onActivePanelChanged();
+    _sendAppEvent(EVT_SAVE_SESSION);
+    return true;
 }
 
 // Asks about each tab with unsaved changes, showing it first. A tab answered Save or Don't Save closes at once, so
@@ -1585,21 +1627,50 @@ void EditorFrame::showPrintPreview(wxPageSetupDialogData& pageSetup)
 // There's no question first: Undo brings the changes back.
 void EditorFrame::_reloadFromDisk(EditorPanel* panel, std::optional<Encoding> encoding)
 {
-    const DocumentLoadResult loaded = DocumentManager::load(panel->getDocument().path, encoding);
+    DocumentLoadResult loaded = DocumentManager::load(panel->getDocument().path, encoding);
     if(_showLoadProblem(panel->getDocument().path, loaded))
     {
         return;
     }
+
+    // Running out of memory partway through the reload can leave the tab's document damaged, and Undo with it, so
+    // unsaved changes are copied first. Without the memory for the copy, the tab stays as it is.
+    const wxString name = panel->getDisplayName();
+    const SessionTabModel tab = panel->buildSessionTab();
+    std::optional<std::string> unsavedText;
+    try
+    {
+        if(panel->hasUnsavedText())
+        {
+            unsavedText = std::string(panel->getText());
+        }
+    }
+    catch(const std::bad_alloc&)
+    {
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t reload “%s”.", name), OUT_OF_MEMORY_DETAILS);
+        return;
+    }
+
     try
     {
         panel->reloadDocument(loaded);
     }
     catch(const std::bad_alloc&)
     {
-        const wxString name = panel->getDisplayName();
-        _discardPanel(panel);
+        // The new text goes first, to leave room for the unsaved changes.
+        loaded = DocumentLoadResult{};
+        bool isRestored = false;
+        if(unsavedText)
+        {
+            isRestored = _restoreDamagedPanel(panel, tab, unsavedText);
+        }
+        else
+        {
+            _discardPanel(panel);
+        }
         DialogUtil::showError(this, wxString::Format(L"Couldn’t reload “%s”.", name),
-                              L"There isn’t enough memory to hold it, so its tab has closed.");
+                              isRestored ? L"There isn’t enough memory to hold it. Its tab shows your unsaved changes."
+                                         : L"There isn’t enough memory to hold it, so its tab has closed.");
         return;
     }
     _updateTabLabel(panel);

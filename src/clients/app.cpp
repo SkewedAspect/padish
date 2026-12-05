@@ -26,6 +26,7 @@
 
 // Utils
 #include "utils/app.h"
+#include "utils/dialog.h"
 #include "utils/font.h"
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -138,7 +139,7 @@ public:
         Bind(EVT_SAVE_SESSION, [this](wxCommandEvent&) { _sessionKeeper->save(); });
         Bind(EVT_SAVE_SESSION_SOON, [this](wxCommandEvent&) { _sessionKeeper->saveSoon(); });
 
-        _updates = std::make_unique<UpdateManager>(*wxConfig::Get(), [this](const UpdateStatusModel& status)
+        _updates = std::make_unique<UpdateManager>(dataFolder, *wxConfig::Get(), [this](const UpdateStatusModel& status)
                                                    { _onUpdateStatusChanged(status); });
         Bind(EVT_CHECK_FOR_UPDATES,
              [this](wxCommandEvent& event)
@@ -153,8 +154,15 @@ public:
         // Restarting goes through quitting, so unsaved documents wait in the session as they do for Quit, and a window
         // kept open keeps padish running.
         Bind(EVT_RESTART_TO_UPDATE,
-             [this](wxCommandEvent&)
+             [this](wxCommandEvent& event)
              {
+                 if(!_updates->canApplyUpdate())
+                 {
+                     DialogUtil::showError(dynamic_cast<wxWindow*>(event.GetEventObject()),
+                                           L"Padish can’t update while another copy of it is running.",
+                                           "Close the other Padish windows, then choose Restart again.");
+                     return;
+                 }
                  _restartToUpdate = true;
                  if(!_closeAllWindows())
                  {
@@ -183,7 +191,8 @@ public:
         const wxLogNull noLog;
         _sessionKeeper.reset();
 
-        // Velopack's updater waits for padish to end, then applies the downloaded update.
+        // Velopack's updater waits for padish to end, then applies the downloaded update, unless another copy of padish
+        // is running.
         _updates->applyUpdate(_restartToUpdate);
         _updates.reset();
         return wxApp::OnExit();
@@ -250,6 +259,13 @@ private:
         if(_updateFrame != nullptr)
         {
             _updateFrame->refreshUpdateStatus(status);
+        }
+
+        // The check the user asked for is over, so later automatic ones stay out of sight.
+        if(std::holds_alternative<UpdateStatus::UpToDate>(status) ||
+           std::holds_alternative<UpdateStatus::Failed>(status))
+        {
+            _updateFrame = nullptr;
         }
     }
 

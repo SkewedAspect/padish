@@ -326,4 +326,33 @@ TEST_CASE("lockFile fails in a folder that doesn't exist")
     CHECK(FileResourceAccess::lockFile(folder.getPath("missing/lock")) == nullptr);
 }
 
+TEST_CASE("shareFile shares its lock, and hasOtherLocks finds the others")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("lock");
+
+    const std::unique_ptr<wxFile> first = FileResourceAccess::shareFile(path);
+    REQUIRE(first != nullptr);
+    CHECK_FALSE(FileResourceAccess::hasOtherLocks(*first));
+
+    std::unique_ptr<wxFile> second = FileResourceAccess::shareFile(path);
+    REQUIRE(second != nullptr);
+    CHECK(FileResourceAccess::hasOtherLocks(*first));
+    CHECK(FileResourceAccess::hasOtherLocks(*second));
+
+    // Asking keeps the lock shared, so the answer stays the same and an exclusive lock is still refused.
+    CHECK(FileResourceAccess::hasOtherLocks(*first));
+    CHECK(FileResourceAccess::lockFile(path) == nullptr);
+
+    second.reset();
+    CHECK_FALSE(FileResourceAccess::hasOtherLocks(*first));
+    CHECK(FileResourceAccess::lockFile(path) == nullptr);
+}
+
+TEST_CASE("shareFile fails in a folder that doesn't exist")
+{
+    const TemporaryFolder folder;
+    CHECK(FileResourceAccess::shareFile(folder.getPath("missing/lock")) == nullptr);
+}
+
 //----------------------------------------------------------------------------------------------------------------------

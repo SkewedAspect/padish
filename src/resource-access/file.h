@@ -61,6 +61,13 @@ bool deleteFile(const wxString& path);
 // Opens the file, creating it if needed, and takes an exclusive lock on it, which lasts until the file is closed or
 // the process ends, however it ends. Null when another open file holds the lock, or the file can't be opened.
 std::unique_ptr<wxFile> lockFile(const wxString& path);
+
+// Opens the file, creating it if needed, and takes a shared lock on it, which any number of open files can hold at once
+// and which lasts as lockFile()'s does. Null when the file can't be opened.
+std::unique_ptr<wxFile> shareFile(const wxString& path);
+
+// Whether another open file holds a lock on the file this one shares.
+bool hasOtherLocks(const wxFile& file);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

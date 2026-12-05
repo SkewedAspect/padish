@@ -50,7 +50,8 @@ public:
     // showRestoredTab() finishes it.
     explicit EditorFrame(const SessionWindowModel& window);
 
-    void restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
+    // False when there wasn't the memory for the tab, which is left out.
+    bool restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
                     const std::optional<std::string>& unsavedText);
     void showRestoredTab(int tabID);
 
@@ -117,6 +118,8 @@ private:
 
     void _closePanel(EditorPanel* panel);
     void _discardPanel(EditorPanel* panel);
+    bool _restoreDamagedPanel(EditorPanel* panel, const SessionTabModel& tab,
+                              const std::optional<std::string>& unsavedText);
     bool _confirmClosePanels();
 
     void _onTabDragStarted(int page);

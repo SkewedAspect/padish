@@ -69,7 +69,9 @@ bool applyPendingUpdate(bool restart)
 void UpdateResourceAccess::runStartupHooks()
 {
 #ifdef PADISH_UPDATER
-    Velopack::VelopackApp::Build().Run();
+    // Velopack would otherwise apply a downloaded update whenever padish starts, and on Windows that stops every copy
+    // already running, unsaved text and all. padish applies it as it quits instead.
+    Velopack::VelopackApp::Build().SetAutoApplyOnStartup(false).Run();
 #endif
 }
 
