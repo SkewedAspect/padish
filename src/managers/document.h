@@ -31,6 +31,9 @@ struct DocumentLoadResult
     // The text is longer than the editor can hold.
     bool tooLarge = false;
 
+    // There wasn't enough memory to read the file or convert its text.
+    bool outOfMemory = false;
+
     // Not a failure: set when the file was read in a chosen encoding that couldn't read some of its bytes.
     std::optional<UnreadableBytes> unreadable;
 };

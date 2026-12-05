@@ -37,6 +37,7 @@
 #include "managers/document.h"
 #include "managers/settings.h"
 #include "managers/theme.h"
+#include "managers/update.h"
 
 // Models
 #include "models/editorSettings.h"
@@ -275,6 +276,9 @@ private:
     wxRadioButton* _noDocuments;
     wxCheckBox* _showStatusBar;
     wxCheckBox* _hideTabBarWithOneTab;
+
+    // Only in copies that can update.
+    wxCheckBox* _useAutomaticUpdates = nullptr;
 };
 
 // The defaults for every language.
@@ -455,6 +459,20 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent, bool canChooseAppea
     form->Add(restoreSession);
     form->Add(new wxStaticText(this, wxID_ANY, "Windows:"), wxSizerFlags().Right());
     form->Add(windows);
+    if(UpdateManager::isAvailable())
+    {
+        _useAutomaticUpdates = new wxCheckBox(this, wxID_ANY, "Check Automatically");
+        form->Add(new wxStaticText(this, wxID_ANY, "Updates:"), wxSizerFlags().Right());
+        form->Add(_useAutomaticUpdates);
+        _useAutomaticUpdates->Bind(wxEVT_CHECKBOX,
+                                   [this](wxCommandEvent& event)
+                                   {
+                                       const bool useAutomaticUpdates = event.IsChecked();
+                                       EditorFrame::changeSettings(
+                                           this, [useAutomaticUpdates](SettingsModel& settings)
+                                           { settings.useAutomaticUpdates = useAutomaticUpdates; });
+                                   });
+    }
 
     // On macOS every page is as wide as the widest, so the narrower ones centre their controls.
     auto* layout = new wxBoxSizer(wxVERTICAL);
@@ -546,6 +564,10 @@ void GeneralSettingsPanel::_showSettings()
 
     _showStatusBar->SetValue(settings.showStatusBar);
     _hideTabBarWithOneTab->SetValue(!settings.showTabBarWithOneTab);
+    if(_useAutomaticUpdates != nullptr)
+    {
+        _useAutomaticUpdates->SetValue(settings.useAutomaticUpdates);
+    }
 }
 
 //----------------------------------------------------------------------------------------------------------------------

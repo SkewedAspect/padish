@@ -4,6 +4,7 @@
 
 #include <climits>
 #include <cstddef>
+#include <new>
 #include <utility>
 #include <wx/filename.h>
 
@@ -36,11 +37,8 @@ bool isSameStamp(const std::optional<FileStamp>& first, const std::optional<File
     }
     return first->modified == second->modified && first->size == second->size && first->index == second->index;
 }
-}
 
-//----------------------------------------------------------------------------------------------------------------------
-
-DocumentLoadResult DocumentManager::load(const wxString& path, std::optional<Encoding> encoding)
+DocumentLoadResult loadFile(const wxString& path, std::optional<Encoding> encoding)
 {
     DocumentLoadResult result;
 
@@ -78,10 +76,29 @@ DocumentLoadResult DocumentManager::load(const wxString& path, std::optional<Enc
     result.document.encoding = decoded.encoding;
     result.document.fileEncoding = decoded.encoding;
     result.document.lineEnding = LineEndingEngine::detect(decoded.text);
-    detectLanguage(result.document, decoded.text);
+    DocumentManager::detectLanguage(result.document, decoded.text);
     result.document.stamp = stamp;
     result.text = std::move(decoded.text);
     return result;
+}
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+
+DocumentLoadResult DocumentManager::load(const wxString& path, std::optional<Encoding> encoding)
+{
+    // A 32-bit build runs out of address space long before the size limit, at a size that depends on what else is
+    // open.
+    try
+    {
+        return loadFile(path, encoding);
+    }
+    catch(const std::bad_alloc&)
+    {
+        DocumentLoadResult result;
+        result.outOfMemory = true;
+        return result;
+    }
 }
 
 DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::string text)

@@ -107,8 +107,9 @@ theme of your own from one of them, copy it into your themes folder and give it 
 
 ## Adding your own themes
 
-Your themes are `.ini` files in the themes folder, `~/Library/Application Support/padish/themes/`. The Open Themes
-Folder button below the theme lists opens it in Finder, and creates it first if it doesn't exist.
+Your themes are `.ini` files in the themes folder: `~/Library/Application Support/padish/themes/` on macOS,
+`%APPDATA%\padish\themes\` on Windows and `~/.config/padish/themes/` on Linux. The Open Themes Folder button below
+the theme lists opens it, and creates it first if it doesn't exist.
 
 - A theme's name is its file name without the extension: `Paper.ini` is listed as Paper. The extension can be in any
   case, so `Paper.INI` works too.

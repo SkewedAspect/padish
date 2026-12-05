@@ -34,6 +34,7 @@ constexpr const char* RESTORE_SESSION_KEY = "restoreSession";
 constexpr const char* APPEARANCE_KEY = "appearance";
 constexpr const char* LIGHT_THEME_KEY = "lightTheme";
 constexpr const char* DARK_THEME_KEY = "darkTheme";
+constexpr const char* USE_AUTOMATIC_UPDATES_KEY = "useAutomaticUpdates";
 constexpr const char* RECENT_FILES_GROUP = "recentFiles";
 
 // One group per language that overrides a default, named by the language's key: languages/python.
@@ -157,6 +158,7 @@ SettingsModel SettingsManager::load(const wxConfigBase& config)
     settings.appearance = readAppearance(config, defaults.appearance);
     settings.lightTheme = readThemeName(config, LIGHT_THEME_KEY, defaults.lightTheme);
     settings.darkTheme = readThemeName(config, DARK_THEME_KEY, defaults.darkTheme);
+    settings.useAutomaticUpdates = config.ReadBool(USE_AUTOMATIC_UPDATES_KEY, defaults.useAutomaticUpdates);
     for(const Language language : LanguageEngine::listLanguages())
     {
         const wxString group = getLanguageGroup(language);
@@ -185,6 +187,7 @@ bool SettingsManager::save(wxConfigBase& config, const SettingsModel& settings)
     config.Write(APPEARANCE_KEY, formatAppearance(settings.appearance));
     config.Write(LIGHT_THEME_KEY, settings.lightTheme);
     config.Write(DARK_THEME_KEY, settings.darkTheme);
+    config.Write(USE_AUTOMATIC_UPDATES_KEY, settings.useAutomaticUpdates);
 
     // A language set back to the defaults would otherwise keep its old group.
     config.DeleteGroup(LANGUAGES_GROUP);

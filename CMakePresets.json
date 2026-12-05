@@ -18,7 +18,21 @@
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
-                "PADISH_BUILD_TESTS": "OFF"
+                "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64",
+                "PADISH_BUILD_TESTS": "OFF",
+                "PADISH_UPDATER": "ON"
+            }
+        },
+        {
+            "name": "linux-release",
+            "displayName": "Linux release",
+            "inherits": "base",
+            "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "CMAKE_EXE_LINKER_FLAGS": "-static-libstdc++ -static-libgcc",
+                "PADISH_BUILD_TESTS": "OFF",
+                "PADISH_UPDATER": "ON"
             }
         },
         {
@@ -28,12 +42,14 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
                 "PADISH_BUILD_TESTS": "ON",
-                "PADISH_SANITIZE": "ON"
+                "PADISH_SANITIZE": "ON",
+                "PADISH_UPDATER": "ON"
             }
         }
     ],
     "buildPresets": [
         { "name": "macos-release", "configurePreset": "macos-release" },
+        { "name": "linux-release", "configurePreset": "linux-release" },
         { "name": "debug-sanitized", "configurePreset": "debug-sanitized" }
     ],
     "testPresets": [
@@ -49,6 +65,13 @@
             "steps": [
                 { "type": "configure", "name": "macos-release" },
                 { "type": "build", "name": "macos-release" }
+            ]
+        },
+        {
+            "name": "linux-release",
+            "steps": [
+                { "type": "configure", "name": "linux-release" },
+                { "type": "build", "name": "linux-release" }
             ]
         },
         {

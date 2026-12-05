@@ -4,7 +4,7 @@
 
 cmake_minimum_required(VERSION 3.28)
 
-project(padish VERSION 0.0.0 HOMEPAGE_URL "https://github.com/Morgul/padish" LANGUAGES C CXX)
+project(padish VERSION 0.0.0 HOMEPAGE_URL "https://github.com/SkewedAspect/padish" LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -33,16 +33,17 @@ include(cmake/dependencies.cmake)
 #-----------------------------------------------------------------------------------------------------------------------
 
 # Dependencies are built without these flags: their headers come in as system headers, and the sanitizers only
-# instrument our code.
+# instrument our code. The flags are for the C and C++ compilers alone; the Windows resource compiler takes none.
 function(padish_configure_target TARGET)
     target_include_directories(${TARGET} PRIVATE "${PROJECT_SOURCE_DIR}/src")
-    target_compile_options(${TARGET} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+    target_compile_options(${TARGET} PRIVATE
+        "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall;-Wextra;-Wpedantic;-Wshadow;-Wconversion;-Werror>"
+    )
 
     if(PADISH_SANITIZE)
         target_compile_options(${TARGET} PRIVATE
-            -fsanitize=address,undefined
-            -fno-sanitize-recover=undefined
-            -fno-omit-frame-pointer
+            "$<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=address,undefined;-fno-sanitize-recover=undefined>"
+            "$<$<COMPILE_LANGUAGE:C,CXX>:-fno-omit-frame-pointer>"
         )
         target_link_options(${TARGET} PRIVATE -fsanitize=address,undefined)
     endif()
@@ -66,7 +67,9 @@ add_library(padishCore STATIC
     src/managers/session.cpp
     src/managers/settings.cpp
     src/managers/theme.cpp
+    src/managers/update.cpp
     src/resource-access/file.cpp
+    src/resource-access/update.cpp
     src/utils/config.cpp
     src/utils/url.cpp
 )
@@ -74,6 +77,11 @@ target_link_libraries(padishCore PUBLIC wx::base PRIVATE pcre2-8-static)
 
 # pcre2.h declares the functions for one code unit width. padish searches UTF-8, so 8 bits.
 target_compile_definitions(padishCore PRIVATE PCRE2_CODE_UNIT_WIDTH=8)
+
+if(PADISH_UPDATER)
+    target_link_libraries(padishCore PRIVATE velopack)
+    target_compile_definitions(padishCore PRIVATE PADISH_UPDATER)
+endif()
 padish_configure_target(padishCore)
 
 # The built-in themes are compiled in, each as a string of escaped bytes, and named by their file names.
@@ -148,7 +156,7 @@ set_target_properties(padish PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/resources/macos/Info.plist.in"
     MACOSX_BUNDLE_BUNDLE_NAME "Padish"
     MACOSX_BUNDLE_ICON_FILE "padish.icns"
-    MACOSX_BUNDLE_GUI_IDENTIFIER "dev.padish.padish"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "app.padish.padish"
     MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
 )
@@ -226,6 +234,27 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 string(REPLACE "(c)" "©" PADISH_BUNDLE_COPYRIGHT "${PADISH_COPYRIGHT}")
 set_target_properties(padish PROPERTIES MACOSX_BUNDLE_COPYRIGHT "${PADISH_BUNDLE_COPYRIGHT}")
 
+# Windows takes the exe's icon, version details and manifest from its resources.
+if(WIN32)
+    configure_file(resources/windows/padish.rc.in "${PROJECT_BINARY_DIR}/generated/padish.rc" @ONLY)
+    target_sources(padish PRIVATE "${PROJECT_BINARY_DIR}/generated/padish.rc")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/resources/windows/padish.ico")
+
+    # Windows looks for Velopack's DLL beside the exe first, by the name its import library gives, which isn't the
+    # name of the file in Velopack's release.
+    if(PADISH_UPDATER)
+        add_custom_command(TARGET padish POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "$<TARGET_FILE:velopack>" "$<TARGET_FILE_DIR:padish>/velopack_libc.dll"
+        )
+    endif()
+
+    # A 32-bit build gets 4 GB of address space on 64-bit Windows instead of 2 GB.
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        target_link_options(padish PRIVATE -Wl,--large-address-aware)
+    endif()
+endif()
+
 target_include_directories(padish PRIVATE "${PROJECT_BINARY_DIR}/generated")
 
 #-----------------------------------------------------------------------------------------------------------------------
@@ -249,7 +278,9 @@ if(PADISH_BUILD_TESTS)
         tests/managers/session.cpp
         tests/managers/settings.cpp
         tests/managers/theme.cpp
+        tests/managers/update.cpp
         tests/resource-access/file.cpp
+        tests/resource-access/update.cpp
         tests/utils/url.cpp
     )
     target_link_libraries(padishTests PRIVATE padishCore doctest::doctest)

@@ -9,8 +9,10 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <new>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 #include <wx/app.h>
 #include <wx/config.h>
@@ -42,6 +44,7 @@
 #include "managers/document.h"
 #include "managers/settings.h"
 #include "managers/theme.h"
+#include "managers/update.h"
 
 // Utils
 #include "utils/app.h"
@@ -53,6 +56,8 @@
 
 namespace
 {
+constexpr const wchar_t* OUT_OF_MEMORY_DETAILS = L"There isn’t enough memory to hold it.";
+
 enum StatusField
 {
     POSITION_FIELD,
@@ -95,6 +100,9 @@ enum MenuCommand
     AUTOMATIC_LANGUAGE,
     PROJECT_PAGE,
     REPORT_BUG,
+    CHECK_FOR_UPDATES,
+    RESTART_TO_UPDATE,
+    HIDE_UPDATE_BAR,
 
     // Open Recent's files take the IDs from here up to RECENT_FILE_LAST, so this stays the last command.
     RECENT_FILE,
@@ -381,6 +389,10 @@ wxDEFINE_EVENT(EVT_SETTINGS_CHANGED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SAVE_SESSION, wxCommandEvent);
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 wxDEFINE_EVENT(EVT_SAVE_SESSION_SOON, wxCommandEvent);
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+wxDEFINE_EVENT(EVT_CHECK_FOR_UPDATES, wxCommandEvent);
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+wxDEFINE_EVENT(EVT_RESTART_TO_UPDATE, wxCommandEvent);
 
 //----------------------------------------------------------------------------------------------------------------------
 // Construction
@@ -419,6 +431,7 @@ void EditorFrame::_buildWindow()
 
     _buildStatusBar(SettingsManager::load(*wxConfig::Get()));
     _buildNotebook();
+    _buildUpdateBar();
     _buildMenuBar();
 
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) { _onClose(event); });
@@ -487,7 +500,7 @@ void EditorFrame::_buildWindow()
                 _updateTitle();
 
                 // Saving, or changing a saved document, decides whether the session needs its text.
-                _sendSessionEvent(EVT_SAVE_SESSION);
+                _sendAppEvent(EVT_SAVE_SESSION);
             });
     };
     Bind(wxEVT_STC_SAVEPOINTREACHED, onSavePoint);
@@ -502,7 +515,7 @@ void EditorFrame::_buildWindow()
              const auto updated = static_cast<unsigned int>(event.GetUpdated());
              if((updated & static_cast<unsigned int>(wxSTC_UPDATE_CONTENT)) != 0)
              {
-                 _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+                 _sendAppEvent(EVT_SAVE_SESSION_SOON);
              }
          });
     Bind(EVT_DOCUMENT_SAVED_AS, [](wxCommandEvent& event) { _addRecentFile(event.GetString()); });
@@ -661,6 +674,12 @@ void EditorFrame::_buildMenuBar()
     auto* helpMenu = new wxMenu();
     helpMenu->Append(PROJECT_PAGE, "Padish on &GitHub");
     helpMenu->Append(REPORT_BUG, "&Report a Bug...");
+#ifndef __WXOSX__
+    if(UpdateManager::isAvailable())
+    {
+        helpMenu->Append(CHECK_FOR_UPDATES, "Check for &Updates...");
+    }
+#endif
     helpMenu->AppendSeparator();
     helpMenu->Append(wxID_ABOUT, "&About Padish");
 
@@ -672,6 +691,15 @@ void EditorFrame::_buildMenuBar()
     menuBar->Append(viewMenu, "&View");
     menuBar->Append(helpMenu, "&Help");
     SetMenuBar(menuBar);
+
+#ifdef __WXOSX__
+    // Mac apps put it in the app menu, after About.
+    if(UpdateManager::isAvailable())
+    {
+        menuBar->OSXGetAppleMenu()->Insert(1, CHECK_FOR_UPDATES, "Check for Updates...");
+    }
+#endif
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _sendAppEvent(EVT_CHECK_FOR_UPDATES); }, CHECK_FOR_UPDATES);
 
     // wxWidgets reports a browser that fails to open.
     Bind(wxEVT_MENU, [](wxCommandEvent&) { wxLaunchDefaultBrowser(AppUtil::getHomepage()); }, PROJECT_PAGE);
@@ -1011,7 +1039,7 @@ void EditorFrame::_bindEncodingCommands()
                 _updateTabLabel(panel);
                 _updateTitle();
                 _updateDocumentStatus();
-                _sendSessionEvent(EVT_SAVE_SESSION);
+                _sendAppEvent(EVT_SAVE_SESSION);
             },
             item.command);
     }
@@ -1254,7 +1282,21 @@ void EditorFrame::_closePanel(EditorPanel* panel)
         _updateTabBarHeight();
         _onActivePanelChanged();
     }
-    _sendSessionEvent(EVT_SAVE_SESSION);
+    _sendAppEvent(EVT_SAVE_SESSION);
+}
+
+// Closes the tab without asking, for a tab whose editor ran out of memory partway through taking text, which can
+// leave Scintilla's document half-grown. A window whose last tab it was keeps an empty tab instead.
+void EditorFrame::_discardPanel(EditorPanel* panel)
+{
+    if(_notebook->GetPageCount() == 1)
+    {
+        _addPanel();
+    }
+    _notebook->DeletePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
+    _updateTabBarHeight();
+    _onActivePanelChanged();
+    _sendAppEvent(EVT_SAVE_SESSION);
 }
 
 // Asks about each tab with unsaved changes, showing it first. A tab answered Save or Don't Save closes at once, so
@@ -1305,7 +1347,7 @@ void EditorFrame::_onTabDragStarted(int page)
 // The notebook moves a tab dropped on another window's tab bar itself, before this runs.
 void EditorFrame::_onTabDragDone()
 {
-    _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+    _sendAppEvent(EVT_SAVE_SESSION_SOON);
 
     EditorPanel* panel = _draggedPanel;
     _draggedPanel = nullptr;
@@ -1431,7 +1473,17 @@ bool EditorFrame::openFile(const wxString& path)
     {
         panel = _addPanel();
     }
-    panel->showDocument(loaded);
+    try
+    {
+        panel->showDocument(loaded);
+    }
+    catch(const std::bad_alloc&)
+    {
+        _discardPanel(panel);
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t open “%s”.", file.GetFullName()),
+                              OUT_OF_MEMORY_DETAILS);
+        return false;
+    }
     _updateTabLabel(panel);
     _onActivePanelChanged();
     Show();
@@ -1480,6 +1532,11 @@ bool EditorFrame::_showLoadProblem(const wxString& path, const DocumentLoadResul
     {
         DialogUtil::showError(this, wxString::Format(L"“%s” is too large to open.", name),
                               "Padish can open files with up to 2 GB of text.");
+        return true;
+    }
+    if(loaded.outOfMemory)
+    {
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t open “%s”.", name), OUT_OF_MEMORY_DETAILS);
         return true;
     }
     return false;
@@ -1533,13 +1590,24 @@ void EditorFrame::_reloadFromDisk(EditorPanel* panel, std::optional<Encoding> en
     {
         return;
     }
-    panel->reloadDocument(loaded);
+    try
+    {
+        panel->reloadDocument(loaded);
+    }
+    catch(const std::bad_alloc&)
+    {
+        const wxString name = panel->getDisplayName();
+        _discardPanel(panel);
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t reload “%s”.", name),
+                              L"There isn’t enough memory to hold it, so its tab has closed.");
+        return;
+    }
     _updateTabLabel(panel);
     _updateTitle();
     _updateDocumentStatus();
 
     // The session keeps the encoding a file was read in, which may have changed without the text.
-    _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+    _sendAppEvent(EVT_SAVE_SESSION_SOON);
 
     if(loaded.unreadable)
     {
@@ -1573,7 +1641,7 @@ void EditorFrame::_checkDisk(EditorPanel* panel)
 
     // Taken before any question, so a check while it's open finds nothing new.
     panel->setStamp(checked.stamp);
-    _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+    _sendAppEvent(EVT_SAVE_SESSION_SOON);
 
     if(checked.status == DiskStatus::MISSING)
     {
@@ -1614,7 +1682,7 @@ void EditorFrame::_onClose(wxCloseEvent& event)
     }
 
     // Tabs answered Save or Don't Save have closed even when a later one was cancelled.
-    _sendSessionEvent(EVT_SAVE_SESSION);
+    _sendAppEvent(EVT_SAVE_SESSION);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -1881,6 +1949,85 @@ wxWindow* EditorFrame::_findWindowInFront() const
 }
 
 //----------------------------------------------------------------------------------------------------------------------
+// Updates
+//----------------------------------------------------------------------------------------------------------------------
+
+void EditorFrame::showUpdateStatus(const UpdateStatusModel& status)
+{
+    // The notice of a downloaded update has Restart and Later, and every other message has Close. wxWidgets draws its
+    // own close button's background before the bar has its colours, which shows as a black square on macOS, and the
+    // bar hides that button while it has others.
+    const bool isReady = std::holds_alternative<UpdateStatus::Ready>(status);
+    if(_updateBar->GetButtonCount() == 0 || _updateBar->HasButtonId(RESTART_TO_UPDATE) != isReady)
+    {
+        for(const int button : { RESTART_TO_UPDATE, HIDE_UPDATE_BAR })
+        {
+            if(_updateBar->HasButtonId(button))
+            {
+                _updateBar->RemoveButton(button);
+            }
+        }
+        if(isReady)
+        {
+            _updateBar->AddButton(RESTART_TO_UPDATE, "Restart");
+            _updateBar->AddButton(HIDE_UPDATE_BAR, "Later");
+        }
+        else
+        {
+            _updateBar->AddButton(HIDE_UPDATE_BAR, "Close");
+        }
+    }
+
+    if(const auto* ready = std::get_if<UpdateStatus::Ready>(&status))
+    {
+        _updateBar->ShowMessage(
+            wxString::Format("Padish %s is ready. Restart to update.", wxString::FromUTF8(ready->version)),
+            wxICON_INFORMATION);
+    }
+    else if(const auto* downloading = std::get_if<UpdateStatus::Downloading>(&status))
+    {
+        _updateBar->ShowMessage(wxString::Format(L"Downloading an update… %d%%", downloading->percent),
+                                wxICON_INFORMATION);
+    }
+    else if(std::holds_alternative<UpdateStatus::Failed>(status))
+    {
+        _updateBar->ShowMessage(L"Couldn’t check for updates.", wxICON_WARNING);
+    }
+    else if(std::holds_alternative<UpdateStatus::UpToDate>(status))
+    {
+        _updateBar->ShowMessage("Padish is up to date.", wxICON_INFORMATION);
+    }
+    else if(std::holds_alternative<UpdateStatus::Checking>(status))
+    {
+        _updateBar->ShowMessage(L"Checking for updates…", wxICON_INFORMATION);
+    }
+}
+
+void EditorFrame::refreshUpdateStatus(const UpdateStatusModel& status)
+{
+    if(_updateBar->IsShown())
+    {
+        showUpdateStatus(status);
+    }
+}
+
+void EditorFrame::_buildUpdateBar()
+{
+    if(!UpdateManager::isAvailable())
+    {
+        return;
+    }
+
+    // It starts hidden, above the tabs.
+    _updateBar = new wxInfoBar(this);
+    GetSizer()->Prepend(_updateBar, wxSizerFlags().Expand());
+
+    // A button without a handler closes the bar, which is all Later and Close do.
+    _updateBar->Bind(
+        wxEVT_BUTTON, [this](wxCommandEvent&) { _sendAppEvent(EVT_RESTART_TO_UPDATE); }, RESTART_TO_UPDATE);
+}
+
+//----------------------------------------------------------------------------------------------------------------------
 // Title, tabs and status bar
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -1948,11 +2095,11 @@ void EditorFrame::_onActivePanelChanged()
     _updatePosition();
     _updateDocumentStatus();
     panel->getEditor()->SetFocus();
-    _sendSessionEvent(EVT_SAVE_SESSION_SOON);
+    _sendAppEvent(EVT_SAVE_SESSION_SOON);
     _checkDiskSoon();
 }
 
-void EditorFrame::_sendSessionEvent(wxEventType type)
+void EditorFrame::_sendAppEvent(wxEventType type)
 {
     wxCommandEvent event(type);
     event.SetEventObject(this);

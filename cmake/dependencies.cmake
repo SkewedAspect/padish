@@ -86,8 +86,67 @@ FetchContent_Declare(pcre2
 )
 
 #-----------------------------------------------------------------------------------------------------------------------
+# Velopack
+#-----------------------------------------------------------------------------------------------------------------------
+
+# Velopack installs padish and updates it in place. Only release builds need it, since a copy Velopack didn't install
+# never offers updates. Its release holds prebuilt libraries: static ones for macOS and Linux, and for Windows a DLL,
+# which carries its own C runtime and so links with any compiler.
+option(PADISH_UPDATER "Build with Velopack's updater" OFF)
+
+if(PADISH_UPDATER)
+    FetchContent_Declare(velopack
+        URL https://github.com/velopack/velopack/releases/download/1.2.161/velopack_libc_1.2.161.zip
+        URL_HASH SHA256=31de8f2cf05a47bd5328a9f98b0c41aec1582156f6075f1058b26941f7f17c20
+    )
+endif()
+
+#-----------------------------------------------------------------------------------------------------------------------
 
 FetchContent_MakeAvailable(wxWidgets doctest pcre2)
+
+if(PADISH_UPDATER)
+    FetchContent_MakeAvailable(velopack)
+
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+        set(PADISH_VELOPACK_ARCH x64)
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+        set(PADISH_VELOPACK_ARCH arm64)
+    elseif(NOT APPLE)
+        message(FATAL_ERROR "Velopack has no library for ${CMAKE_SYSTEM_PROCESSOR}; turn PADISH_UPDATER off")
+    endif()
+
+    if(APPLE)
+        # One archive holding both architectures, so the linker finds the right half for either build. The linker
+        # warns that a few of its objects were built for a newer macOS: they are a crypto library's assembly, which
+        # calls nothing in the system, and the rest target macOS 11 as padish does.
+        set(PADISH_VELOPACK_ARCHIVE "${PROJECT_BINARY_DIR}/velopack/libvelopack.a")
+        file(MAKE_DIRECTORY "${PROJECT_BINARY_DIR}/velopack")
+        execute_process(
+            COMMAND lipo -create
+                "${velopack_SOURCE_DIR}/lib-static/velopack_libc_osx_arm64_gnu.a"
+                "${velopack_SOURCE_DIR}/lib-static/velopack_libc_osx_x64_gnu.a"
+                -output "${PADISH_VELOPACK_ARCHIVE}"
+            COMMAND_ERROR_IS_FATAL ANY
+        )
+        add_library(velopack STATIC IMPORTED)
+        set_target_properties(velopack PROPERTIES IMPORTED_LOCATION "${PADISH_VELOPACK_ARCHIVE}")
+    elseif(WIN32)
+        add_library(velopack SHARED IMPORTED)
+        set_target_properties(velopack PROPERTIES
+            IMPORTED_LOCATION "${velopack_SOURCE_DIR}/lib/velopack_libc_win_${PADISH_VELOPACK_ARCH}_msvc.dll"
+            IMPORTED_IMPLIB "${velopack_SOURCE_DIR}/lib/velopack_libc_win_${PADISH_VELOPACK_ARCH}_msvc.dll.lib"
+        )
+    else()
+        find_package(Threads REQUIRED)
+        add_library(velopack STATIC IMPORTED)
+        set_target_properties(velopack PROPERTIES
+            IMPORTED_LOCATION "${velopack_SOURCE_DIR}/lib-static/velopack_libc_linux_${PADISH_VELOPACK_ARCH}_gnu.a"
+        )
+        target_link_libraries(velopack INTERFACE Threads::Threads ${CMAKE_DL_LIBS} m)
+    endif()
+    target_include_directories(velopack INTERFACE "${velopack_SOURCE_DIR}/include")
+endif()
 
 # wxWidgets 3.3's copy of Lexilla calls atoi() in lexlib/OptionSet.h without including <cstdlib>, and the libc++ in
 # Clang 23 no longer pulls it in through other headers. Lexilla fixed this upstream in #391. 3.2 builds its lexers

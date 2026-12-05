@@ -139,7 +139,15 @@ wxString AppUtil::readPrivateUseKeyText()
 
 wxString AppUtil::getDataFolder()
 {
+#ifdef __WXGTK__
+    // wxWidgets' Unix data folder is ~/.padish whatever the file layout. Linux apps keep theirs in XDG_CONFIG_HOME
+    // (~/.config unless set), which is wxWidgets' config folder in the XDG layout.
+    wxStandardPaths& paths = wxStandardPaths::Get();
+    paths.SetFileLayout(wxStandardPaths::FileLayout_XDG);
+    return paths.GetUserConfigDir() + "/padish";
+#else
     return wxStandardPaths::Get().GetUserDataDir();
+#endif
 }
 
 wxString AppUtil::getVersion()

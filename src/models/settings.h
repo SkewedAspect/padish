@@ -47,6 +47,9 @@ struct SettingsModel
     RestoreSession restoreSession = RestoreSession::UNSAVED_DOCUMENTS;
     AppAppearance appearance = AppAppearance::SYSTEM;
 
+    // Whether padish checks for updates by itself. Only copies Velopack installed can update.
+    bool useAutomaticUpdates = true;
+
     // Theme names, one for each of padish's light and dark modes.
     wxString lightTheme = "Padish Light";
     wxString darkTheme = "Padish Dark";

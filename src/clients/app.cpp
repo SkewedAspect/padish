@@ -4,6 +4,7 @@
 
 #include <clocale>
 #include <memory>
+#include <variant>
 #include <wx/aboutdlg.h>
 #include <wx/app.h>
 #include <wx/cmndata.h>
@@ -12,6 +13,7 @@
 #include <wx/filename.h>
 #include <wx/log.h>
 #include <wx/printdlg.h>
+#include <wx/weakref.h>
 
 // Clients
 #include "clients/editorFrame.h"
@@ -20,6 +22,7 @@
 
 // Managers
 #include "managers/settings.h"
+#include "managers/update.h"
 
 // Utils
 #include "utils/app.h"
@@ -41,8 +44,8 @@ std::unique_ptr<wxPageSetupDialogData> buildPageSetup()
 }
 }
 
-// wxIMPLEMENT_APP generates a wxGetApp() that returns this class; inside an anonymous namespace that function would
-// be unused and fail the build.
+// wxIMPLEMENT_APP_NO_MAIN generates a wxGetApp() that returns this class; inside an anonymous namespace that function
+// would be unused and fail the build.
 // NOLINTNEXTLINE(misc-use-internal-linkage)
 class PadishApp : public wxApp
 {
@@ -135,6 +138,30 @@ public:
         Bind(EVT_SAVE_SESSION, [this](wxCommandEvent&) { _sessionKeeper->save(); });
         Bind(EVT_SAVE_SESSION_SOON, [this](wxCommandEvent&) { _sessionKeeper->saveSoon(); });
 
+        _updates = std::make_unique<UpdateManager>(*wxConfig::Get(), [this](const UpdateStatusModel& status)
+                                                   { _onUpdateStatusChanged(status); });
+        Bind(EVT_CHECK_FOR_UPDATES,
+             [this](wxCommandEvent& event)
+             {
+                 auto* frame = dynamic_cast<EditorFrame*>(event.GetEventObject());
+                 if(frame != nullptr)
+                 {
+                     _checkForUpdates(*frame);
+                 }
+             });
+
+        // Restarting goes through quitting, so unsaved documents wait in the session as they do for Quit, and a window
+        // kept open keeps padish running.
+        Bind(EVT_RESTART_TO_UPDATE,
+             [this](wxCommandEvent&)
+             {
+                 _restartToUpdate = true;
+                 if(!_closeAllWindows())
+                 {
+                     _restartToUpdate = false;
+                 }
+             });
+
         EditorFrame* frame = _sessionKeeper->restore(SettingsManager::load(*wxConfig::Get()).restoreSession);
         if(frame == nullptr)
         {
@@ -155,6 +182,10 @@ public:
         // The session's config writes its file again as it goes, and logs when it can't.
         const wxLogNull noLog;
         _sessionKeeper.reset();
+
+        // Velopack's updater waits for padish to end, then applies the downloaded update.
+        _updates->applyUpdate(_restartToUpdate);
+        _updates.reset();
         return wxApp::OnExit();
     }
 
@@ -188,6 +219,39 @@ private:
 
     // Created in OnInit(), once wxWidgets can make its timer.
     std::unique_ptr<SessionKeeper> _sessionKeeper;
+    std::unique_ptr<UpdateManager> _updates;
+
+    // The window showing a check the user asked for, and then the update it finds.
+    wxWeakRef<EditorFrame> _updateFrame;
+
+    // Set by Restart in the update notice, for OnExit().
+    bool _restartToUpdate = false;
+
+    void _checkForUpdates(EditorFrame& frame)
+    {
+        _updateFrame = &frame;
+        _updates->checkForUpdates();
+        frame.showUpdateStatus(_updates->getStatus());
+    }
+
+    // An automatic check stays out of sight until it has an update ready.
+    void _onUpdateStatusChanged(const UpdateStatusModel& status)
+    {
+        if(std::holds_alternative<UpdateStatus::Ready>(status))
+        {
+            EditorFrame* frame = _updateFrame != nullptr ? _updateFrame.get() : _findFrontFrame();
+            if(frame != nullptr)
+            {
+                frame->showUpdateStatus(status);
+            }
+            return;
+        }
+
+        if(_updateFrame != nullptr)
+        {
+            _updateFrame->refreshUpdateStatus(status);
+        }
+    }
 
     // Stops at the first window the user keeps open. Returns false if any window stayed open.
     bool _closeAllWindows()
@@ -273,7 +337,25 @@ private:
     }
 };
 
-// Defines main() for the current platform, which creates the PadishApp and runs its event loop.
-wxIMPLEMENT_APP(PadishApp);
+wxIMPLEMENT_APP_NO_MAIN(PadishApp);
+
+// What wxIMPLEMENT_APP would define, with Velopack's hooks first: its installer and updater start padish to run them,
+// before any window or lock exists.
+#ifdef __WXMSW__
+extern "C" int WINAPI WinMain(HINSTANCE instance, HINSTANCE previousInstance, wxCmdLineArgType commandLine,
+                              int showCommand)
+{
+    UpdateManager::runStartupHooks();
+    wxDISABLE_DEBUG_SUPPORT();
+    return wxEntry(instance, previousInstance, commandLine, showCommand);
+}
+#else
+int main(int argc, char** argv)
+{
+    UpdateManager::runStartupHooks();
+    wxDISABLE_DEBUG_SUPPORT();
+    return wxEntry(argc, argv);
+}
+#endif
 
 //----------------------------------------------------------------------------------------------------------------------

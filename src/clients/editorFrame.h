@@ -11,6 +11,7 @@
 #include <wx/aui/auibook.h>
 #include <wx/cmndata.h>
 #include <wx/frame.h>
+#include <wx/infobar.h>
 
 // Clients
 #include "clients/editorPanel.h"
@@ -22,6 +23,7 @@
 #include "models/session.h"
 #include "models/settings.h"
 #include "models/theme.h"
+#include "models/update.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -32,6 +34,10 @@ wxDECLARE_EVENT(EVT_SETTINGS_CHANGED, wxCommandEvent);
 // EVT_SAVE_SESSION at once.
 wxDECLARE_EVENT(EVT_SAVE_SESSION, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SAVE_SESSION_SOON, wxCommandEvent);
+
+// Sent up to the app by Check for Updates and by the update notice's Restart button.
+wxDECLARE_EVENT(EVT_CHECK_FOR_UPDATES, wxCommandEvent);
+wxDECLARE_EVENT(EVT_RESTART_TO_UPDATE, wxCommandEvent);
 
 // A window holding one or more documents in tabs. It always has at least one tab: closing the last one closes it.
 class EditorFrame : public wxFrame
@@ -62,6 +68,12 @@ public:
     // does.
     void showPrintPreview(wxPageSetupDialogData& pageSetup);
 
+    // Shows where an update stands, in a bar above the tabs.
+    void showUpdateStatus(const UpdateStatusModel& status);
+
+    // Changes what the bar says while it's showing, and leaves it hidden otherwise.
+    void refreshUpdateStatus(const UpdateStatusModel& status);
+
     // Loads the saved settings, changes them and saves them, then sends EVT_SETTINGS_CHANGED. Loading first means a
     // change made in one place never writes back an older copy of a setting changed in another.
     static void changeSettings(wxWindow* parent, const std::function<void(SettingsModel&)>& change);
@@ -82,11 +94,15 @@ private:
     EditorPanel* _draggedPanel = nullptr;
     TabGhostFrame* _tabGhost = nullptr;
 
+    // Only in copies that can update.
+    wxInfoBar* _updateBar = nullptr;
+
     // What this window sets for itself from the View menu. Empty means it follows the settings.
     std::optional<bool> _showStatusBar;
 
     void _buildWindow();
     void _buildNotebook();
+    void _buildUpdateBar();
     void _buildMenuBar();
     void _bindEncodingCommands();
     void _bindPrintCommands();
@@ -100,6 +116,7 @@ private:
     void _showPanel(EditorPanel* panel);
 
     void _closePanel(EditorPanel* panel);
+    void _discardPanel(EditorPanel* panel);
     bool _confirmClosePanels();
 
     void _onTabDragStarted(int page);
@@ -126,7 +143,7 @@ private:
     void _updatePosition();
     void _updateDocumentStatus();
     void _onActivePanelChanged();
-    void _sendSessionEvent(wxEventType type);
+    void _sendAppEvent(wxEventType type);
 
     static EditorPanel* _showOpenDocument(const wxString& path);
     bool _showLoadProblem(const wxString& path, const DocumentLoadResult& loaded);

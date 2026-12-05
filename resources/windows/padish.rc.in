@@ -1,0 +1,44 @@
+//----------------------------------------------------------------------------------------------------------------------
+// Windows Resources
+//----------------------------------------------------------------------------------------------------------------------
+
+#include <winver.h>
+
+// Explorer shows the exe with the icon whose name sorts first, and padish sorts before wx.rc's wxICON_AAA.
+padish ICON "@PROJECT_SOURCE_DIR@/resources/windows/padish.ico"
+
+// wx.rc's manifest turns on visual styles (common controls 6) and, with this, per-monitor DPI awareness.
+#define wxUSE_DPI_AWARE_MANIFEST 2
+#include "wx/msw/wx.rc"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        // US English, Unicode
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Skewed Aspect Studios"
+            VALUE "FileDescription", "Padish"
+            VALUE "FileVersion", "@PROJECT_VERSION@"
+            VALUE "InternalName", "padish"
+            VALUE "LegalCopyright", "@PADISH_COPYRIGHT@"
+            VALUE "OriginalFilename", "padish.exe"
+            VALUE "ProductName", "Padish"
+            VALUE "ProductVersion", "@PROJECT_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+
+//----------------------------------------------------------------------------------------------------------------------

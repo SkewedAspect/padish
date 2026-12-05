@@ -51,6 +51,7 @@ void checkSame(const SettingsModel& actual, const SettingsModel& expected)
     CHECK(actual.appearance == expected.appearance);
     CHECK(actual.lightTheme == expected.lightTheme);
     CHECK(actual.darkTheme == expected.darkTheme);
+    CHECK(actual.useAutomaticUpdates == expected.useAutomaticUpdates);
 
     REQUIRE(actual.languageOverrides.size() == expected.languageOverrides.size());
     for(const auto& [language, overrides] : expected.languageOverrides)
@@ -95,6 +96,7 @@ TEST_CASE("saved settings load back the same")
     settings.appearance = AppAppearance::DARK;
     settings.lightTheme = "Solarized Light";
     settings.darkTheme = wxString::FromUTF8("Th\xC3\xA8me sombre");
+    settings.useAutomaticUpdates = false;
     settings.languageOverrides[Language::PYTHON].tabWidth = 4;
     settings.languageOverrides[Language::PYTHON].indentUsingSpaces = true;
     settings.languageOverrides[Language::MARKDOWN].useWordWrap = true;
@@ -235,6 +237,11 @@ TEST_CASE("each Appearance choice loads back the same, stored by name")
 TEST_CASE("Appearance matches the system until the user chooses")
 {
     CHECK(SettingsModel{}.appearance == AppAppearance::SYSTEM);
+}
+
+TEST_CASE("automatic updates are on until the user turns them off")
+{
+    CHECK(SettingsModel{}.useAutomaticUpdates);
 }
 
 TEST_CASE("resolveEditorSettings uses the overrides of the tab's language and no other")

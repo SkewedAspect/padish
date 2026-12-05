@@ -69,7 +69,8 @@ TabDocuments loadTabDocuments(const wxString& textFolder, const SessionTabModel&
         const bool isUnchanged = tab.stamp && DocumentManager::checkDisk(file).status == DiskStatus::UNCHANGED;
         documents.saved = DocumentManager::load(tab.path, isUnchanged ? tab.encoding : std::nullopt);
     }
-    const bool isLoaded = !tab.path.empty() && !documents.saved.systemErrorCode && !documents.saved.tooLarge;
+    const bool isLoaded = !tab.path.empty() && !documents.saved.systemErrorCode && !documents.saved.tooLarge &&
+                          !documents.saved.outOfMemory;
     if(!isLoaded)
     {
         documents.saved = DocumentLoadResult{};
