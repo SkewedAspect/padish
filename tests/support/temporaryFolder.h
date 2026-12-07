@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <cstdlib>
 #include <doctest/doctest.h>
 #include <string>
@@ -51,6 +52,9 @@ public:
 private:
     wxString _rootPath;
 };
+
+// A limit for FileResourceAccess::load() that no test's file reaches.
+inline constexpr std::uint64_t ANY_SIZE = UINT64_MAX;
 
 // Writes the file with wxFile, not through the code under test.
 inline void createFile(const wxString& path, const std::string& bytes)

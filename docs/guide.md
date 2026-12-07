@@ -13,9 +13,10 @@ file's language and encoding, how printing works, and which keys the editor take
 ## Settings
 
 Settings has three pages. General has Appearance (Match System, Light or Dark), what Restore Session brings back
-when padish starts, and whether windows show a status bar and a tab bar for a single tab. Editor has the font, the
+when padish starts, and whether windows show a status bar and a tab bar for a single tab. Closing the last window
+quits padish, and keeps the session as quitting does. Editor has the font, the
 themes and the editing defaults. Languages has each language's own settings. Changes take effect as you make them;
-there's no OK button to forget.
+there's no OK button to forget. On Windows the window has OK and Cancel too, and Cancel puts back what it changed.
 
 Themes have [a page of their own](themes.md).
 

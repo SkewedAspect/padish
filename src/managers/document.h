@@ -44,6 +44,9 @@ struct DocumentSaveResult
     // errno on macOS and Linux when the file couldn't be written.
     std::optional<unsigned long> systemErrorCode;
 
+    // The file itself was written rather than replaced, so with a system error it may now be incomplete.
+    bool writtenInPlace = false;
+
     // The document's encoding has no bytes for this character. Nothing was written.
     std::optional<UnencodableCharacter> unencodable;
 
@@ -74,7 +77,7 @@ namespace DocumentManager
 // Reads the file in the encoding given, or else the one EncodingEngine detects.
 DocumentLoadResult load(const wxString& path, std::optional<Encoding> encoding = std::nullopt);
 
-// The text is taken by value so a UTF-8 document's text becomes the file's bytes without a copy.
+// Encoding works on a copy of the text, so saving a large document can run out of memory where opening it didn't.
 DocumentSaveResult save(const DocumentModel& document, std::string_view text);
 
 // The first character in the UTF-8 text that the encoding has no bytes for, as save() would report it.

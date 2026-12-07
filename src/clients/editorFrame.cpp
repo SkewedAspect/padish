@@ -46,6 +46,9 @@
 #include "managers/theme.h"
 #include "managers/update.h"
 
+// Resource Access
+#include "resource-access/settings.h"
+
 // Utils
 #include "utils/app.h"
 #include "utils/dialog.h"
@@ -155,6 +158,15 @@ constexpr std::array REOPEN_ENCODING_COMMANDS = {
     EncodingCommand{ REOPEN_WINDOWS_1252, Encoding::WINDOWS_1252 },
 };
 
+// The windows that have been active, the most recent first: wxTopLevelWindows keeps the order they were made in.
+std::vector<wxWeakRef<EditorFrame>> activationOrder;
+
+// PadishApp::OnInit() makes the config one before any window opens.
+SettingsResourceAccess& getSettingsConfig()
+{
+    return static_cast<SettingsResourceAccess&>(*wxConfig::Get());
+}
+
 wxMenu* buildChangeEncodingMenu()
 {
     auto* menu = new wxMenu();
@@ -196,7 +208,7 @@ wxString formatLineEnding(LineEnding lineEnding)
 // as vim's ts=8 sw=4 does.
 wxString formatIndentation(const EditorSettingsModel& settings)
 {
-    if(settings.indentUsingSpaces)
+    if(settings.useSpacesForIndent)
     {
         wxString text = wxString::Format("Spaces: %d", settings.indentWidth);
         if(settings.tabWidth != settings.indentWidth)
@@ -243,9 +255,9 @@ wxPrintDialogData buildPrintDialogData(const wxPageSetupDialogData& pageSetup)
 // Prints after the printer's dialog, or without it when not asked to. On success the page setup keeps the printer and
 // paper chosen; a failure is reported and a cancel isn't.
 bool printPages(wxWindow* parent, wxPrinter& printer, wxPrintout& printout, wxPageSetupDialogData& pageSetup,
-                const wxString& name, bool prompt)
+                const wxString& name, bool showDialog)
 {
-    if(printer.Print(parent, &printout, prompt))
+    if(printer.Print(parent, &printout, showDialog))
     {
         pageSetup.SetPrintData(printer.GetPrintDialogData().GetPrintData());
         return true;
@@ -390,6 +402,8 @@ wxDEFINE_EVENT(EVT_SAVE_SESSION, wxCommandEvent);
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 wxDEFINE_EVENT(EVT_SAVE_SESSION_SOON, wxCommandEvent);
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
+wxDEFINE_EVENT(EVT_SAVE_SESSION_FOR_QUIT, wxCommandEvent);
+// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 wxDEFINE_EVENT(EVT_CHECK_FOR_UPDATES, wxCommandEvent);
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 wxDEFINE_EVENT(EVT_RESTART_TO_UPDATE, wxCommandEvent);
@@ -452,6 +466,15 @@ void EditorFrame::_buildWindow()
              if(event.GetActive())
              {
                  _checkDiskSoon();
+
+                 // Gone windows leave empty references, which go too.
+                 const auto isThisOrGone = [this](const wxWeakRef<EditorFrame>& frame)
+                 {
+                     return frame.get() == nullptr || frame.get() == this;
+                 };
+                 activationOrder.erase(std::remove_if(activationOrder.begin(), activationOrder.end(), isThisOrGone),
+                                       activationOrder.end());
+                 activationOrder.insert(activationOrder.begin(), wxWeakRef<EditorFrame>(this));
              }
              event.Skip();
          });
@@ -561,8 +584,18 @@ void EditorFrame::_buildNotebook()
     _notebook->Bind(wxEVT_AUINOTEBOOK_PAGE_CHANGED, [this](wxAuiNotebookEvent&) { _onActivePanelChanged(); });
     _notebook->Bind(wxEVT_AUINOTEBOOK_BG_DCLICK, [this](wxAuiNotebookEvent&) { _addPanel(); });
 
-    // The notebook only moves a tab dropped on another window's tab bar when the receiving notebook agrees.
-    _notebook->Bind(wxEVT_AUINOTEBOOK_ALLOW_DND, [](wxAuiNotebookEvent& event) { event.Allow(); });
+    // The notebook only moves a tab dropped on another window's tab bar when the receiving notebook agrees. On macOS
+    // and GTK it finds that tab bar by the order windows were made in, not by which is in front, so a drop on a window
+    // covering this tab bar would land here. This window agrees only when it's the one in front at the drop.
+    _notebook->Bind(wxEVT_AUINOTEBOOK_ALLOW_DND,
+                    [this](wxAuiNotebookEvent& event)
+                    {
+                        auto* source = dynamic_cast<EditorFrame*>(wxGetTopLevelParent(event.GetDragSource()));
+                        if(_findFrameAt(wxGetMousePosition(), source) == this)
+                        {
+                            event.Allow();
+                        }
+                    });
     _notebook->Bind(wxEVT_AUINOTEBOOK_BEGIN_DRAG,
                     [this](wxAuiNotebookEvent& event) { _onTabDragStarted(event.GetSelection()); });
     _notebook->Bind(wxEVT_AUINOTEBOOK_DRAG_MOTION,
@@ -729,7 +762,7 @@ void EditorFrame::_buildMenuBar()
             CallAfter(
                 []
                 {
-                    SettingsManager::clearRecentFiles(*wxConfig::Get());
+                    SettingsManager::clearRecentFiles(getSettingsConfig());
                     _updateAllRecentFilesMenus();
                 });
         },
@@ -763,21 +796,20 @@ void EditorFrame::_buildMenuBar()
         wxEVT_MENU,
         [this](wxCommandEvent&)
         {
-            wxWindow* front = _findWindowInFront();
-            if(front != nullptr)
+            if(!_closeWindowInFront())
             {
-                front->Close();
-                return;
+                _closePanel(_getActivePanel());
             }
-            _closePanel(_getActivePanel());
         },
         wxID_CLOSE);
     Bind(
         wxEVT_MENU,
         [this](wxCommandEvent&)
         {
-            wxWindow* front = _findWindowInFront();
-            (front != nullptr ? front : this)->Close();
+            if(!_closeWindowInFront())
+            {
+                Close();
+            }
         },
         CLOSE_WINDOW);
     Bind(
@@ -925,7 +957,7 @@ void EditorFrame::_buildMenuBar()
         {
             EditorPanel* panel = _getActivePanel();
             EditorOverridesModel overrides = panel->getOverrides();
-            overrides.indentUsingSpaces = panel->getEditor()->GetUseTabs();
+            overrides.useSpacesForIndent = panel->getEditor()->GetUseTabs();
             panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
         },
         INDENT_USING_SPACES);
@@ -1246,10 +1278,24 @@ EditorPanel* EditorFrame::_findUnsavedPanel() const
     return nullptr;
 }
 
+// In the order the tab bar shows. Dragging a tab along the bar reorders only the bar, not the notebook's own pages.
+// Without the split style, the one tab bar holds every tab.
 std::vector<EditorPanel*> EditorFrame::listPanels() const
 {
     std::vector<EditorPanel*> panels;
     panels.reserve(_notebook->GetPageCount());
+    for(const wxWindow* child : _notebook->GetChildren())
+    {
+        const auto* tabBar = dynamic_cast<const wxAuiTabCtrl*>(child);
+        if(tabBar != nullptr && tabBar->GetPageCount() == _notebook->GetPageCount())
+        {
+            for(size_t index = 0; index < tabBar->GetPageCount(); ++index)
+            {
+                panels.push_back(dynamic_cast<EditorPanel*>(tabBar->GetWindowFromIdx(index)));
+            }
+            return panels;
+        }
+    }
     for(size_t page = 0; page < _notebook->GetPageCount(); ++page)
     {
         panels.push_back(dynamic_cast<EditorPanel*>(_notebook->GetPage(page)));
@@ -1391,7 +1437,7 @@ void EditorFrame::_onTabDragDone()
 {
     _sendAppEvent(EVT_SAVE_SESSION_SOON);
 
-    EditorPanel* panel = _draggedPanel;
+    EditorPanel* panel = _draggedPanel.get();
     _draggedPanel = nullptr;
     _closeTabGhost();
     if(panel == nullptr)
@@ -1411,8 +1457,8 @@ void EditorFrame::_onTabDragDone()
         return;
     }
 
-    wxWindow* target = wxFindWindowAtPoint(wxGetMousePosition());
-    if(target == nullptr)
+    EditorFrame* destination = _findFrameAt(wxGetMousePosition(), this);
+    if(destination == nullptr)
     {
         // A window's only tab stays: dragging it out would only make the same window again.
         if(_notebook->GetPageCount() > 1)
@@ -1424,14 +1470,36 @@ void EditorFrame::_onTabDragDone()
 
     // Dropped anywhere else on another window, the tab moves there too. When that window hides its tab bar, this is
     // the only way in.
-    auto* destination = dynamic_cast<EditorFrame*>(wxGetTopLevelParent(target));
-    if(destination != nullptr && destination != this)
+    if(destination != this)
     {
         _notebook->RemovePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
         destination->_addMovedPanel(panel);
         destination->Raise();
         _onPanelMovedOut();
     }
+}
+
+// The window at a point on the screen, among padish's windows. A point the preferred window covers is in it; otherwise
+// the window active most recently wins where they overlap, since wxFindWindowAtPoint() goes by the order they were made
+// in on macOS and GTK.
+EditorFrame* EditorFrame::_findFrameAt(const wxPoint& point, EditorFrame* preferred)
+{
+    const auto isAt = [&point](const EditorFrame* frame)
+    {
+        return frame->IsShown() && !frame->IsIconized() && frame->GetScreenRect().Contains(point);
+    };
+    if(preferred != nullptr && isAt(preferred))
+    {
+        return preferred;
+    }
+    for(EditorFrame* frame : listFramesByActivation())
+    {
+        if(isAt(frame))
+        {
+            return frame;
+        }
+    }
+    return nullptr;
 }
 
 void EditorFrame::_closeTabGhost()
@@ -1608,8 +1676,10 @@ void EditorFrame::showPrintPreview(wxPageSetupDialogData& pageSetup)
         return false;
     };
     wxPrintDialogData printDialogData = buildPrintDialogData(pageSetup);
-    auto preview = std::make_unique<EditorPrintPreview>(new EditorPrintout(*panel, theme, pageSetup, wholeTab),
-                                                        new EditorPrintout(*panel, theme, pageSetup, wholeTab),
+    // The preview deletes both printouts.
+    auto previewPrintout = std::make_unique<EditorPrintout>(*panel, theme, pageSetup, wholeTab);
+    auto printPrintout = std::make_unique<EditorPrintout>(*panel, theme, pageSetup, wholeTab);
+    auto preview = std::make_unique<EditorPrintPreview>(previewPrintout.release(), printPrintout.release(),
                                                         &printDialogData, pageSetup, panel->getDisplayName());
     if(!preview->IsOk())
     {
@@ -1743,6 +1813,22 @@ void EditorFrame::_onClose(wxCloseEvent& event)
         Destroy();
         return;
     }
+
+    // Closing the last window quits padish, so it keeps the session as Exit does: with Restore Session on, the window
+    // and its unsaved changes come back at the next launch instead of being asked about now.
+    const std::vector<EditorFrame*> frames = listFramesByActivation();
+    if(frames.size() == 1 && frames.front() == this)
+    {
+        wxCommandEvent quit(EVT_SAVE_SESSION_FOR_QUIT);
+        quit.SetEventObject(this);
+        ProcessWindowEvent(quit);
+        if(quit.GetInt() != 0)
+        {
+            Destroy();
+            return;
+        }
+    }
+
     if(_confirmClosePanels())
     {
         Destroy();
@@ -1765,7 +1851,7 @@ void EditorFrame::_openRecentFile(const wxString& path)
 {
     if(!openFile(path) && !DocumentManager::fileExists(path))
     {
-        SettingsManager::removeRecentFile(*wxConfig::Get(), path);
+        SettingsManager::removeRecentFile(getSettingsConfig(), path);
         _updateAllRecentFilesMenus();
     }
 }
@@ -1792,7 +1878,7 @@ void EditorFrame::_updateRecentFilesMenu()
 
 void EditorFrame::_addRecentFile(const wxString& path)
 {
-    SettingsManager::addRecentFile(*wxConfig::Get(), path);
+    SettingsManager::addRecentFile(getSettingsConfig(), path);
     _updateAllRecentFilesMenus();
 }
 
@@ -1875,6 +1961,10 @@ void EditorFrame::_showSearchProblem(const FindOptions& options, const SearchRes
             message = "The regular expression needs too much work to search this document.";
             detail = "Nested repeats, such as (a+)+, are a common cause.";
             break;
+        case SearchStatus::OUT_OF_MEMORY:
+            message = L"There isn’t enough memory to replace every match.";
+            detail = L"Undo takes back any replacements already made.";
+            break;
     }
 
     // Shown over the find dialog when it's open, so it doesn't come up behind it.
@@ -1918,13 +2008,11 @@ ThemeModel EditorFrame::loadTheme(const SettingsModel& settings)
 
 void EditorFrame::changeSettings(wxWindow* parent, const std::function<void(SettingsModel&)>& change)
 {
-    wxConfigBase& config = *wxConfig::Get();
-    SettingsModel settings = SettingsManager::load(config);
-    const AppAppearance appearance = settings.appearance;
-    change(settings);
+    SettingsResourceAccess& config = getSettingsConfig();
+    const AppAppearance appearance = SettingsManager::load(config).appearance;
 
     // The config keeps the change even when its file can't be written, so the windows still take it.
-    if(!SettingsManager::save(config, settings))
+    if(!SettingsManager::change(config, change))
     {
         DialogUtil::showError(parent, L"Couldn’t save your settings.",
                               "Padish will start with its earlier settings next time.");
@@ -1938,9 +2026,10 @@ void EditorFrame::changeSettings(wxWindow* parent, const std::function<void(Sett
     }
 
     // The windows take their new colours from the system's colour change event, once the settings are saved.
-    if(settings.appearance != appearance)
+    const AppAppearance changed = SettingsManager::load(config).appearance;
+    if(changed != appearance)
     {
-        AppUtil::applyAppearance(*wxTheApp, settings.appearance);
+        AppUtil::applyAppearance(*wxTheApp, changed);
     }
 }
 
@@ -1997,6 +2086,42 @@ void EditorFrame::_updateStatusBar(const SettingsModel& settings)
     }
 }
 
+bool EditorFrame::isInFront() const
+{
+    for(wxWindow* window : wxTopLevelWindows)
+    {
+        auto* topLevel = dynamic_cast<wxTopLevelWindow*>(window);
+        if(topLevel != nullptr && topLevel->IsActive())
+        {
+            wxWindow* parent = topLevel->GetParent();
+            return topLevel == this || (parent != nullptr && wxGetTopLevelParent(parent) == this);
+        }
+    }
+    return false;
+}
+
+std::vector<EditorFrame*> EditorFrame::listFramesByActivation()
+{
+    std::vector<EditorFrame*> frames;
+    for(const wxWeakRef<EditorFrame>& frame : activationOrder)
+    {
+        if(frame.get() != nullptr && !wxTheApp->IsScheduledForDestruction(frame.get()))
+        {
+            frames.push_back(frame.get());
+        }
+    }
+    for(wxWindow* window : wxTopLevelWindows)
+    {
+        auto* frame = dynamic_cast<EditorFrame*>(window);
+        if(frame != nullptr && !wxTheApp->IsScheduledForDestruction(frame) &&
+           std::find(frames.begin(), frames.end(), frame) == frames.end())
+        {
+            frames.push_back(frame);
+        }
+    }
+    return frames;
+}
+
 // The active top-level window when it's neither this window nor one of its own, such as its find dialog. Null when
 // padish isn't the active app.
 wxWindow* EditorFrame::_findWindowInFront() const
@@ -2017,6 +2142,24 @@ wxWindow* EditorFrame::_findWindowInFront() const
         return topLevel;
     }
     return nullptr;
+}
+
+// The window in front, when it isn't this one or one of its own: another window's dialog, or, with no padish window
+// active, the key window, such as the About panel on macOS. False when nothing was closed.
+bool EditorFrame::_closeWindowInFront()
+{
+    wxWindow* front = _findWindowInFront();
+    if(front != nullptr)
+    {
+        front->Close();
+        return true;
+    }
+    if(!isInFront())
+    {
+        AppUtil::closeKeyWindow();
+        return true;
+    }
+    return false;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

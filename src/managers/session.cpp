@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -37,6 +38,9 @@ constexpr const char* WINDOWS_GROUP = "/windows";
 constexpr const char* GEOMETRY_GROUP = "geometry";
 constexpr const char* TABS_GROUP = "tabs";
 constexpr const char* UNSAVED_GROUP = "unsaved";
+
+// A tab's text is UTF-8 as Scintilla holds it, which addresses text with int positions.
+constexpr std::uint64_t MAX_TEXT_SIZE = INT_MAX;
 
 constexpr const char* SHOW_STATUS_BAR_KEY = "showStatusBar";
 constexpr const char* ACTIVE_TAB_KEY = "activeTab";
@@ -382,7 +386,7 @@ SessionModel SessionManager::load(const wxConfigBase& config, RestoreSession cho
 
 SessionTextLoadResult SessionManager::loadText(const wxString& textFolder, int tabID)
 {
-    FileLoadResult file = FileResourceAccess::load(getTextPath(textFolder, tabID));
+    FileLoadResult file = FileResourceAccess::load(getTextPath(textFolder, tabID), MAX_TEXT_SIZE);
 
     // ENOENT is POSIX; Windows reports a missing file differently.
     if(file.systemErrorCode && *file.systemErrorCode == ENOENT)
@@ -392,6 +396,10 @@ SessionTextLoadResult SessionManager::loadText(const wxString& textFolder, int t
     if(file.systemErrorCode)
     {
         return { {}, false, file.systemErrorCode };
+    }
+    if(file.tooLarge)
+    {
+        return { {}, false, std::nullopt, true };
     }
     return { std::move(file.bytes), false, std::nullopt };
 }
@@ -424,7 +432,7 @@ int SessionManager::findHighestTabID(const wxConfigBase& config, const wxString&
 //----------------------------------------------------------------------------------------------------------------------
 
 bool SessionManager::save(wxConfigBase& config, const wxString& textFolder, const SessionModel& session,
-                          const std::map<int, std::string_view>& texts)
+                          const std::map<int, std::string_view>& texts, const std::set<int>& unchangedTabIDs)
 {
     // wxFileConfig reports write errors to its log, which a GUI app shows in a dialog of its own.
     const wxLogNull noLog;
@@ -443,6 +451,14 @@ bool SessionManager::save(wxConfigBase& config, const wxString& textFolder, cons
                 continue;
             }
             textNames.insert(getTextName(tab.tabID));
+            const wxString path = getTextPath(textFolder, tab.tabID);
+            const auto written = writtenStamps.find(tab.tabID);
+            const bool isWritten = written != writtenStamps.end() && FileResourceAccess::exists(path);
+            if(unchangedTabIDs.count(tab.tabID) != 0 && isWritten)
+            {
+                stamps[tab.tabID] = written->second;
+                continue;
+            }
 
             // A tab left without a stamp has its text written by the next save.
             const auto text = texts.find(tab.tabID);
@@ -452,11 +468,8 @@ bool SessionManager::save(wxConfigBase& config, const wxString& textFolder, cons
                 continue;
             }
 
-            const wxString path = getTextPath(textFolder, tab.tabID);
             const wxString stamp = formatTextStamp(text->second);
-            const auto written = writtenStamps.find(tab.tabID);
-            const bool isCurrent =
-                written != writtenStamps.end() && written->second == stamp && FileResourceAccess::exists(path);
+            const bool isCurrent = isWritten && written->second == stamp;
             if(!isCurrent && !saveTextFile(textFolder, path, text->second))
             {
                 isEverythingWritten = false;

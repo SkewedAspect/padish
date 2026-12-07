@@ -39,7 +39,9 @@ bool hasPrefix(const std::string& bytes, std::string_view prefix)
 //----------------------------------------------------------------------------------------------------------------------
 // UTF-8
 //
-// UTF-8 splits a code point's bits across a lead byte and up to three continuation bytes, each carrying six bits.
+// UTF-8 splits a code point's bits across a lead byte and up to three continuation bytes, each carrying six bits, so
+// reading and writing it takes bit operations. Padish converts text itself, not through wxMBConv, which only says that
+// a conversion failed, so it can say where: the first byte it can't read, or the first character it can't write.
 //----------------------------------------------------------------------------------------------------------------------
 
 struct UTF8Lead
@@ -96,7 +98,7 @@ struct UTF8Sequence
     std::size_t length = 0;
 };
 
-UTF8Sequence readUTF8(const std::string& text, std::size_t offset)
+UTF8Sequence readUTF8(std::string_view text, std::size_t offset)
 {
     const auto lead = static_cast<unsigned char>(text[offset]);
     if(lead < 0x80)
@@ -242,6 +244,9 @@ EncodeResult buildUnencodableResult(std::size_t offset, char32_t codePoint)
 
 //----------------------------------------------------------------------------------------------------------------------
 // UTF-16
+//
+// UTF-16 keeps each 16-bit unit in two bytes, in either order, and a code point past U+FFFF in two units of ten bits
+// each, so it takes bit operations too, for the same reason as UTF-8 above.
 //----------------------------------------------------------------------------------------------------------------------
 
 char32_t readUTF16Unit(const std::string& bytes, std::size_t offset, bool bigEndian)
@@ -452,6 +457,31 @@ DecodedText EncodingEngine::toUTF8(std::string bytes)
     }
 
     return { Encoding::WINDOWS_1252, readWindows1252(bytes) };
+}
+
+std::optional<UnencodableCharacter> EncodingEngine::findUnencodable(std::string_view text, Encoding encoding)
+{
+    if(encoding == Encoding::UTF8 || encoding == Encoding::UTF8_BOM)
+    {
+        return std::nullopt;
+    }
+
+    const bool isWindows1252 = encoding == Encoding::WINDOWS_1252;
+    std::size_t offset = 0;
+    while(offset < text.size())
+    {
+        const UTF8Sequence sequence = readUTF8(text, offset);
+        if(sequence.length == 0)
+        {
+            return UnencodableCharacter{ offset, REPLACEMENT_CHARACTER };
+        }
+        if(isWindows1252 && !findWindows1252Byte(sequence.codePoint))
+        {
+            return UnencodableCharacter{ offset, sequence.codePoint };
+        }
+        offset += sequence.length;
+    }
+    return std::nullopt;
 }
 
 EncodeResult EncodingEngine::fromUTF8(std::string text, Encoding encoding)

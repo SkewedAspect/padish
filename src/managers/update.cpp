@@ -125,6 +125,7 @@ UpdateManager::UpdateManager(const wxString& dataFolder, const wxConfigBase& con
     if(FileResourceAccess::createFolder(dataFolder))
     {
         _instanceLock = FileResourceAccess::shareFile(dataFolder + "/instances.lock");
+        _instanceCheckPath = dataFolder + "/instances.check.lock";
     }
     _timer = std::make_unique<wxTimer>();
     _timer->Bind(wxEVT_TIMER, [this](wxTimerEvent&) { _onCheckDue(); });
@@ -179,17 +180,17 @@ bool UpdateManager::canApplyUpdate() const
     {
         return false;
     }
-    return _instanceLock == nullptr || !FileResourceAccess::hasOtherLocks(*_instanceLock);
+    return _instanceLock == nullptr || !FileResourceAccess::hasOtherLocks(*_instanceLock, _instanceCheckPath);
 }
 
-void UpdateManager::applyUpdate(bool restart) const
+void UpdateManager::applyUpdate(bool restarting) const
 {
     if(!canApplyUpdate())
     {
         return;
     }
 
-    if(restart)
+    if(restarting)
     {
         UpdateResourceAccess::applyUpdateAndRestart();
     }

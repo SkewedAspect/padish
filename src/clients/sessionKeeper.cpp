@@ -2,10 +2,13 @@
 // Session Keeper
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <map>
 #include <new>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -31,20 +34,30 @@ namespace
 // The wait starts at the first change and later changes don't restart it, so steady typing saves this often.
 constexpr int SAVE_DELAY_MS = 5000;
 
+// Typing stalls while the session hashes and writes a text, which only a text this large makes noticeable.
+constexpr std::size_t LARGE_TEXT_SIZE = 32UL * 1024 * 1024;
+
+// A large text waits about a second per megabyte between writes, and at most this long.
+constexpr std::size_t BYTES_PER_MILLISECOND = 1000;
+constexpr std::chrono::milliseconds MAX_WRITE_WAIT{ 300000 };
+
 // What a tab from the session opens with.
 struct TabDocuments
 {
     // The file as it is now, or an empty document with the tab's path when it couldn't be loaded.
     DocumentLoadResult saved;
 
+    // Why the file couldn't be loaded, as a message's details.
+    std::optional<wxString> fileProblem;
+
     std::optional<std::string> unsavedText;
+
+    // Why the unsaved text is there but couldn't be read, as a message's details.
+    std::optional<wxString> textProblem;
 
     // False when nothing is left to show: a file that's gone with no unsaved text, or an Untitled tab whose unsaved
     // text is gone.
     bool hasDocument = false;
-
-    // errno when the unsaved text is there but couldn't be read.
-    std::optional<unsigned long> unreadableError;
 };
 
 // Why a tab from the session couldn't come back, as restore() tells the user.
@@ -54,13 +67,79 @@ struct RestoreProblem
     wxString details;
 };
 
-// The first tab whose unsaved changes couldn't come back, which keeps the session as it is, and the first tab whose
-// file couldn't, which doesn't.
+// The first tab whose unsaved changes couldn't come back, which keeps the session as it is until the user says, and
+// the first tab whose file couldn't, which doesn't.
 struct RestoreProblems
 {
     std::optional<RestoreProblem> text;
     std::optional<RestoreProblem> file;
 };
+
+constexpr const wchar_t* OUT_OF_MEMORY_DETAILS = L"There isn’t enough memory to hold it.";
+
+std::optional<wxString> describeLoadFailure(const DocumentLoadResult& loaded)
+{
+    if(loaded.outOfMemory)
+    {
+        return wxString(OUT_OF_MEMORY_DETAILS);
+    }
+    if(loaded.tooLarge)
+    {
+        return wxString("Padish can open files with up to 2 GB of text.");
+    }
+    if(loaded.systemErrorCode)
+    {
+        return wxSysErrorMsgStr(*loaded.systemErrorCode);
+    }
+    return std::nullopt;
+}
+
+// The texts one save writes, the tabs whose files it keeps instead, what it leaves the keeper knowing it wrote, and
+// when the first large text it held back is due.
+struct TextBatch
+{
+    std::map<int, std::string_view> texts;
+    std::set<int> unchangedTabIDs;
+    std::map<int, WrittenSessionText> written;
+    std::optional<std::chrono::milliseconds> wait;
+};
+
+std::chrono::milliseconds findWriteWait(std::size_t size)
+{
+    if(size <= LARGE_TEXT_SIZE)
+    {
+        return std::chrono::milliseconds(0);
+    }
+    return std::min(std::chrono::milliseconds(size / BYTES_PER_MILLISECOND), MAX_WRITE_WAIT);
+}
+
+// Adds the tab's text to the batch, unless it hasn't changed since its last write, or it's large and was written too
+// recently. Those keep their files: the text of a large one held back is up to its wait out of date.
+void addText(TextBatch& batch, const std::map<int, WrittenSessionText>& writtenTexts, int tabID,
+             const EditorPanel& panel, bool includeUnchanged, std::chrono::steady_clock::time_point now)
+{
+    const std::uint64_t revision = panel.getTextRevision();
+    const auto written = writtenTexts.find(tabID);
+    if(!includeUnchanged && written != writtenTexts.end())
+    {
+        const std::chrono::milliseconds wait = findWriteWait(static_cast<std::size_t>(panel.getEditor()->GetLength()));
+        const std::chrono::steady_clock::time_point due = written->second.time + wait;
+        const bool isChanged = written->second.revision != revision;
+        if(!isChanged || now < due)
+        {
+            batch.unchangedTabIDs.insert(tabID);
+            batch.written[tabID] = written->second;
+            if(isChanged)
+            {
+                const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(due - now);
+                batch.wait = std::min(batch.wait.value_or(remaining), remaining);
+            }
+            return;
+        }
+    }
+    batch.texts[tabID] = panel.getText();
+    batch.written[tabID] = WrittenSessionText{ revision, now };
+}
 
 TabDocuments loadTabDocuments(const wxString& textFolder, const SessionTabModel& tab)
 {
@@ -68,8 +147,15 @@ TabDocuments loadTabDocuments(const wxString& textFolder, const SessionTabModel&
     if(tab.unsaved)
     {
         SessionTextLoadResult loaded = SessionManager::loadText(textFolder, tab.tabID);
-        documents.unreadableError = loaded.systemErrorCode;
-        if(!loaded.missing && !loaded.systemErrorCode)
+        if(loaded.systemErrorCode)
+        {
+            documents.textProblem = wxSysErrorMsgStr(*loaded.systemErrorCode);
+        }
+        else if(loaded.tooLarge)
+        {
+            documents.textProblem = L"They’re larger than a tab can hold.";
+        }
+        else if(!loaded.missing)
         {
             documents.unsavedText = std::move(loaded.text);
         }
@@ -84,9 +170,9 @@ TabDocuments loadTabDocuments(const wxString& textFolder, const SessionTabModel&
         file.stamp = tab.stamp;
         const bool isUnchanged = tab.stamp && DocumentManager::checkDisk(file).status == DiskStatus::UNCHANGED;
         documents.saved = DocumentManager::load(tab.path, isUnchanged ? tab.encoding : std::nullopt);
+        documents.fileProblem = describeLoadFailure(documents.saved);
     }
-    const bool isLoaded = !tab.path.empty() && !documents.saved.systemErrorCode && !documents.saved.tooLarge &&
-                          !documents.saved.outOfMemory;
+    const bool isLoaded = !tab.path.empty() && !documents.fileProblem;
     if(!isLoaded)
     {
         documents.saved = DocumentLoadResult{};
@@ -107,7 +193,6 @@ EditorFrame* addSessionTab(const wxString& textFolder, const SessionWindowModel&
     const wxString textMessage = wxString::Format(L"Couldn’t restore the unsaved changes to “%s”.", name);
     const RestoreProblem textOutOfMemory{ textMessage, L"There isn’t enough memory to hold them." };
     const wxString fileMessage = wxString::Format(L"Couldn’t reopen “%s”.", name);
-    const RestoreProblem fileOutOfMemory{ fileMessage, L"There isn’t enough memory to hold it." };
 
     // Only reading the unsaved text can run out here; the file's load reports it instead.
     TabDocuments documents;
@@ -120,13 +205,15 @@ EditorFrame* addSessionTab(const wxString& textFolder, const SessionWindowModel&
         problems.text = problems.text.value_or(textOutOfMemory);
         return frame;
     }
-    if(documents.unreadableError && !problems.text)
+    if(documents.textProblem && !problems.text)
     {
-        problems.text = RestoreProblem{ textMessage, wxSysErrorMsgStr(*documents.unreadableError) };
+        problems.text = RestoreProblem{ textMessage, *documents.textProblem };
     }
-    if(documents.saved.outOfMemory && !documents.unsavedText)
+
+    // A tab whose unsaved text came back shows that text whatever became of its file.
+    if(documents.fileProblem && !documents.unsavedText && !problems.file)
     {
-        problems.file = problems.file.value_or(fileOutOfMemory);
+        problems.file = RestoreProblem{ fileMessage, *documents.fileProblem };
     }
     if(!documents.hasDocument)
     {
@@ -146,7 +233,7 @@ EditorFrame* addSessionTab(const wxString& textFolder, const SessionWindowModel&
         }
         else
         {
-            problems.file = problems.file.value_or(fileOutOfMemory);
+            problems.file = problems.file.value_or(RestoreProblem{ fileMessage, OUT_OF_MEMORY_DETAILS });
         }
     }
     return frame;
@@ -212,18 +299,25 @@ EditorFrame* SessionKeeper::restore(RestoreSession choice)
         }
     }
 
-    // Saving now would delete the text that couldn't be restored.
-    if(problems.text)
-    {
-        _state = State::LEFT_ALONE;
-        DialogUtil::showError(front, problems.text->message,
-                              problems.text->details +
-                                  L" Padish won’t save your open documents for next time until it starts again.");
-        return front;
-    }
     if(problems.file)
     {
         DialogUtil::showError(front, problems.file->message, problems.file->details);
+    }
+
+    // Saving would delete the text that couldn't be restored, so the session is only kept once the user lets it go. A
+    // tab with a file shows the file as it is on disk meanwhile.
+    if(problems.text)
+    {
+        const wxString details = problems.text->details +
+                                 L"\n\nDiscard the changes that couldn’t be restored, or keep them for later? " +
+                                 L"Until then Padish won’t save your open documents for next time.";
+        const bool isDiscarded =
+            DialogUtil::confirm(front, problems.text->message, details, "Discard Changes", "Keep for Later");
+        if(!isDiscarded)
+        {
+            _state = State::LEFT_ALONE;
+            return front;
+        }
     }
     _state = State::KEEPING;
     return front;
@@ -248,7 +342,7 @@ void SessionKeeper::save()
         return;
     }
     _timer.Stop();
-    if(_write())
+    if(_write(false))
     {
         _hasReportedFailure = false;
         return;
@@ -272,7 +366,7 @@ bool SessionKeeper::saveForQuit()
         return false;
     }
     _timer.Stop();
-    if(!_write())
+    if(!_write(true))
     {
         return false;
     }
@@ -281,14 +375,15 @@ bool SessionKeeper::saveForQuit()
 }
 
 // A window that has closed stays in wxTopLevelWindows until the next idle event.
-bool SessionKeeper::_write()
+bool SessionKeeper::_write(bool includeUnchanged)
 {
     SessionModel session;
-    std::map<int, std::string_view> texts;
+    TextBatch batch;
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
 
     // Whether a tab's text is unsaved depends on its file, which can go or come back at any moment, so the texts follow
     // what the tabs' models say. buildSessionWindow() lists the tabs in the window's order.
-    const auto addWindow = [&session, &texts](const EditorFrame* frame)
+    const auto addWindow = [this, &session, &batch, includeUnchanged, now](const EditorFrame* frame)
     {
         session.windows.push_back(frame->buildSessionWindow());
         const std::vector<SessionTabModel>& tabs = session.windows.back().tabs;
@@ -297,7 +392,7 @@ bool SessionKeeper::_write()
         {
             if(tabs[index].unsaved)
             {
-                texts[tabs[index].tabID] = panels[index]->getText();
+                addText(batch, _writtenTexts, tabs[index].tabID, *panels[index], includeUnchanged, now);
             }
         }
     };
@@ -322,7 +417,15 @@ bool SessionKeeper::_write()
     {
         addWindow(active);
     }
-    return SessionManager::save(*_config, _textFolder, session, texts);
+
+    // After a failure, which texts were written is unknown, so the next save sends them all.
+    const bool isWritten = SessionManager::save(*_config, _textFolder, session, batch.texts, batch.unchangedTabIDs);
+    _writtenTexts = isWritten ? std::move(batch.written) : std::map<int, WrittenSessionText>{};
+    if(isWritten && batch.wait)
+    {
+        _timer.StartOnce(static_cast<int>(batch.wait->count()));
+    }
+    return isWritten;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

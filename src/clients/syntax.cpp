@@ -52,6 +52,8 @@ struct Lexer
     std::vector<StyleRole> styles;
 };
 
+// Templates, so each language's table can stay a constexpr array of its own size, made when padish is compiled with
+// nothing to allocate, or fail, before main(). C++17 has no std::span to take an array of any size.
 template<std::size_t Size>
 std::vector<StyleRole> listStyles(const std::array<StyleRole, Size>& styles)
 {
@@ -663,6 +665,7 @@ Lexer buildINILexer()
     return lexer;
 }
 
+// A template for the same reason as listStyles(): each style table is a constexpr array of its own size.
 template<std::size_t Size>
 Lexer buildLexer(const char* name, const std::array<StyleRole, Size>& styles, std::vector<KeywordSet> keywords = {})
 {

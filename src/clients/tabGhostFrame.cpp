@@ -74,8 +74,7 @@ wxBitmap drawTab(wxAuiNotebook* notebook, size_t index)
 #endif
     return image;
 }
-
-} // namespace
+}
 
 //----------------------------------------------------------------------------------------------------------------------
 

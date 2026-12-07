@@ -38,6 +38,9 @@ enum class SearchStatus
 
     // PCRE2 stopped because the search needed more backtracking or memory than its limits allow.
     TOO_COMPLEX,
+
+    // Replace All ran out of memory. The replacements it made are one undo step.
+    OUT_OF_MEMORY,
 };
 
 // Byte offsets into UTF-8 text, which are also the editor's positions.

@@ -62,6 +62,7 @@ struct ThemeModel
     std::map<Role, RoleStyle> roles;
 };
 
+// ThemeModel's comparison below needs these two.
 inline bool operator==(const RGBColour& first, const RGBColour& second)
 {
     return std::tie(first.red, first.green, first.blue) == std::tie(second.red, second.green, second.blue);
@@ -73,6 +74,7 @@ inline bool operator==(const RoleStyle& first, const RoleStyle& second)
            std::tie(second.colour, second.bold, second.italic, second.squiggle);
 }
 
+// Compared so a tab whose theme hasn't changed isn't restyled, which would wrap its whole document again.
 inline bool operator==(const ThemeModel& first, const ThemeModel& second)
 {
     return std::tie(first.name, first.appearance, first.background, first.text, first.caret, first.selection,

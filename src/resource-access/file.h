@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,21 +24,31 @@ struct FileLoadResult
 
     // errno on macOS and Linux. wxSysErrorMsgStr() gives the system's message for it.
     std::optional<unsigned long> systemErrorCode;
+
+    // The file holds more bytes than the limit it was loaded with. Nothing is read when its size says so up front.
+    bool tooLarge = false;
 };
 
 struct FileSaveResult
 {
     // errno on macOS and Linux. wxSysErrorMsgStr() gives the system's message for it.
     std::optional<unsigned long> systemErrorCode;
+
+    // The file itself was truncated and written, so a failed save can leave it incomplete.
+    bool writtenInPlace = false;
 };
 
 namespace FileResourceAccess
 {
-FileLoadResult load(const wxString& path);
+// A file whose size the system reports as 0, or can't give, as in /proc, is read until it ends.
+FileLoadResult load(const wxString& path, std::uint64_t maxBytes);
 
 // Writes a temporary file in the same folder, flushes it to disk and renames it over the original, so a failed save
-// leaves the original as it was. Refuses a file the user may not write instead of replacing it, and writes through
-// symlinks so the links stay.
+// leaves the original as it was. The original's extended attributes, ACL, owner, mode and creation date carry over.
+// Refuses a file the user may not write instead of replacing it, and writes through symlinks so the links stay.
+//
+// A file with other hard links, or in a folder the user can't create files in, is written in place instead: renaming
+// would cut the links, or can't happen. A failure there can leave the file incomplete, which the result says.
 FileSaveResult save(const wxString& path, std::string_view bytes);
 
 // False for a folder.
@@ -66,8 +77,10 @@ std::unique_ptr<wxFile> lockFile(const wxString& path);
 // and which lasts as lockFile()'s does. Null when the file can't be opened.
 std::unique_ptr<wxFile> shareFile(const wxString& path);
 
-// Whether another open file holds a lock on the file this one shares.
-bool hasOtherLocks(const wxFile& file);
+// Whether another open file holds a lock on the file this one shares. The check holds an exclusive lock on the file at
+// checkPath, creating it if needed, so two copies checking at once each see the other. True when that lock is held
+// elsewhere, or when this file's own lock can't be taken again afterwards, since either can hide another copy.
+bool hasOtherLocks(const wxFile& file, const wxString& checkPath);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

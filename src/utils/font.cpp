@@ -49,7 +49,10 @@ const wxString& getDefaultFace()
 
 wxFont FontUtil::buildEditorFont(const wxString& faceName, int size)
 {
-    const wxString& face = faceName.empty() ? getDefaultFace() : faceName;
+    // Given a face that isn't installed, such as one chosen on another computer, SetFaceName() empties the font, and
+    // wxWidgets fills it in with the proportional GUI font.
+    const bool isInstalled = !faceName.empty() && wxFontEnumerator::IsValidFacename(faceName);
+    const wxString& face = isInstalled ? faceName : getDefaultFace();
 
     wxFont font = wxSystemSettings::GetFont(wxSYS_ANSI_FIXED_FONT);
     if(!face.empty())

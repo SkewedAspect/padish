@@ -21,8 +21,8 @@ padish is C++17 on wxWidgets, with Scintilla doing the actual editing.
 
 ## What it does
 
-- Quit with unsaved changes and they're still there next time. Set Restore Session to All Documents and every tab
-  comes back.
+- Quit, or close the last window, with unsaved changes and they're still there next time. Set Restore Session to All
+  Documents and every tab comes back.
 - Highlighting for 29 languages, with 44 themes: one for light mode, one for dark, your pick of each.
 - Find and replace, with PCRE2 regular expressions when you want them.
 - Vim and Emacs modelines, read as you type.

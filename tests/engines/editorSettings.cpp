@@ -15,13 +15,13 @@ TEST_CASE("resolve uses the defaults where no level sets a value")
     defaults.useWordWrap = true;
     defaults.showLineNumbers = false;
     defaults.tabWidth = 3;
-    defaults.indentUsingSpaces = true;
+    defaults.useSpacesForIndent = true;
 
     const EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, {}, {}, {});
     CHECK(resolved.useWordWrap);
     CHECK_FALSE(resolved.showLineNumbers);
     CHECK(resolved.tabWidth == 3);
-    CHECK(resolved.indentUsingSpaces);
+    CHECK(resolved.useSpacesForIndent);
     CHECK(resolved.indentWidth == 3);
 }
 
@@ -34,13 +34,13 @@ TEST_CASE("resolve takes a language's overrides over the defaults")
     EditorOverridesModel language;
     language.useWordWrap = false;
     language.tabWidth = 2;
-    language.indentUsingSpaces = true;
+    language.useSpacesForIndent = true;
 
     const EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, language, {}, {});
     CHECK_FALSE(resolved.useWordWrap);
     CHECK_FALSE(resolved.showLineNumbers);
     CHECK(resolved.tabWidth == 2);
-    CHECK(resolved.indentUsingSpaces);
+    CHECK(resolved.useSpacesForIndent);
 }
 
 TEST_CASE("resolve takes a tab's overrides over the language's and the defaults")
@@ -53,7 +53,7 @@ TEST_CASE("resolve takes a tab's overrides over the language's and the defaults"
     EditorOverridesModel language;
     language.showLineNumbers = true;
     language.tabWidth = 2;
-    language.indentUsingSpaces = true;
+    language.useSpacesForIndent = true;
 
     EditorOverridesModel tab;
     tab.useWordWrap = false;
@@ -63,7 +63,7 @@ TEST_CASE("resolve takes a tab's overrides over the language's and the defaults"
     CHECK_FALSE(resolved.useWordWrap);
     CHECK(resolved.showLineNumbers);
     CHECK(resolved.tabWidth == 8);
-    CHECK(resolved.indentUsingSpaces);
+    CHECK(resolved.useSpacesForIndent);
 }
 
 TEST_CASE("resolve takes a modeline over the language's overrides, and a tab's over the modeline")
@@ -77,15 +77,15 @@ TEST_CASE("resolve takes a modeline over the language's overrides, and a tab's o
 
     ModelineModel modeline;
     modeline.overrides.tabWidth = 8;
-    modeline.overrides.indentUsingSpaces = true;
+    modeline.overrides.useSpacesForIndent = true;
 
     EditorOverridesModel tab;
-    tab.indentUsingSpaces = false;
+    tab.useSpacesForIndent = false;
 
     const EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, language, modeline, tab);
     CHECK(resolved.tabWidth == 8);
     CHECK(resolved.useWordWrap);
-    CHECK_FALSE(resolved.indentUsingSpaces);
+    CHECK_FALSE(resolved.useSpacesForIndent);
 }
 
 TEST_CASE("resolve takes the tab's font, else the language's, else the default font")

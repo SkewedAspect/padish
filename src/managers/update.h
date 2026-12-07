@@ -51,9 +51,9 @@ public:
     bool canApplyUpdate() const;
 
     // Hands a downloaded update to Velopack's updater, which applies it once padish has quit, then starts padish again
-    // when restart is true. Called as padish quits, and does nothing unless canApplyUpdate(); the update then waits for
-    // a later quit.
-    void applyUpdate(bool restart) const;
+    // when restarting is true. Called as padish quits, and does nothing unless canApplyUpdate(); the update then waits
+    // for a later quit.
+    void applyUpdate(bool restarting) const;
 
 private:
     const wxConfigBase& _config;
@@ -64,6 +64,9 @@ private:
 
     // Shared by every copy that can update. Null when it can't be opened, which leaves no way to tell.
     std::unique_ptr<wxFile> _instanceLock;
+
+    // Locked while a copy checks whether it's the only one.
+    wxString _instanceCheckPath;
 
     void _onCheckDue();
     void _setStatus(const UpdateStatusModel& status);

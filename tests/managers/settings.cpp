@@ -21,6 +21,9 @@
 #include "managers/document.h"
 #include "managers/settings.h"
 
+// Resource Access
+#include "resource-access/settings.h"
+
 // Test Support
 #include "support/temporaryFolder.h"
 
@@ -33,7 +36,7 @@ void checkSame(const EditorOverridesModel& actual, const EditorOverridesModel& e
     CHECK(actual.useWordWrap == expected.useWordWrap);
     CHECK(actual.showLineNumbers == expected.showLineNumbers);
     CHECK(actual.tabWidth == expected.tabWidth);
-    CHECK(actual.indentUsingSpaces == expected.indentUsingSpaces);
+    CHECK(actual.useSpacesForIndent == expected.useSpacesForIndent);
     CHECK(actual.font == expected.font);
 }
 
@@ -44,7 +47,7 @@ void checkSame(const SettingsModel& actual, const SettingsModel& expected)
     CHECK(actual.useWordWrap == expected.useWordWrap);
     CHECK(actual.showLineNumbers == expected.showLineNumbers);
     CHECK(actual.tabWidth == expected.tabWidth);
-    CHECK(actual.indentUsingSpaces == expected.indentUsingSpaces);
+    CHECK(actual.useSpacesForIndent == expected.useSpacesForIndent);
     CHECK(actual.showStatusBar == expected.showStatusBar);
     CHECK(actual.showTabBarWithOneTab == expected.showTabBarWithOneTab);
     CHECK(actual.restoreSession == expected.restoreSession);
@@ -61,11 +64,12 @@ void checkSame(const SettingsModel& actual, const SettingsModel& expected)
     }
 }
 
+// The settings saved over a new settings file, as the file's text.
 wxString saveToText(const SettingsModel& settings)
 {
-    wxStringInputStream emptyStream("");
-    wxFileConfig config(emptyStream);
-    CHECK(SettingsManager::save(config, settings));
+    const TemporaryFolder folder;
+    SettingsResourceAccess config(folder.getPath("settings.ini"));
+    CHECK(SettingsManager::change(config, [&settings](SettingsModel& saved) { saved = settings; }));
     wxStringOutputStream output;
     config.Save(output);
     return output.GetString();
@@ -89,7 +93,7 @@ TEST_CASE("saved settings load back the same")
     settings.useWordWrap = true;
     settings.showLineNumbers = true;
     settings.tabWidth = 8;
-    settings.indentUsingSpaces = true;
+    settings.useSpacesForIndent = true;
     settings.showStatusBar = false;
     settings.showTabBarWithOneTab = false;
     settings.restoreSession = RestoreSession::ALL_DOCUMENTS;
@@ -98,7 +102,7 @@ TEST_CASE("saved settings load back the same")
     settings.darkTheme = wxString::FromUTF8("Th\xC3\xA8me sombre");
     settings.useAutomaticUpdates = false;
     settings.languageOverrides[Language::PYTHON].tabWidth = 4;
-    settings.languageOverrides[Language::PYTHON].indentUsingSpaces = true;
+    settings.languageOverrides[Language::PYTHON].useSpacesForIndent = true;
     settings.languageOverrides[Language::MARKDOWN].useWordWrap = true;
     settings.languageOverrides[Language::MARKDOWN].font = FontModel{ "Georgia", 14 };
     settings.languageOverrides[Language::PLAIN_TEXT].showLineNumbers = false;
@@ -111,22 +115,23 @@ TEST_CASE("saved settings load back the same")
 
 TEST_CASE("a language set back to the defaults loads with no overrides")
 {
-    SettingsModel settings;
-    settings.languageOverrides[Language::CPP].tabWidth = 2;
-    settings.languageOverrides[Language::RUBY].tabWidth = 2;
-
-    wxStringInputStream emptyStream("");
-    wxFileConfig config(emptyStream);
-    CHECK(SettingsManager::save(config, settings));
-    settings.languageOverrides[Language::CPP] = EditorOverridesModel{};
-    CHECK(SettingsManager::save(config, settings));
+    const TemporaryFolder folder;
+    SettingsResourceAccess config(folder.getPath("settings.ini"));
+    CHECK(SettingsManager::change(config,
+                                  [](SettingsModel& settings)
+                                  {
+                                      settings.languageOverrides[Language::CPP].tabWidth = 2;
+                                      settings.languageOverrides[Language::RUBY].tabWidth = 2;
+                                  }));
+    CHECK(SettingsManager::change(config, [](SettingsModel& settings)
+                                  { settings.languageOverrides[Language::CPP] = EditorOverridesModel{}; }));
 
     const SettingsModel loaded = SettingsManager::load(config);
     CHECK(loaded.languageOverrides.count(Language::CPP) == 0);
     CHECK(loaded.languageOverrides.count(Language::RUBY) == 1);
 }
 
-TEST_CASE("save writes the settings to the config's file")
+TEST_CASE("change writes the settings to the config's file")
 {
     const TemporaryFolder folder;
     const wxString path = folder.getPath("settings.ini");
@@ -135,14 +140,32 @@ TEST_CASE("save writes the settings to the config's file")
     settings.fontSize = 16;
     settings.useWordWrap = true;
 
-    wxFileConfig written(wxEmptyString, wxEmptyString, path, wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
-    CHECK(SettingsManager::save(written, settings));
+    SettingsResourceAccess written(path);
+    CHECK(SettingsManager::change(written, [&settings](SettingsModel& saved) { saved = settings; }));
 
-    const wxFileConfig reread(wxEmptyString, wxEmptyString, path, wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
+    const SettingsResourceAccess reread(path);
     checkSame(SettingsManager::load(reread), settings);
 }
 
-TEST_CASE("save reports a settings file it can't write")
+TEST_CASE("change keeps what another running copy saved since this one read the file")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("settings.ini");
+    SettingsResourceAccess first(path);
+    SettingsResourceAccess second(path);
+
+    CHECK(SettingsManager::change(first, [](SettingsModel& settings) { settings.fontSize = 16; }));
+    CHECK(SettingsManager::change(second, [](SettingsModel& settings) { settings.useWordWrap = true; }));
+    CHECK(SettingsManager::change(first, [](SettingsModel& settings) { settings.tabWidth = 8; }));
+
+    const SettingsResourceAccess reread(path);
+    const SettingsModel loaded = SettingsManager::load(reread);
+    CHECK(loaded.fontSize == 16);
+    CHECK(loaded.useWordWrap);
+    CHECK(loaded.tabWidth == 8);
+}
+
+TEST_CASE("change reports a settings file it can't write")
 {
     // The config flushes again when it's destroyed, and would log the same failure.
     const wxLogNull noLog;
@@ -150,9 +173,8 @@ TEST_CASE("save reports a settings file it can't write")
     const TemporaryFolder folder;
     chmod(folder.getRootPath().fn_str(), 0555);
 
-    wxFileConfig config(wxEmptyString, wxEmptyString, folder.getPath("settings.ini"), wxEmptyString,
-                        wxCONFIG_USE_LOCAL_FILE);
-    CHECK_FALSE(SettingsManager::save(config, SettingsModel{}));
+    SettingsResourceAccess config(folder.getPath("settings.ini"));
+    CHECK_FALSE(SettingsManager::change(config, [](SettingsModel&) { }));
 }
 
 TEST_CASE("load uses the default for a value padish doesn't accept")
@@ -165,7 +187,7 @@ lightTheme=
 tabWidth=5
 [languages/python]
 tabWidth=16
-indentUsingSpaces=1
+useSpacesForIndent=1
 fontFace=Menlo
 fontSize=1000
 [languages/ruby]
@@ -188,7 +210,7 @@ tabWidth=8
 
     // A font needs both its face and a size the font dialog would accept.
     EditorOverridesModel python;
-    python.indentUsingSpaces = true;
+    python.useSpacesForIndent = true;
     REQUIRE(loaded.languageOverrides.count(Language::PYTHON) == 1);
     checkSame(loaded.languageOverrides.at(Language::PYTHON), python);
     for(const Language language : { Language::RUBY, Language::LUA })
@@ -207,10 +229,9 @@ TEST_CASE("each Restore Session choice loads back the same")
         SettingsModel settings;
         settings.restoreSession = choice;
 
-        wxStringInputStream emptyStream("");
-        wxFileConfig config(emptyStream);
-        CHECK(SettingsManager::save(config, settings));
-        CHECK(SettingsManager::load(config).restoreSession == choice);
+        wxStringInputStream input(saveToText(settings));
+        const wxFileConfig reread(input);
+        CHECK(SettingsManager::load(reread).restoreSession == choice);
     }
 }
 
@@ -306,8 +327,8 @@ TEST_CASE("loadRecentFiles returns nothing when nothing is saved")
 
 TEST_CASE("addRecentFile puts the file first, moving it up when it's already there")
 {
-    wxStringInputStream stream("");
-    wxFileConfig config(stream);
+    const TemporaryFolder folder;
+    SettingsResourceAccess config(folder.getPath("settings.ini"));
     SettingsManager::addRecentFile(config, "/a.txt");
     SettingsManager::addRecentFile(config, "/b.txt");
     SettingsManager::addRecentFile(config, "/c.txt");
@@ -317,8 +338,8 @@ TEST_CASE("addRecentFile puts the file first, moving it up when it's already the
 
 TEST_CASE("addRecentFile drops the oldest file past the limit")
 {
-    wxStringInputStream stream("");
-    wxFileConfig config(stream);
+    const TemporaryFolder folder;
+    SettingsResourceAccess config(folder.getPath("settings.ini"));
     for(std::size_t index = 0; index <= SettingsManager::MAX_RECENT_FILES; ++index)
     {
         SettingsManager::addRecentFile(config, wxString::Format("/%zu.txt", index));
@@ -332,8 +353,8 @@ TEST_CASE("addRecentFile drops the oldest file past the limit")
 
 TEST_CASE("removeRecentFile and clearRecentFiles leave the others")
 {
-    wxStringInputStream stream("");
-    wxFileConfig config(stream);
+    const TemporaryFolder folder;
+    SettingsResourceAccess config(folder.getPath("settings.ini"));
     SettingsManager::addRecentFile(config, "/a.txt");
     SettingsManager::addRecentFile(config, "/b.txt");
     SettingsManager::addRecentFile(config, "/c.txt");
@@ -357,9 +378,7 @@ TEST_CASE("recent files load back from the config's file exactly as they were ad
         "/tmp/$HOME notes.txt",
     };
 
-    // As in PadishApp, so a $ in a path isn't read as an environment variable.
-    wxFileConfig written(wxEmptyString, wxEmptyString, settingsPath, wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
-    written.SetExpandEnvVars(false);
+    SettingsResourceAccess written(settingsPath);
     SettingsManager::addRecentFile(written, "/tmp/removed.txt");
     for(auto path = paths.rbegin(); path != paths.rend(); ++path)
     {
@@ -367,9 +386,23 @@ TEST_CASE("recent files load back from the config's file exactly as they were ad
     }
     SettingsManager::removeRecentFile(written, "/tmp/removed.txt");
 
-    wxFileConfig reread(wxEmptyString, wxEmptyString, settingsPath, wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
-    reread.SetExpandEnvVars(false);
+    const SettingsResourceAccess reread(settingsPath);
     CHECK(SettingsManager::loadRecentFiles(reread) == paths);
+}
+
+TEST_CASE("a recent file joins the list another running copy saved since this one read the file")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("settings.ini");
+    SettingsResourceAccess first(path);
+    SettingsResourceAccess second(path);
+
+    SettingsManager::addRecentFile(first, "/a.txt");
+    SettingsManager::addRecentFile(second, "/b.txt");
+    SettingsManager::addRecentFile(first, "/c.txt");
+
+    const SettingsResourceAccess reread(path);
+    CHECK(SettingsManager::loadRecentFiles(reread) == std::vector<wxString>{ "/c.txt", "/b.txt", "/a.txt" });
 }
 
 TEST_CASE("the config holds the recent files when its file can't be written")
@@ -380,8 +413,7 @@ TEST_CASE("the config holds the recent files when its file can't be written")
     const TemporaryFolder folder;
     chmod(folder.getRootPath().fn_str(), 0555);
 
-    wxFileConfig config(wxEmptyString, wxEmptyString, folder.getPath("settings.ini"), wxEmptyString,
-                        wxCONFIG_USE_LOCAL_FILE);
+    SettingsResourceAccess config(folder.getPath("settings.ini"));
     SettingsManager::addRecentFile(config, "/a.txt");
     CHECK(SettingsManager::loadRecentFiles(config) == std::vector<wxString>{ "/a.txt" });
     CHECK_FALSE(wxFileName::FileExists(folder.getPath("settings.ini")));

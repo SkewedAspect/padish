@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <new>
 #include <utility>
 #include <wx/brush.h>
 #include <wx/dataobj.h>
@@ -160,6 +161,8 @@ public:
             return wxDragCopy;
         }
 
+        // The only text Scintilla takes as a wxString, since a drop brings one: DoDropText() moves a selection dragged
+        // within the tab, where inserting the bytes would copy it, and gives the text the document's line endings.
         if(_editor->DoDropText(x, y, _text->GetText()))
         {
             return defaultResult;
@@ -240,6 +243,7 @@ EditorPanel::EditorPanel(wxWindow* parent, const SettingsModel& settings, ThemeM
                       const auto updated = static_cast<unsigned int>(event.GetUpdated());
                       if((updated & static_cast<unsigned int>(wxSTC_UPDATE_CONTENT)) != 0)
                       {
+                          ++_textRevision;
                           _detectAgainIfChanged();
                       }
                       event.Skip();
@@ -313,6 +317,10 @@ void EditorPanel::showDocument(const DocumentLoadResult& loaded)
     _editor->SetEOLMode(getEOLMode(_document.lineEnding));
     _hasReplacedLineEndings = false;
     _detectionExcerpt = _readDetectionExcerpt();
+
+    // A language or Format setting chosen for the tab's last document doesn't carry over to this one.
+    _chosenLanguage.reset();
+    _overrides = EditorOverridesModel();
     _updateLanguage();
 }
 
@@ -459,6 +467,11 @@ void EditorPanel::_addEncodingUndoAction(Encoding before)
     }
 }
 
+std::uint64_t EditorPanel::getTextRevision() const
+{
+    return _textRevision;
+}
+
 std::string_view EditorPanel::getText() const
 {
     // GetCharacterPointer() reads Scintilla's buffer in place, where GetTextRaw() would copy it once more first.
@@ -515,12 +528,14 @@ void EditorPanel::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
     _chosenLanguage = tab.language;
     _updateLanguage();
 
-    // Wrapping and zoom change how many lines fit above the first visible one, so they come first. Selecting scrolls
-    // to the caret, so the scroll position comes last. Until Scintilla has wrapped the lines above, each is one line on
-    // screen, and it keeps the same line at the top as it wraps them.
+    // Wrapping and zoom change how many lines fit above the first visible one, so they come first. Until Scintilla has
+    // wrapped the lines above, each is one line on screen, and it keeps the same line at the top as it wraps them.
+    // wxStyledTextCtrl::SetSelection() sets the start and then the end, which collapses a selection made backwards, so
+    // the anchor and caret are set themselves.
     setOverrides(tab.overrides, settings);
     _editor->SetZoom(tab.zoom);
-    _editor->SetSelection(static_cast<int>(tab.anchor), static_cast<int>(tab.caret));
+    _editor->SetAnchor(static_cast<int>(tab.anchor));
+    _editor->SetCurrentPos(static_cast<int>(tab.caret));
     _editor->SetFirstVisibleLine(_editor->VisibleFromDocLine(static_cast<int>(tab.firstVisibleLine)));
 }
 
@@ -579,13 +594,18 @@ bool EditorPanel::_saveTo(const wxString& path)
     {
         DialogUtil::showError(
             this, wxString::Format(L"Couldn’t save “%s”.", wxFileName(path).GetFullName()),
-            L"There isn’t enough memory to prepare its text. Close other documents or programs, and " L"try again.");
+            L"There isn’t enough memory to prepare its text. Close other documents or programs, and try again.");
         return false;
     }
     if(saved.systemErrorCode)
     {
-        DialogUtil::showError(this, wxString::Format(L"Couldn’t save “%s”.", wxFileName(path).GetFullName()),
-                              wxSysErrorMsgStr(*saved.systemErrorCode));
+        wxString details = wxSysErrorMsgStr(*saved.systemErrorCode);
+        if(saved.writtenInPlace)
+        {
+            details += L"\n\nThe file may now be incomplete.";
+            details += L" Your text is still in its tab, so save again or choose Save As.";
+        }
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t save “%s”.", wxFileName(path).GetFullName()), details);
         return false;
     }
 
@@ -698,16 +718,34 @@ SearchResult EditorPanel::replace(const FindOptions& options)
     return find(options, FindDirection::NEXT);
 }
 
+// Listing every replacement and making them both take memory in proportion to the matches, so either can run out on
+// a large document. wxStyledTextCtrl doesn't catch Scintilla running out, as its other front ends do.
 SearchResult EditorPanel::replaceAll(const FindOptions& options)
 {
-    const ReplaceResult result = DocumentManager::listReplacements(getText(), options);
+    ReplaceResult result;
+    try
+    {
+        result = DocumentManager::listReplacements(getText(), options);
+    }
+    catch(const std::bad_alloc&)
+    {
+        return { SearchStatus::OUT_OF_MEMORY, {}, {} };
+    }
 
     // From the last match back, so the offsets of the ones still to replace stay right.
     _editor->BeginUndoAction();
-    for(auto replacement = result.replacements.rbegin(); replacement != result.replacements.rend(); ++replacement)
+    try
     {
-        _editor->SetTargetRange(static_cast<int>(replacement->start), static_cast<int>(replacement->end));
-        _editor->ReplaceTargetRaw(replacement->text.data(), static_cast<int>(replacement->text.size()));
+        for(auto replacement = result.replacements.rbegin(); replacement != result.replacements.rend(); ++replacement)
+        {
+            _editor->SetTargetRange(static_cast<int>(replacement->start), static_cast<int>(replacement->end));
+            _editor->ReplaceTargetRaw(replacement->text.data(), static_cast<int>(replacement->text.size()));
+        }
+    }
+    catch(const std::bad_alloc&)
+    {
+        _editor->EndUndoAction();
+        return { SearchStatus::OUT_OF_MEMORY, {}, {} };
     }
     _editor->EndUndoAction();
     return { result.status, {}, result.patternError };

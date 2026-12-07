@@ -4,6 +4,9 @@
 
 #pragma once
 
+#include <chrono>
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <wx/file.h>
 #include <wx/fileconf.h>
@@ -17,6 +20,13 @@
 #include "models/settings.h"
 
 //----------------------------------------------------------------------------------------------------------------------
+
+// What a save wrote for an unsaved tab.
+struct WrittenSessionText
+{
+    std::uint64_t revision = 0;
+    std::chrono::steady_clock::time_point time;
+};
 
 // Keeps the open windows and documents for the next launch: restores them at launch, saves them as they change, and
 // saves them for a quit. One padish at a time keeps the session, and any other leaves it alone.
@@ -41,7 +51,7 @@ public:
 private:
     enum class State
     {
-        // Another padish keeps the session, or an unsaved text in it couldn't be read and stays as it is.
+        // Another padish keeps the session, or an unsaved text in it couldn't be read and the user kept it for later.
         LEFT_ALONE,
         RESTORING,
         KEEPING,
@@ -55,7 +65,12 @@ private:
     wxTimer _timer;
     bool _hasReportedFailure = false;
 
-    bool _write();
+    // What the last save wrote, by tab ID, so a text that hasn't changed isn't read or hashed again, and a large one
+    // isn't written again too soon.
+    std::map<int, WrittenSessionText> _writtenTexts;
+
+    // Without includeUnchanged, texts that haven't changed and large ones written too recently keep their files.
+    bool _write(bool includeUnchanged);
 };
 
 //----------------------------------------------------------------------------------------------------------------------

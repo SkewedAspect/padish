@@ -41,7 +41,7 @@ void reportProgress(void* onProgress, size_t percent)
     (*static_cast<std::function<void(int)>*>(onProgress))(static_cast<int>(percent));
 }
 
-bool applyPendingUpdate(bool restart)
+bool applyPendingUpdate(bool restarting)
 {
     try
     {
@@ -53,7 +53,7 @@ bool applyPendingUpdate(bool restart)
         }
 
         // Updating on the way out happens after padish's windows have gone, so it does so without a progress window.
-        manager->WaitExitThenApplyUpdates(*pending, !restart, restart);
+        manager->WaitExitThenApplyUpdates(*pending, !restarting, restarting);
         return true;
     }
     catch(const std::exception&)

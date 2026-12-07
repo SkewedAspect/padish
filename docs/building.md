@@ -43,6 +43,7 @@ output of `vpk pack`, for trying an update without publishing it.
 An installed copy applies a downloaded update as it quits, and never while another copy of padish is running: on
 Windows, Velopack's updater stops every running copy to replace its files, which would lose that copy's unsaved text.
 Every copy that can update holds a shared lock on `instances.lock` in the settings folder, so the one quitting can tell.
+It locks `instances.check.lock` while it checks, so two copies quitting at once each see the other and neither updates.
 
 ## Formatting and linting
 

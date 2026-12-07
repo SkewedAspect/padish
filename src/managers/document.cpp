@@ -4,6 +4,7 @@
 
 #include <climits>
 #include <cstddef>
+#include <cstdint>
 #include <new>
 #include <optional>
 #include <string>
@@ -32,6 +33,10 @@ namespace
 // wxStyledTextCtrl addresses text with int positions.
 constexpr std::size_t MAX_TEXT_SIZE = INT_MAX;
 
+// UTF-16 text shrinks the most as UTF-8, to half its size less the byte order mark, so a larger file can't fit whatever
+// its encoding. Checking first spares reading one that can't.
+constexpr std::uint64_t MAX_FILE_SIZE = (2 * static_cast<std::uint64_t>(MAX_TEXT_SIZE)) + 2;
+
 bool isSameStamp(const std::optional<FileStamp>& first, const std::optional<FileStamp>& second)
 {
     if(!first || !second)
@@ -48,10 +53,15 @@ DocumentLoadResult loadFile(const wxString& path, std::optional<Encoding> encodi
     // Taken before reading, so a change made during the read shows up at the next check.
     const std::optional<FileStamp> stamp = FileResourceAccess::getStamp(path);
 
-    FileLoadResult file = FileResourceAccess::load(path);
+    FileLoadResult file = FileResourceAccess::load(path, MAX_FILE_SIZE);
     if(file.systemErrorCode)
     {
         result.systemErrorCode = file.systemErrorCode;
+        return result;
+    }
+    if(file.tooLarge)
+    {
+        result.tooLarge = true;
         return result;
     }
 
@@ -128,6 +138,7 @@ DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::str
 
     const FileSaveResult file = FileResourceAccess::save(document.path, encoded->bytes);
     result.systemErrorCode = file.systemErrorCode;
+    result.writtenInPlace = file.writtenInPlace;
     if(!file.systemErrorCode)
     {
         result.stamp = FileResourceAccess::getStamp(document.path);
@@ -137,7 +148,7 @@ DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::str
 
 std::optional<UnencodableCharacter> DocumentManager::findUnencodable(std::string_view text, Encoding encoding)
 {
-    return EncodingEngine::fromUTF8(std::string(text), encoding).unencodable;
+    return EncodingEngine::findUnencodable(text, encoding);
 }
 
 DiskCheckResult DocumentManager::checkDisk(const DocumentModel& document)

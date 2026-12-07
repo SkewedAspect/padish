@@ -19,8 +19,7 @@ bool isTabBarHidden(wxWindow* notebook)
     const auto* auiNotebook = dynamic_cast<wxAuiNotebook*>(notebook);
     return auiNotebook != nullptr && auiNotebook->GetTabCtrlHeight() == 0;
 }
-
-} // namespace
+}
 
 //----------------------------------------------------------------------------------------------------------------------
 

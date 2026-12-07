@@ -109,21 +109,24 @@ directories are kebab-case: `resource-access`.
 - padish code doesn't throw. Expected failures, such as a missing file, no permission, or text that can't be
   encoded, come back as `<Noun>Result` structs.
 - Events use `Bind()` with lambdas, never wxWidgets' event-table macros. Lambdas list their captures explicitly.
-- `new` is only for wxWidgets windows and sizers. A child window passed a parent is deleted by that parent; a
-  top-level window (no parent) is deleted by wxWidgets after it closes; a sizer passed to `SetSizer()` is deleted by
-  that window. Everything else is a value or a `std::unique_ptr`. An object wxWidgets takes ownership of, such as a
-  drop target, a data object or the settings config, is made with `std::make_unique` and handed over with
-  `release()`.
+- `new` is only for this fixed list of things wxWidgets deletes: windows, sizers, menus and AUI art providers. A child
+  window passed a parent is deleted by that parent; a top-level window (no parent) is deleted by wxWidgets after it
+  closes; a sizer passed to `SetSizer()` is deleted by that window; a menu by the menu bar or menu it's added to; an
+  art provider by the notebook given it. Everything else is a value or a `std::unique_ptr`, including what else
+  wxWidgets takes ownership of, such as a drop target, a data object, a printout or the settings config: it's made
+  with `std::make_unique` and handed over with `release()`.
 - Text goes into and out of Scintilla only as raw bytes: `AddTextRaw` in, `GetCharacterPointer` with `GetLength` out
   (`GetTextRaw` makes one more copy). Never use `SetText` or `GetText`: they stop at the first NUL byte and convert to
-  a wxString that takes 4 bytes per character.
+  a wxString that takes 4 bytes per character. One exception: text dropped on a tab arrives as a wxString and goes in
+  through `DoDropText`, which moves a selection dragged within the tab.
 
 Banned:
 
 - Nested ternaries
 - `goto`
 - Default lambda captures (`[=]`, `[&]`)
-- `auto` where the type isn't spelled on the same line; iterators, lambdas and `std::make_unique` are fine
+- `auto` where the type isn't spelled on the same line; iterators, lambdas, `std::make_unique` and structured bindings
+  are fine
 - Wrappers that only rename a library call
 - Interfaces (abstract base classes) with only one implementation. Inheritance itself is allowed.
 
@@ -152,7 +155,7 @@ less code.
 | Clients | `src/clients/` | The wxApp, windows, menus, dialogs, `EditorView` (the Scintilla control as tabs and the Settings previews show it), and `SyntaxStyler`, which sets Scintilla's lexer and applies themes |
 | Managers | `src/managers/` | Coordination of engines and resource access: `DocumentManager`, `SessionManager`, `SettingsManager`, `ThemeManager` |
 | Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion, searching and replacing, finding where two texts differ, language detection (`LanguageEngine`), theme parsing (`ThemeEngine`), resolving a tab's editor settings (`EditorSettingsEngine`), reading vim and Emacs modelines (`ModelineEngine`) |
-| Resource Access | `src/resource-access/` | All I/O: `FileResourceAccess` |
+| Resource Access | `src/resource-access/` | All I/O: `FileResourceAccess`, `SettingsResourceAccess`, `UpdateResourceAccess` |
 | Models | `src/models/` | Plain data passed between layers: `DocumentModel`, `SessionModel`, `SettingsModel`, `ThemeModel`, `ModelineModel`, `EditorSettingsModel`, `EditorOverridesModel`, the `Language` enum |
 | Utils | `src/utils/` | Helpers any layer may call, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone: `AppUtil`, `ColourUtil`, `ConfigUtil`, `DialogUtil`, `FontUtil`, `IconUtil`, `PrintUtil`, `SpinCtrlUtil`, `UrlUtil` |
 
@@ -164,7 +167,8 @@ less code.
 
 One recorded exception: `SettingsManager` and `SessionManager` use wxWidgets' `wxConfig` directly as their resource
 access, because a class around it would only pass calls through. They take a `wxConfigBase&` so tests can pass a
-temporary `wxFileConfig`.
+temporary `wxFileConfig`. The settings config is a `SettingsResourceAccess`, a `wxFileConfig` that takes in what
+another running copy saved, and `SettingsManager`'s writes take that type so none of them can skip it.
 
 ## Tests
 

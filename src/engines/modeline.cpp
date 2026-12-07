@@ -286,11 +286,11 @@ void applyVimFlag(std::string_view name, ModelineModel& modeline)
 {
     if(name == "et" || name == "expandtab")
     {
-        modeline.overrides.indentUsingSpaces = true;
+        modeline.overrides.useSpacesForIndent = true;
     }
     else if(name == "noet" || name == "noexpandtab")
     {
-        modeline.overrides.indentUsingSpaces = false;
+        modeline.overrides.useSpacesForIndent = false;
     }
     else if(name == "wrap")
     {
@@ -481,7 +481,7 @@ void applyEmacsVariables(std::string_view variables, ModelineModel& modeline)
         }
         else if(name == "indent-tabs-mode" && !value.empty())
         {
-            modeline.overrides.indentUsingSpaces = value == "nil";
+            modeline.overrides.useSpacesForIndent = value == "nil";
         }
     }
 }

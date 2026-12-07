@@ -72,7 +72,7 @@ SessionModel buildSession()
     SessionTabModel untitled;
     untitled.tabID = 5;
     untitled.overrides.showLineNumbers = false;
-    untitled.overrides.indentUsingSpaces = true;
+    untitled.overrides.useSpacesForIndent = true;
     untitled.unsaved = UnsavedDocumentModel{ Encoding::UTF16LE_BOM, LineEnding::CRLF };
 
     SessionWindowModel first;
@@ -116,7 +116,7 @@ void checkSame(const SessionTabModel& actual, const SessionTabModel& expected)
     CHECK(actual.overrides.useWordWrap == expected.overrides.useWordWrap);
     CHECK(actual.overrides.showLineNumbers == expected.overrides.showLineNumbers);
     CHECK(actual.overrides.tabWidth == expected.overrides.tabWidth);
-    CHECK(actual.overrides.indentUsingSpaces == expected.overrides.indentUsingSpaces);
+    CHECK(actual.overrides.useSpacesForIndent == expected.overrides.useSpacesForIndent);
     CHECK(actual.overrides.font == expected.overrides.font);
     CHECK(actual.language == expected.language);
     REQUIRE(actual.stamp.has_value() == expected.stamp.has_value());
@@ -171,7 +171,7 @@ TEST_CASE("a saved session loads back the same with All Documents, with the unsa
     const SessionModel saved = buildSession();
     {
         SessionConfig session(folder.getRootPath());
-        CHECK(SessionManager::save(session.config, textFolder, saved, buildTexts()));
+        CHECK(SessionManager::save(session.config, textFolder, saved, buildTexts(), {}));
     }
 
     const SessionConfig reread(folder.getRootPath());
@@ -189,7 +189,7 @@ TEST_CASE("a tab whose language padish doesn't know loads without one")
 {
     const TemporaryFolder folder;
     SessionConfig session(folder.getRootPath());
-    CHECK(SessionManager::save(session.config, folder.getPath("session"), buildSession(), buildTexts()));
+    CHECK(SessionManager::save(session.config, folder.getPath("session"), buildSession(), buildTexts(), {}));
     session.config.Write("/windows/1/tabs/1/language", "cobol");
 
     const SessionModel loaded = SessionManager::load(session.config, RestoreSession::ALL_DOCUMENTS);
@@ -203,7 +203,7 @@ TEST_CASE("a tab whose file's encoding padish doesn't know loads without one, an
 {
     const TemporaryFolder folder;
     SessionConfig session(folder.getRootPath());
-    CHECK(SessionManager::save(session.config, folder.getPath("session"), buildSession(), buildTexts()));
+    CHECK(SessionManager::save(session.config, folder.getPath("session"), buildSession(), buildTexts(), {}));
     session.config.Write("/windows/1/tabs/1/encoding", "ebcdic");
 
     const SessionModel loaded = SessionManager::load(session.config, RestoreSession::ALL_DOCUMENTS);
@@ -229,7 +229,7 @@ TEST_CASE("the other choices bring back only the tabs with unsaved changes")
     saved.windows.push_back(third);
 
     SessionConfig session(folder.getRootPath());
-    CHECK(SessionManager::save(session.config, folder.getPath("session"), saved, buildTexts()));
+    CHECK(SessionManager::save(session.config, folder.getPath("session"), saved, buildTexts(), {}));
 
     for(const RestoreSession choice : { RestoreSession::UNSAVED_DOCUMENTS, RestoreSession::NO_DOCUMENTS })
     {
@@ -270,7 +270,7 @@ TEST_CASE("findHighestTabID takes the highest ID among the session's tabs and th
     SessionConfig session(folder.getRootPath());
     CHECK(SessionManager::findHighestTabID(session.config, textFolder) == 0);
 
-    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts()));
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts(), {}));
     CHECK(SessionManager::findHighestTabID(session.config, textFolder) == 8);
 
     // Written after the save, which would delete them.
@@ -288,20 +288,48 @@ TEST_CASE("save writes a text only when it differs from its file's, or the file 
     const TemporaryFolder folder;
     const wxString textFolder = folder.getPath("session");
     SessionConfig session(folder.getRootPath());
-    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts()));
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts(), {}));
 
     // A file that the next save would replace if it wrote the text again.
     createFile(textFolder + "/5.txt", "not rewritten");
-    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts()));
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts(), {}));
     CHECK(readText(textFolder, 5) == "not rewritten");
 
     const std::map<int, std::string_view> changed = { { 5, "untitled text, changed" }, { 8, "edited text" } };
-    CHECK(SessionManager::save(session.config, textFolder, buildSession(), changed));
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), changed, {}));
     CHECK(readText(textFolder, 5) == "untitled text, changed");
 
     FileResourceAccess::deleteFile(textFolder + "/8.txt");
-    CHECK(SessionManager::save(session.config, textFolder, buildSession(), changed));
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), changed, {}));
     CHECK(readText(textFolder, 8) == "edited text");
+}
+
+TEST_CASE("save keeps the file of a text it's told hasn't changed, without needing the text")
+{
+    const TemporaryFolder folder;
+    const wxString textFolder = folder.getPath("session");
+    SessionConfig session(folder.getRootPath());
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts(), {}));
+
+    const std::map<int, std::string_view> onlyEdited = { { 8, "edited text, changed" } };
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), onlyEdited, { 5 }));
+    CHECK(readText(textFolder, 5) == "untitled text");
+    CHECK(readText(textFolder, 8) == "edited text, changed");
+    CHECK(SessionManager::loadText(textFolder, 5).text == "untitled text");
+}
+
+TEST_CASE("a text said to be unchanged whose file is gone needs its text")
+{
+    const TemporaryFolder folder;
+    const wxString textFolder = folder.getPath("session");
+    SessionConfig session(folder.getRootPath());
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts(), {}));
+
+    FileResourceAccess::deleteFile(textFolder + "/5.txt");
+    const std::map<int, std::string_view> onlyEdited = { { 8, "edited text" } };
+    CHECK_FALSE(SessionManager::save(session.config, textFolder, buildSession(), onlyEdited, { 5 }));
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts(), { 5 }));
+    CHECK(readText(textFolder, 5) == "untitled text");
 }
 
 TEST_CASE("save deletes the files in the text folder that the session doesn't name")
@@ -314,7 +342,7 @@ TEST_CASE("save deletes the files in the text folder that the session doesn't na
     createFile(textFolder + "/5.txt.tmp", "left by a crash");
 
     SessionConfig session(folder.getRootPath());
-    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts()));
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts(), {}));
 
     std::vector<wxString> names = FileResourceAccess::listFiles(textFolder);
     std::sort(names.begin(), names.end());
@@ -333,7 +361,7 @@ TEST_CASE("save deletes no text files when the session can't be written")
     SessionConfig session(sessionFolder);
     chmod(sessionFolder.fn_str(), 0555);
 
-    CHECK_FALSE(SessionManager::save(session.config, textFolder, buildSession(), buildTexts()));
+    CHECK_FALSE(SessionManager::save(session.config, textFolder, buildSession(), buildTexts(), {}));
     CHECK(wxFileName::FileExists(textFolder + "/99.txt"));
     chmod(sessionFolder.fn_str(), 0755);
 }
@@ -343,15 +371,16 @@ TEST_CASE("a text that couldn't be written is written by the next save")
     const TemporaryFolder folder;
     const wxString textFolder = folder.getPath("session");
     SessionConfig session(folder.getRootPath());
-    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts()));
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), buildTexts(), {}));
 
     const std::map<int, std::string_view> changed = { { 5, "untitled text, changed" }, { 8, "edited text" } };
-    chmod(textFolder.fn_str(), 0555);
-    CHECK_FALSE(SessionManager::save(session.config, textFolder, buildSession(), changed));
-    chmod(textFolder.fn_str(), 0755);
+    const wxString textPath = textFolder + "/5.txt";
+    chmod(textPath.fn_str(), 0444);
+    CHECK_FALSE(SessionManager::save(session.config, textFolder, buildSession(), changed, {}));
+    chmod(textPath.fn_str(), 0644);
     CHECK(readText(textFolder, 5) == "untitled text");
 
-    CHECK(SessionManager::save(session.config, textFolder, buildSession(), changed));
+    CHECK(SessionManager::save(session.config, textFolder, buildSession(), changed, {}));
     CHECK(readText(textFolder, 5) == "untitled text, changed");
 }
 
@@ -362,7 +391,7 @@ TEST_CASE("an unsaved tab with no text given is saved without one")
     SessionConfig session(folder.getRootPath());
 
     const std::map<int, std::string_view> onlyFirst = { { 5, "untitled text" } };
-    CHECK_FALSE(SessionManager::save(session.config, textFolder, buildSession(), onlyFirst));
+    CHECK_FALSE(SessionManager::save(session.config, textFolder, buildSession(), onlyFirst, {}));
     CHECK(SessionManager::loadText(textFolder, 8).missing);
     CHECK(SessionManager::load(session.config, RestoreSession::UNSAVED_DOCUMENTS).windows.size() == 2);
 }

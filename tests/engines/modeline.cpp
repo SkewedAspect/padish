@@ -82,7 +82,7 @@ std::string buildExcerpt(std::string_view text, std::set<std::size_t>* readLines
 void checkSameModeline(const ModelineModel& found, const ModelineModel& expected)
 {
     CHECK(found.overrides.tabWidth == expected.overrides.tabWidth);
-    CHECK(found.overrides.indentUsingSpaces == expected.overrides.indentUsingSpaces);
+    CHECK(found.overrides.useSpacesForIndent == expected.overrides.useSpacesForIndent);
     CHECK(found.overrides.useWordWrap == expected.overrides.useWordWrap);
     CHECK(found.indentWidth == expected.indentWidth);
     CHECK(found.languageName == expected.languageName);
@@ -98,7 +98,7 @@ TEST_CASE("a vim modeline sets the tab width, indent width, indentation and word
     const ModelineModel modeline = ModelineEngine::parse("// vim: ts=4 sw=2 et nowrap\nint x;\n");
     CHECK(modeline.overrides.tabWidth == 4);
     CHECK(modeline.indentWidth == 2);
-    CHECK(modeline.overrides.indentUsingSpaces == true);
+    CHECK(modeline.overrides.useSpacesForIndent == true);
     CHECK(modeline.overrides.useWordWrap == false);
     CHECK_FALSE(modeline.overrides.showLineNumbers);
     CHECK_FALSE(modeline.languageName);
@@ -109,7 +109,7 @@ TEST_CASE("vim's long option names and colons between options work too")
     const ModelineModel modeline = ModelineEngine::parse("# vi:noexpandtab:tabstop=8:shiftwidth=4 wrap\n");
     CHECK(modeline.overrides.tabWidth == 8);
     CHECK(modeline.indentWidth == 4);
-    CHECK(modeline.overrides.indentUsingSpaces == false);
+    CHECK(modeline.overrides.useSpacesForIndent == false);
     CHECK(modeline.overrides.useWordWrap == true);
 }
 
@@ -220,7 +220,7 @@ TEST_CASE("a text without modelines sets nothing")
         INFO(text);
         const ModelineModel modeline = ModelineEngine::parse(text);
         CHECK_FALSE(modeline.overrides.tabWidth);
-        CHECK_FALSE(modeline.overrides.indentUsingSpaces);
+        CHECK_FALSE(modeline.overrides.useSpacesForIndent);
         CHECK_FALSE(modeline.overrides.useWordWrap);
         CHECK_FALSE(modeline.indentWidth);
         CHECK_FALSE(modeline.languageName);
@@ -237,13 +237,13 @@ TEST_CASE("an Emacs -*- line sets the mode, tab width and indentation")
         ModelineEngine::parse("# -*- mode: Python; tab-width: 4; indent-tabs-mode: nil -*-\nx = 1\n");
     CHECK(modeline.languageName == "python");
     CHECK(modeline.overrides.tabWidth == 4);
-    CHECK(modeline.overrides.indentUsingSpaces == true);
+    CHECK(modeline.overrides.useSpacesForIndent == true);
     CHECK_FALSE(modeline.indentWidth);
 }
 
 TEST_CASE("indent-tabs-mode other than nil indents with tabs")
 {
-    CHECK(ModelineEngine::parse("/* -*- indent-tabs-mode: t -*- */\n").overrides.indentUsingSpaces == false);
+    CHECK(ModelineEngine::parse("/* -*- indent-tabs-mode: t -*- */\n").overrides.useSpacesForIndent == false);
 }
 
 TEST_CASE("an Emacs -*- line without a colon is the mode's name")

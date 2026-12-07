@@ -41,7 +41,7 @@ struct SettingsModel
     bool useWordWrap = false;
     bool showLineNumbers = false;
     int tabWidth = 4;
-    bool indentUsingSpaces = false;
+    bool useSpacesForIndent = false;
     bool showStatusBar = true;
     bool showTabBarWithOneTab = true;
     RestoreSession restoreSession = RestoreSession::UNSAVED_DOCUMENTS;

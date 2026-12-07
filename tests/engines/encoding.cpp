@@ -291,11 +291,49 @@ TEST_CASE("fromUTF8 reports the first character Windows-1252 has no byte for")
     CHECK(utf16.bytes == "\xFF\xFE" "a\0\x92\x21" "b\0"s);
 }
 
+TEST_CASE("findUnencodable finds what fromUTF8 would fail on, for every encoding")
+{
+    const std::vector<std::string> texts = {
+        "plain ASCII"s,
+        "a\xE2\x86\x92" "b"s,
+        "\xC2\x80"s,
+        "\xC2\x81"s,
+        "ab\xC0\xAF"s,
+        "caf\xC3\xA9 \xF0\x9F\x98\x80"s,
+        ""s,
+    };
+    for(const std::string& text : texts)
+    {
+        for(const Encoding encoding : {
+                Encoding::UTF8,
+                Encoding::UTF8_BOM,
+                Encoding::UTF16LE_BOM,
+                Encoding::UTF16BE_BOM,
+                Encoding::WINDOWS_1252,
+            })
+        {
+            INFO(text, " as ", static_cast<int>(encoding));
+            const std::optional<UnencodableCharacter> expected = EncodingEngine::fromUTF8(text, encoding).unencodable;
+            const std::optional<UnencodableCharacter> found = EncodingEngine::findUnencodable(text, encoding);
+            REQUIRE(found.has_value() == expected.has_value());
+            if(found)
+            {
+                CHECK(found->offset == expected->offset);
+                CHECK(found->codePoint == expected->codePoint);
+            }
+        }
+    }
+}
+
 TEST_CASE("fromUTF8 passes invalid UTF-8 through to UTF-8 and rejects it for the other encodings")
 {
     CHECK(EncodingEngine::fromUTF8("ab\xC0\xAF"s, Encoding::UTF8).bytes == "ab\xC0\xAF"s);
 
-    for(const Encoding encoding : { Encoding::UTF16LE_BOM, Encoding::UTF16BE_BOM, Encoding::WINDOWS_1252 })
+    for(const Encoding encoding : {
+            Encoding::UTF16LE_BOM,
+            Encoding::UTF16BE_BOM,
+            Encoding::WINDOWS_1252,
+        })
     {
         const EncodeResult result = EncodingEngine::fromUTF8("ab\xC0\xAF"s, encoding);
         REQUIRE(result.unencodable.has_value());
@@ -325,8 +363,13 @@ TEST_CASE("decode reads well-formed bytes in the chosen encoding, and fromUTF8 g
 
 TEST_CASE("decode reads nothing as nothing in every encoding")
 {
-    for(const Encoding encoding :
-        { Encoding::UTF8, Encoding::UTF8_BOM, Encoding::UTF16LE_BOM, Encoding::UTF16BE_BOM, Encoding::WINDOWS_1252 })
+    for(const Encoding encoding : {
+            Encoding::UTF8,
+            Encoding::UTF8_BOM,
+            Encoding::UTF16LE_BOM,
+            Encoding::UTF16BE_BOM,
+            Encoding::WINDOWS_1252,
+        })
     {
         INFO(static_cast<int>(encoding));
         const DecodeResult decoded = EncodingEngine::decode("", encoding);
@@ -363,7 +406,11 @@ TEST_CASE("decode reads either UTF-8 the same, and says whether the bytes had UT
 
 TEST_CASE("decode gives UTF-16 and Windows-1252 as they were chosen, with a BOM or without")
 {
-    for(const Encoding encoding : { Encoding::UTF16LE_BOM, Encoding::UTF16BE_BOM, Encoding::WINDOWS_1252 })
+    for(const Encoding encoding : {
+            Encoding::UTF16LE_BOM,
+            Encoding::UTF16BE_BOM,
+            Encoding::WINDOWS_1252,
+        })
     {
         INFO(static_cast<int>(encoding));
         CHECK(EncodingEngine::decode("ab", encoding).encoding == encoding);

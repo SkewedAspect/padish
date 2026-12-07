@@ -137,6 +137,23 @@ wxString AppUtil::readPrivateUseKeyText()
 #endif
 }
 
+void AppUtil::closeKeyWindow()
+{
+#ifdef __WXOSX__
+    using SendToClass = id (*)(Class, SEL);
+    using SendForObject = id (*)(id, SEL);
+    using SendWithObject = void (*)(id, SEL, id);
+
+    id app = reinterpret_cast<SendToClass>(objc_msgSend)(objc_getClass("NSApplication"),
+                                                         sel_registerName("sharedApplication"));
+    id window = reinterpret_cast<SendForObject>(objc_msgSend)(app, sel_registerName("keyWindow"));
+    if(window != nil)
+    {
+        reinterpret_cast<SendWithObject>(objc_msgSend)(window, sel_registerName("performClose:"), nil);
+    }
+#endif
+}
+
 wxString AppUtil::getDataFolder()
 {
 #ifdef __WXGTK__

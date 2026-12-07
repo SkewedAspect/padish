@@ -263,10 +263,16 @@ void addPreview(wxSizer* layout, wxStaticText* label, SettingsPreview* preview)
 class GeneralSettingsPanel : public wxPanel
 {
 public:
-    GeneralSettingsPanel(wxWindow* parent, bool canChooseAppearance);
+    // onAccepted runs when the Windows dialog's OK button closes it.
+    GeneralSettingsPanel(wxWindow* parent, bool canChooseAppearance, std::function<void()> onAccepted);
+
+    // wxWidgets calls this on every page as OK closes the Windows dialog, and never on macOS or Linux.
+    bool TransferDataFromWindow() override;
 
 private:
     void _showSettings();
+
+    std::function<void()> _onAccepted;
 
     wxRadioButton* _matchSystem;
     wxRadioButton* _light;
@@ -298,7 +304,7 @@ private:
     wxCheckBox* _useWordWrap;
     wxCheckBox* _showLineNumbers;
     wxChoice* _tabWidth;
-    wxCheckBox* _indentUsingSpaces;
+    wxCheckBox* _useSpacesForIndent;
     wxStaticText* _previewLabel;
     SettingsPreview* _preview;
 };
@@ -323,7 +329,7 @@ private:
     wxChoice* _useWordWrap;
     wxChoice* _showLineNumbers;
     wxChoice* _tabWidth;
-    wxChoice* _indentUsingSpaces;
+    wxChoice* _useSpacesForIndent;
     wxStaticText* _previewLabel;
     SettingsPreview* _preview;
 };
@@ -393,16 +399,16 @@ void SettingsPreview::show(Language language, const SettingsModel& settings, con
         _sampleLanguage = language;
 
         // The sample ends in a line break, which would show as an empty last line.
-        const std::string_view sample = SettingsManager::getPreviewSample(language);
-        wxString text = wxString::FromUTF8(sample.data(), sample.size());
-        if(text.EndsWith("\n"))
+        std::string_view sample = SettingsManager::getPreviewSample(language);
+        if(!sample.empty() && sample.back() == '\n')
         {
-            text.RemoveLast();
+            sample.remove_suffix(1);
         }
 
         wxStyledTextCtrl* editor = getEditor();
         editor->SetReadOnly(false);
-        editor->SetText(text);
+        editor->ClearAll();
+        editor->AddTextRaw(sample.data(), static_cast<int>(sample.size()));
         editor->SetReadOnly(true);
         applyLanguage(language);
     }
@@ -414,7 +420,9 @@ void SettingsPreview::show(Language language, const SettingsModel& settings, con
 // General page
 //----------------------------------------------------------------------------------------------------------------------
 
-GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent, bool canChooseAppearance) : wxPanel(parent, wxID_ANY)
+GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent, bool canChooseAppearance, std::function<void()> onAccepted)
+    : wxPanel(parent, wxID_ANY),
+      _onAccepted(std::move(onAccepted))
 {
     _matchSystem = new wxRadioButton(this, wxID_ANY, "Match System", wxDefaultPosition, wxDefaultSize, wxRB_GROUP);
     _light = new wxRadioButton(this, wxID_ANY, "Light");
@@ -437,7 +445,7 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent, bool canChooseAppea
         {
             choice->Disable();
         }
-        auto* note = new wxStaticText(this, wxID_ANY, "This system doesn\u2019t let Padish choose.");
+        auto* note = new wxStaticText(this, wxID_ANY, L"This system doesn’t let Padish choose.");
         note->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
         appearance->Add(note, wxSizerFlags().Border(wxTOP, lineGap));
     }
@@ -570,6 +578,12 @@ void GeneralSettingsPanel::_showSettings()
     }
 }
 
+bool GeneralSettingsPanel::TransferDataFromWindow()
+{
+    _onAccepted();
+    return true;
+}
+
 //----------------------------------------------------------------------------------------------------------------------
 // Editor page
 //----------------------------------------------------------------------------------------------------------------------
@@ -595,7 +609,7 @@ EditorSettingsPanel::EditorSettingsPanel(wxWindow* parent) : wxPanel(parent, wxI
     {
         _tabWidth->Append(wxString::Format("%d", width));
     }
-    _indentUsingSpaces = new wxCheckBox(this, wxID_ANY, "Indent Using Spaces");
+    _useSpacesForIndent = new wxCheckBox(this, wxID_ANY, "Indent Using Spaces");
 
     const int lineGap = FromDIP(LINE_GAP);
 
@@ -615,7 +629,7 @@ EditorSettingsPanel::EditorSettingsPanel(wxWindow* parent) : wxPanel(parent, wxI
     editing->Add(_useWordWrap);
     editing->Add(_showLineNumbers, wxSizerFlags().Border(wxTOP, lineGap));
     editing->Add(tabWidth, wxSizerFlags().Border(wxTOP, lineGap));
-    editing->Add(_indentUsingSpaces, wxSizerFlags().Border(wxTOP, lineGap));
+    editing->Add(_useSpacesForIndent, wxSizerFlags().Border(wxTOP, lineGap));
 
     auto* form = new wxFlexGridSizer(2, FromDIP(wxSize(LABEL_GAP, ROW_GAP)));
     form->Add(new wxStaticText(this, wxID_ANY, "Font:"), wxSizerFlags().Right().CentreVertical());
@@ -677,13 +691,13 @@ EditorSettingsPanel::EditorSettingsPanel(wxWindow* parent) : wxPanel(parent, wxI
                         EditorFrame::changeSettings(this,
                                                     [width](SettingsModel& settings) { settings.tabWidth = width; });
                     });
-    _indentUsingSpaces->Bind(wxEVT_CHECKBOX,
-                             [this](wxCommandEvent& event)
-                             {
-                                 const bool indentUsingSpaces = event.IsChecked();
-                                 EditorFrame::changeSettings(this, [indentUsingSpaces](SettingsModel& settings)
-                                                             { settings.indentUsingSpaces = indentUsingSpaces; });
-                             });
+    _useSpacesForIndent->Bind(wxEVT_CHECKBOX,
+                              [this](wxCommandEvent& event)
+                              {
+                                  const bool useSpacesForIndent = event.IsChecked();
+                                  EditorFrame::changeSettings(this, [useSpacesForIndent](SettingsModel& settings)
+                                                              { settings.useSpacesForIndent = useSpacesForIndent; });
+                              });
 
     followSettings(this, [this] { _showSettings(); });
 }
@@ -719,7 +733,7 @@ void EditorSettingsPanel::_showSettings()
     _useWordWrap->SetValue(settings.useWordWrap);
     _showLineNumbers->SetValue(settings.showLineNumbers);
     _tabWidth->SetSelection(findTabWidth(settings.tabWidth));
-    _indentUsingSpaces->SetValue(settings.indentUsingSpaces);
+    _useSpacesForIndent->SetValue(settings.useSpacesForIndent);
 
     _previewLabel->SetLabel(describePreview());
     _preview->show(Language::CPP, settings, SettingsManager::resolveDefaultEditorSettings(settings));
@@ -765,7 +779,7 @@ LanguageSettingsPanel::LanguageSettingsPanel(wxWindow* parent) : wxPanel(parent,
     _useWordWrap = buildOptionalBoolChoice(this);
     _showLineNumbers = buildOptionalBoolChoice(this);
     _tabWidth = buildOptionalTabWidthChoice(this);
-    _indentUsingSpaces = buildOptionalBoolChoice(this);
+    _useSpacesForIndent = buildOptionalBoolChoice(this);
 
     auto* fontButtons = new wxBoxSizer(wxHORIZONTAL);
     fontButtons->Add(_chooseFont);
@@ -780,7 +794,7 @@ LanguageSettingsPanel::LanguageSettingsPanel(wxWindow* parent) : wxPanel(parent,
             std::pair{ "Word Wrap:", _useWordWrap },
             std::pair{ "Line Numbers:", _showLineNumbers },
             std::pair{ "Tab Width:", _tabWidth },
-            std::pair{ "Indent Using Spaces:", _indentUsingSpaces },
+            std::pair{ "Indent Using Spaces:", _useSpacesForIndent },
         })
     {
         form->Add(new wxStaticText(this, wxID_ANY, label), wxSizerFlags().Right().CentreVertical());
@@ -840,13 +854,13 @@ LanguageSettingsPanel::LanguageSettingsPanel(wxWindow* parent) : wxPanel(parent,
                         _changeLanguageSettings([&value](EditorOverridesModel& overrides)
                                                 { overrides.tabWidth = value; });
                     });
-    _indentUsingSpaces->Bind(wxEVT_CHOICE,
-                             [this](wxCommandEvent&)
-                             {
-                                 const std::optional<bool> value = getOptionalBool(_indentUsingSpaces);
-                                 _changeLanguageSettings([&value](EditorOverridesModel& overrides)
-                                                         { overrides.indentUsingSpaces = value; });
-                             });
+    _useSpacesForIndent->Bind(wxEVT_CHOICE,
+                              [this](wxCommandEvent&)
+                              {
+                                  const std::optional<bool> value = getOptionalBool(_useSpacesForIndent);
+                                  _changeLanguageSettings([&value](EditorOverridesModel& overrides)
+                                                          { overrides.useSpacesForIndent = value; });
+                              });
 
     followSettings(this, [this] { _showSettings(); });
 }
@@ -855,7 +869,7 @@ void LanguageSettingsPanel::_showSettings()
 {
     // The list can lose its selection, such as to a click below the last language.
     const std::optional<Language> language = _getSelectedLanguage();
-    for(wxChoice* choice : { _useWordWrap, _showLineNumbers, _tabWidth, _indentUsingSpaces })
+    for(wxChoice* choice : { _useWordWrap, _showLineNumbers, _tabWidth, _useSpacesForIndent })
     {
         choice->Enable(language.has_value());
     }
@@ -873,7 +887,7 @@ void LanguageSettingsPanel::_showSettings()
     showOptionalBool(_useWordWrap, overrides.useWordWrap, settings.useWordWrap);
     showOptionalBool(_showLineNumbers, overrides.showLineNumbers, settings.showLineNumbers);
     showOptionalTabWidth(_tabWidth, overrides.tabWidth, settings.tabWidth);
-    showOptionalBool(_indentUsingSpaces, overrides.indentUsingSpaces, settings.indentUsingSpaces);
+    showOptionalBool(_useSpacesForIndent, overrides.useSpacesForIndent, settings.useSpacesForIndent);
     _font->SetLabelText(overrides.font
                             ? describeFont(*overrides.font)
                             : wxString::Format("%s (%s)", SAME_AS_EDITOR,
@@ -923,8 +937,9 @@ void SettingsWindow::open(wxWindow& opener)
 
         // The editor owns its pages.
         _editor->AddPage(
-            std::make_unique<SettingsPage>("General", GEAR_ICON_SVG, [this](wxWindow* parent)
-                                           { return new GeneralSettingsPanel(parent, _canChooseAppearance); })
+            std::make_unique<SettingsPage>(
+                "General", GEAR_ICON_SVG, [this](wxWindow* parent)
+                { return new GeneralSettingsPanel(parent, _canChooseAppearance, [this] { _isAccepted = true; }); })
                 .release());
         _editor->AddPage(std::make_unique<SettingsPage>("Editor", PEN_TO_SQUARE_ICON_SVG, [](wxWindow* parent)
                                                         { return new EditorSettingsPanel(parent); })
@@ -951,6 +966,19 @@ void SettingsWindow::open(wxWindow& opener)
                         }
                         event.Skip();
                     });
+    }
+    // On Windows, wxPreferencesEditor is a modal dialog with OK and Cancel, though each change still takes effect as
+    // it's made, and Show() returns once it closes. Cancel puts back the settings it opened with.
+    if(!wxPreferencesEditor::ShouldApplyChangesImmediately())
+    {
+        const SettingsModel opened = SettingsManager::load(*wxConfig::Get());
+        _isAccepted = false;
+        _editor->Show(_opener);
+        if(!_isAccepted)
+        {
+            EditorFrame::changeSettings(_opener, [&opened](SettingsModel& settings) { settings = opened; });
+        }
+        return;
     }
     _editor->Show(_opener);
 }

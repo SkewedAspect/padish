@@ -196,6 +196,8 @@ constexpr std::array MODELINE_NAMES = {
     NamedLanguage{ "yaml", Language::YAML },
 };
 
+// A template, so each name table can stay a constexpr array of its own size, made when padish is compiled with nothing
+// to allocate, or fail, before main(). C++17 has no std::span to take an array of any size.
 template<std::size_t Size>
 std::optional<Language> findName(const std::array<NamedLanguage, Size>& table, std::string_view name)
 {
@@ -246,7 +248,7 @@ std::string_view takeWord(std::string_view& rest)
     return word;
 }
 
-std::string_view baseName(std::string_view path)
+std::string_view stripFolders(std::string_view path)
 {
     const std::size_t slash = path.rfind('/');
     return slash == std::string_view::npos ? path : path.substr(slash + 1);
@@ -260,7 +262,7 @@ std::optional<Language> detectShebang(std::string_view text)
     }
 
     std::string_view rest = text.substr(0, text.find('\n')).substr(2);
-    std::string_view interpreter = baseName(takeWord(rest));
+    std::string_view interpreter = stripFolders(takeWord(rest));
     if(interpreter == "env")
     {
         // env's options, such as -S, and variable assignments come before the command.
@@ -269,7 +271,7 @@ std::optional<Language> detectShebang(std::string_view text)
         {
             word = takeWord(rest);
         }
-        interpreter = baseName(word);
+        interpreter = stripFolders(word);
     }
 
     while(!interpreter.empty() &&

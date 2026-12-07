@@ -69,6 +69,7 @@ add_library(padishCore STATIC
     src/managers/theme.cpp
     src/managers/update.cpp
     src/resource-access/file.cpp
+    src/resource-access/settings.cpp
     src/resource-access/update.cpp
     src/utils/config.cpp
     src/utils/url.cpp
@@ -280,6 +281,7 @@ if(PADISH_BUILD_TESTS)
         tests/managers/theme.cpp
         tests/managers/update.cpp
         tests/resource-access/file.cpp
+        tests/resource-access/settings.cpp
         tests/resource-access/update.cpp
         tests/utils/url.cpp
     )

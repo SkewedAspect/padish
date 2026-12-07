@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <builtInThemes.h>
+#include <cstdint>
 #include <optional>
 #include <utility>
 #include <wx/filename.h>
@@ -24,6 +25,9 @@ namespace
 {
 constexpr const char* THEME_EXTENSION = "ini";
 
+// Far beyond any real theme, which is a few kilobytes, so a wrong file in the folder isn't read whole.
+constexpr std::uint64_t MAX_THEME_FILE_SIZE = 1024UL * 1024;
+
 std::optional<ThemeModel> findBuiltInTheme(const wxString& name)
 {
     for(const BuiltInTheme& theme : BUILT_IN_THEMES)
@@ -39,8 +43,8 @@ std::optional<ThemeModel> findBuiltInTheme(const wxString& name)
 // A theme file saved by any text editor: UTF-8 or UTF-16 with a byte order mark, UTF-8 without one, or Windows-1252.
 std::optional<ThemeModel> loadThemeFile(const wxString& path)
 {
-    FileLoadResult file = FileResourceAccess::load(path);
-    if(file.systemErrorCode)
+    FileLoadResult file = FileResourceAccess::load(path, MAX_THEME_FILE_SIZE);
+    if(file.systemErrorCode || file.tooLarge)
     {
         return std::nullopt;
     }

@@ -28,6 +28,10 @@ bool applyAppearance(wxApp& app, AppAppearance appearance);
 // types arrives as nothing. Empty for a function key, outside a key press, and off macOS.
 wxString readPrivateUseKeyText();
 
+// Closes the window in front when it isn't one of wxWidgets', such as macOS's About panel, which takes no Close
+// command of padish's. Does nothing off macOS.
+void closeKeyWindow();
+
 // Where padish keeps its settings, session and themes: ~/Library/Application Support/padish on macOS.
 wxString getDataFolder();
 

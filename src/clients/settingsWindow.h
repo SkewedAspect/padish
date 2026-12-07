@@ -10,8 +10,9 @@
 
 //----------------------------------------------------------------------------------------------------------------------
 
-// The defaults that tabs and windows follow, on three pages: General, Editor and Languages. On macOS and Linux the
-// window applies each change as it's made, with no OK button.
+// The defaults that tabs and windows follow, on three pages: General, Editor and Languages. The window applies each
+// change as it's made. On macOS and Linux it has no OK button; on Windows it's a dialog whose Cancel puts back the
+// settings it opened with.
 class SettingsWindow
 {
 public:
@@ -25,6 +26,9 @@ private:
     bool _canChooseAppearance;
     std::unique_ptr<wxPreferencesEditor> _editor;
     wxWindow* _opener = nullptr;
+
+    // Whether OK closed the Windows dialog.
+    bool _isAccepted = false;
 };
 
 //----------------------------------------------------------------------------------------------------------------------

@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <wx/confbase.h>
@@ -29,6 +30,9 @@ struct SessionTextLoadResult
 
     // errno on macOS and Linux when the file is there but couldn't be read.
     std::optional<unsigned long> systemErrorCode;
+
+    // The file holds more than a tab can, which a file written by padish never does.
+    bool tooLarge = false;
 };
 
 // The session's windows and tabs are kept in the config, and the text of each tab with unsaved changes in a file of
@@ -45,11 +49,12 @@ SessionModel load(const wxConfigBase& config, RestoreSession choice);
 
 SessionTextLoadResult loadText(const wxString& textFolder, int tabID);
 
-// Writes each unsaved tab's text from texts, by tab ID, when it differs from what the tab's file holds. Then writes
-// the session to the config, and only once that's written, deletes the files in the text folder it doesn't name.
-// Returns false when any part couldn't be written. A text that wasn't written is written by the next save.
+// Writes each unsaved tab's text from texts, by tab ID, when it differs from what the tab's file holds. A tab in
+// unchangedTabIDs keeps the file the last save wrote for it, without its text being read or hashed. Then writes the
+// session to the config, and only once that's written, deletes the files in the text folder it doesn't name. Returns
+// false when any part couldn't be written. A text that wasn't written is written by the next save.
 bool save(wxConfigBase& config, const wxString& textFolder, const SessionModel& session,
-          const std::map<int, std::string_view>& texts);
+          const std::map<int, std::string_view>& texts, const std::set<int>& unchangedTabIDs);
 
 // The highest tab ID the session or the text folder uses, or 0. A new tab takes an ID above it, so it can't write
 // over another tab's text.

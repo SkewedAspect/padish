@@ -13,6 +13,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+
+#ifdef __APPLE__
+#include <sys/acl.h>
+#include <sys/attr.h>
+#include <sys/xattr.h>
+#elif defined(__linux__)
+#include <sys/xattr.h>
+#endif
 #include <wx/dir.h>
 #include <wx/file.h>
 #include <wx/filename.h>
@@ -50,6 +58,57 @@ bool isSymlink(const wxString& path)
     struct stat info{};
     return lstat(path.fn_str(), &info) == 0 && S_ISLNK(info.st_mode);
 }
+
+// An attribute in the user's own namespace, which needs no privilege. Linux names it with a user. prefix, and refuses
+// it on a file system without extended attributes.
+#ifdef __APPLE__
+constexpr const char* ATTRIBUTE_NAME = "app.padish.test";
+
+bool setAttribute(const wxString& path, const std::string& value)
+{
+    return setxattr(path.fn_str(), ATTRIBUTE_NAME, value.data(), value.size(), 0, 0) == 0;
+}
+
+std::string getAttribute(const wxString& path)
+{
+    std::string value(64, '\0');
+    const ssize_t size = getxattr(path.fn_str(), ATTRIBUTE_NAME, value.data(), value.size(), 0, 0);
+    value.resize(size < 0 ? 0 : static_cast<std::size_t>(size));
+    return value;
+}
+
+// getattrlist() fills a buffer laid out exactly so: the length it wrote, then the date.
+struct CreationDate
+{
+    std::uint32_t length;
+    timespec created;
+} __attribute__((aligned(4), packed));
+
+timespec getCreationDate(const wxString& path)
+{
+    attrlist request{};
+    request.bitmapcount = ATTR_BIT_MAP_COUNT;
+    request.commonattr = ATTR_CMN_CRTIME;
+    CreationDate date{};
+    getattrlist(path.fn_str(), &request, &date, sizeof(date), 0);
+    return date.created;
+}
+#elif defined(__linux__)
+constexpr const char* ATTRIBUTE_NAME = "user.padish.test";
+
+bool setAttribute(const wxString& path, const std::string& value)
+{
+    return setxattr(path.fn_str(), ATTRIBUTE_NAME, value.data(), value.size(), 0) == 0;
+}
+
+std::string getAttribute(const wxString& path)
+{
+    std::string value(64, '\0');
+    const ssize_t size = getxattr(path.fn_str(), ATTRIBUTE_NAME, value.data(), value.size());
+    value.resize(size < 0 ? 0 : static_cast<std::size_t>(size));
+    return value;
+}
+#endif
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -62,19 +121,46 @@ TEST_CASE("load reads every byte of a file")
     createFile(folder.getPath("bytes.bin"), buildAllBytes());
     createFile(folder.getPath("empty.txt"), "");
 
-    const FileLoadResult loaded = FileResourceAccess::load(folder.getPath("bytes.bin"));
+    const FileLoadResult loaded = FileResourceAccess::load(folder.getPath("bytes.bin"), ANY_SIZE);
     CHECK_FALSE(loaded.systemErrorCode.has_value());
     CHECK(loaded.bytes == buildAllBytes());
 
-    const FileLoadResult empty = FileResourceAccess::load(folder.getPath("empty.txt"));
+    const FileLoadResult empty = FileResourceAccess::load(folder.getPath("empty.txt"), ANY_SIZE);
     CHECK_FALSE(empty.systemErrorCode.has_value());
     CHECK(empty.bytes.empty());
 }
 
+TEST_CASE("load refuses a file over its limit without reading it")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("ten.txt");
+    createFile(path, "0123456789");
+
+    const FileLoadResult over = FileResourceAccess::load(path, 9);
+    CHECK(over.tooLarge);
+    CHECK_FALSE(over.systemErrorCode.has_value());
+    CHECK(over.bytes.empty());
+
+    const FileLoadResult exact = FileResourceAccess::load(path, 10);
+    CHECK_FALSE(exact.tooLarge);
+    CHECK(exact.bytes == "0123456789");
+}
+
+#ifdef __linux__
+TEST_CASE("load reads a file the system reports as empty until it ends")
+{
+    const FileLoadResult status = FileResourceAccess::load("/proc/self/status", ANY_SIZE);
+    CHECK_FALSE(status.systemErrorCode.has_value());
+    CHECK(status.bytes.find("Name:") == 0);
+
+    CHECK(FileResourceAccess::load("/proc/self/status", 4).tooLarge);
+}
+#endif
+
 TEST_CASE("load reports a missing file")
 {
     const TemporaryFolder folder;
-    const FileLoadResult loaded = FileResourceAccess::load(folder.getPath("missing.txt"));
+    const FileLoadResult loaded = FileResourceAccess::load(folder.getPath("missing.txt"), ANY_SIZE);
     CHECK(loaded.systemErrorCode == ENOENT);
     CHECK(loaded.bytes.empty());
 }
@@ -86,7 +172,7 @@ TEST_CASE("load reports a file the user may not read")
     createFile(path, "secret");
     chmod(path.fn_str(), 0000);
 
-    const FileLoadResult loaded = FileResourceAccess::load(path);
+    const FileLoadResult loaded = FileResourceAccess::load(path, ANY_SIZE);
     CHECK(loaded.systemErrorCode == EACCES);
     CHECK(loaded.bytes.empty());
 }
@@ -102,7 +188,7 @@ TEST_CASE("save creates a new file that load reads back")
 
     const FileSaveResult saved = FileResourceAccess::save(path, buildAllBytes());
     CHECK_FALSE(saved.systemErrorCode.has_value());
-    CHECK(FileResourceAccess::load(path).bytes == buildAllBytes());
+    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == buildAllBytes());
 }
 
 TEST_CASE("save replaces a file and keeps its permission bits")
@@ -114,7 +200,7 @@ TEST_CASE("save replaces a file and keeps its permission bits")
 
     const FileSaveResult saved = FileResourceAccess::save(path, "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
-    CHECK(FileResourceAccess::load(path).bytes == "new");
+    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "new");
     CHECK(getPermissions(path) == 0640U);
 }
 
@@ -127,11 +213,11 @@ TEST_CASE("save refuses a read-only file and leaves it as it was")
 
     const FileSaveResult saved = FileResourceAccess::save(path, "new");
     CHECK(saved.systemErrorCode == EACCES);
-    CHECK(FileResourceAccess::load(path).bytes == "old");
+    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "old");
     CHECK(getPermissions(path) == 0444U);
 }
 
-TEST_CASE("a failed save leaves the original untouched and no temporary file behind")
+TEST_CASE("save writes in place in a folder the user can't create files in")
 {
     const TemporaryFolder folder;
     const wxString path = folder.getPath("notes.txt");
@@ -141,12 +227,114 @@ TEST_CASE("a failed save leaves the original untouched and no temporary file beh
     chmod(folder.getRootPath().fn_str(), 0555);
 
     const FileSaveResult saved = FileResourceAccess::save(path, "new");
-    CHECK(saved.systemErrorCode == EACCES);
-    CHECK(FileResourceAccess::load(path).bytes == "old");
+    CHECK_FALSE(saved.systemErrorCode.has_value());
+    CHECK(saved.writtenInPlace);
+    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "new");
 
     wxArrayString files;
     CHECK(wxDir::GetAllFiles(folder.getRootPath(), &files) == 1);
 }
+
+TEST_CASE("save writes a file with hard links in place, so every name sees the new text")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("notes.txt");
+    const wxString other = folder.getPath("other.txt");
+    createFile(path, "old");
+    REQUIRE(link(path.fn_str(), other.fn_str()) == 0);
+
+    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    CHECK_FALSE(saved.systemErrorCode.has_value());
+    CHECK(saved.writtenInPlace);
+    CHECK(FileResourceAccess::load(other, ANY_SIZE).bytes == "new");
+}
+
+TEST_CASE("a failed save creates nothing")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("missing/notes.txt");
+
+    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    CHECK(saved.systemErrorCode == ENOENT);
+    CHECK_FALSE(saved.writtenInPlace);
+
+    wxArrayString files;
+    CHECK(wxDir::GetAllFiles(folder.getRootPath(), &files) == 0);
+}
+
+TEST_CASE("save gives a new file the mode the umask allows")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("new.txt");
+    const mode_t mask = umask(022);
+
+    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    umask(mask);
+    CHECK_FALSE(saved.systemErrorCode.has_value());
+    CHECK(getPermissions(path) == 0644U);
+}
+
+#if defined(__APPLE__) || defined(__linux__)
+TEST_CASE("save keeps a file's extended attributes")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("tagged.txt");
+    createFile(path, "old");
+    if(!setAttribute(path, "red"))
+    {
+        MESSAGE("This file system has no extended attributes");
+        return;
+    }
+
+    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    CHECK_FALSE(saved.systemErrorCode.has_value());
+    CHECK_FALSE(saved.writtenInPlace);
+    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "new");
+    CHECK(getAttribute(path) == "red");
+}
+#endif
+
+#ifdef __APPLE__
+TEST_CASE("save keeps a file's creation date")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("dated.txt");
+    createFile(path, "old");
+    const timespec created = getCreationDate(path);
+
+    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    CHECK_FALSE(saved.systemErrorCode.has_value());
+    const timespec kept = getCreationDate(path);
+    CHECK(kept.tv_sec == created.tv_sec);
+    CHECK(kept.tv_nsec == created.tv_nsec);
+}
+
+TEST_CASE("a save that can't replace a file guarded against deletion leaves no temporary file")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("guarded.txt");
+    createFile(path, "old");
+    acl_t guard = acl_from_text("!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:deny:delete\n");
+    REQUIRE(guard != nullptr);
+    REQUIRE(acl_set_file(path.fn_str(), ACL_TYPE_EXTENDED, guard) == 0);
+    acl_free(guard);
+
+    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    const std::vector<wxString> files = FileResourceAccess::listFiles(folder.getRootPath());
+
+    // Without the ACL, so the folder can be deleted.
+    acl_t empty = acl_init(0);
+    for(const wxString& name : files)
+    {
+        acl_set_file(folder.getPath(name).fn_str(), ACL_TYPE_EXTENDED, empty);
+    }
+    acl_free(empty);
+
+    CHECK(saved.systemErrorCode.has_value());
+    CHECK(files == std::vector<wxString>{ "guarded.txt" });
+    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "old");
+}
+#endif
 
 //----------------------------------------------------------------------------------------------------------------------
 // Symlinks
@@ -163,7 +351,7 @@ TEST_CASE("save writes through a chain of symlinks and keeps the links")
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("first.txt")));
     CHECK(isSymlink(folder.getPath("second.txt")));
-    CHECK(FileResourceAccess::load(folder.getPath("target.txt")).bytes == "new");
+    CHECK(FileResourceAccess::load(folder.getPath("target.txt"), ANY_SIZE).bytes == "new");
 }
 
 TEST_CASE("save writes through symlinks whose targets have non-ASCII names")
@@ -182,8 +370,8 @@ TEST_CASE("save writes through symlinks whose targets have non-ASCII names")
     CHECK_FALSE(FileResourceAccess::save(folder.getPath("second.txt"), "new").systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("first.txt")));
     CHECK(isSymlink(folder.getPath("second.txt")));
-    CHECK(FileResourceAccess::load(sameFolderTarget).bytes == "new");
-    CHECK(FileResourceAccess::load(otherFolder + "/cible.txt").bytes == "new");
+    CHECK(FileResourceAccess::load(sameFolderTarget, ANY_SIZE).bytes == "new");
+    CHECK(FileResourceAccess::load(otherFolder + "/cible.txt", ANY_SIZE).bytes == "new");
 
     wxArrayString files;
     CHECK(wxDir::GetAllFiles(folder.getRootPath(), &files) == 4);
@@ -197,7 +385,7 @@ TEST_CASE("save through a symlink to a missing file creates the file and keeps t
     const FileSaveResult saved = FileResourceAccess::save(folder.getPath("link.txt"), "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("link.txt")));
-    CHECK(FileResourceAccess::load(folder.getPath("missing.txt")).bytes == "new");
+    CHECK(FileResourceAccess::load(folder.getPath("missing.txt"), ANY_SIZE).bytes == "new");
 }
 
 TEST_CASE("save refuses a symlink loop and leaves the links as they were")
@@ -331,21 +519,42 @@ TEST_CASE("shareFile shares its lock, and hasOtherLocks finds the others")
     const TemporaryFolder folder;
     const wxString path = folder.getPath("lock");
 
+    const wxString checkPath = folder.getPath("check");
+
     const std::unique_ptr<wxFile> first = FileResourceAccess::shareFile(path);
     REQUIRE(first != nullptr);
-    CHECK_FALSE(FileResourceAccess::hasOtherLocks(*first));
+    CHECK_FALSE(FileResourceAccess::hasOtherLocks(*first, checkPath));
 
     std::unique_ptr<wxFile> second = FileResourceAccess::shareFile(path);
     REQUIRE(second != nullptr);
-    CHECK(FileResourceAccess::hasOtherLocks(*first));
-    CHECK(FileResourceAccess::hasOtherLocks(*second));
+    CHECK(FileResourceAccess::hasOtherLocks(*first, checkPath));
+    CHECK(FileResourceAccess::hasOtherLocks(*second, checkPath));
 
     // Asking keeps the lock shared, so the answer stays the same and an exclusive lock is still refused.
-    CHECK(FileResourceAccess::hasOtherLocks(*first));
+    CHECK(FileResourceAccess::hasOtherLocks(*first, checkPath));
     CHECK(FileResourceAccess::lockFile(path) == nullptr);
 
     second.reset();
-    CHECK_FALSE(FileResourceAccess::hasOtherLocks(*first));
+    CHECK_FALSE(FileResourceAccess::hasOtherLocks(*first, checkPath));
+    CHECK(FileResourceAccess::lockFile(path) == nullptr);
+
+    // The check let go of its own lock.
+    CHECK(FileResourceAccess::lockFile(checkPath) != nullptr);
+}
+
+TEST_CASE("hasOtherLocks counts another copy in the middle of its own check as running")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("lock");
+    const wxString checkPath = folder.getPath("check");
+
+    const std::unique_ptr<wxFile> shared = FileResourceAccess::shareFile(path);
+    REQUIRE(shared != nullptr);
+    const std::unique_ptr<wxFile> checking = FileResourceAccess::lockFile(checkPath);
+    REQUIRE(checking != nullptr);
+    CHECK(FileResourceAccess::hasOtherLocks(*shared, checkPath));
+
+    // Its own lock is still shared, so a copy starting now still sees it.
     CHECK(FileResourceAccess::lockFile(path) == nullptr);
 }
 

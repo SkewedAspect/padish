@@ -30,6 +30,7 @@ wxString UrlUtil::encodeQueryValue(const wxString& value)
         }
         else
         {
+            // RFC 3986 writes such a byte as % and two hex digits: its top four bits, then its bottom four.
             encoded += '%';
             encoded += HEX_DIGITS[byte >> 4U];
             encoded += HEX_DIGITS[byte & 0x0FU];

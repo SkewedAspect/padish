@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <builtInPreviews.h>
+#include <functional>
 #include <initializer_list>
 #include <string_view>
 #include <wx/log.h>
@@ -27,7 +28,7 @@ constexpr const char* FONT_SIZE_KEY = "fontSize";
 constexpr const char* USE_WORD_WRAP_KEY = "useWordWrap";
 constexpr const char* SHOW_LINE_NUMBERS_KEY = "showLineNumbers";
 constexpr const char* TAB_WIDTH_KEY = "tabWidth";
-constexpr const char* INDENT_USING_SPACES_KEY = "indentUsingSpaces";
+constexpr const char* USE_SPACES_FOR_INDENT_KEY = "useSpacesForIndent";
 constexpr const char* SHOW_STATUS_BAR_KEY = "showStatusBar";
 constexpr const char* SHOW_TAB_BAR_WITH_ONE_TAB_KEY = "showTabBarWithOneTab";
 constexpr const char* RESTORE_SESSION_KEY = "restoreSession";
@@ -151,7 +152,7 @@ SettingsModel SettingsManager::load(const wxConfigBase& config)
     settings.useWordWrap = config.ReadBool(USE_WORD_WRAP_KEY, defaults.useWordWrap);
     settings.showLineNumbers = config.ReadBool(SHOW_LINE_NUMBERS_KEY, defaults.showLineNumbers);
     settings.tabWidth = ConfigUtil::readTabWidth(config, TAB_WIDTH_KEY).value_or(defaults.tabWidth);
-    settings.indentUsingSpaces = config.ReadBool(INDENT_USING_SPACES_KEY, defaults.indentUsingSpaces);
+    settings.useSpacesForIndent = config.ReadBool(USE_SPACES_FOR_INDENT_KEY, defaults.useSpacesForIndent);
     settings.showStatusBar = config.ReadBool(SHOW_STATUS_BAR_KEY, defaults.showStatusBar);
     settings.showTabBarWithOneTab = config.ReadBool(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, defaults.showTabBarWithOneTab);
     settings.restoreSession = readRestoreSession(config, defaults.restoreSession);
@@ -170,8 +171,12 @@ SettingsModel SettingsManager::load(const wxConfigBase& config)
     return settings;
 }
 
-bool SettingsManager::save(wxConfigBase& config, const SettingsModel& settings)
+bool SettingsManager::change(SettingsResourceAccess& config, const std::function<void(SettingsModel&)>& applyChange)
 {
+    config.refresh();
+    SettingsModel settings = load(config);
+    applyChange(settings);
+
     // wxFileConfig reports write errors to its log, which a GUI app shows in a dialog of its own.
     const wxLogNull noLog;
 
@@ -180,7 +185,7 @@ bool SettingsManager::save(wxConfigBase& config, const SettingsModel& settings)
     config.Write(USE_WORD_WRAP_KEY, settings.useWordWrap);
     config.Write(SHOW_LINE_NUMBERS_KEY, settings.showLineNumbers);
     config.Write(TAB_WIDTH_KEY, settings.tabWidth);
-    config.Write(INDENT_USING_SPACES_KEY, settings.indentUsingSpaces);
+    config.Write(USE_SPACES_FOR_INDENT_KEY, settings.useSpacesForIndent);
     config.Write(SHOW_STATUS_BAR_KEY, settings.showStatusBar);
     config.Write(SHOW_TAB_BAR_WITH_ONE_TAB_KEY, settings.showTabBarWithOneTab);
     config.Write(RESTORE_SESSION_KEY, formatRestoreSession(settings.restoreSession));
@@ -244,8 +249,9 @@ std::vector<wxString> SettingsManager::loadRecentFiles(const wxConfigBase& confi
     return paths;
 }
 
-void SettingsManager::addRecentFile(wxConfigBase& config, const wxString& path)
+void SettingsManager::addRecentFile(SettingsResourceAccess& config, const wxString& path)
 {
+    config.refresh();
     std::vector<wxString> paths = loadRecentFiles(config);
     paths.erase(std::remove(paths.begin(), paths.end(), path), paths.end());
     paths.insert(paths.begin(), path);
@@ -256,15 +262,17 @@ void SettingsManager::addRecentFile(wxConfigBase& config, const wxString& path)
     saveRecentFiles(config, paths);
 }
 
-void SettingsManager::removeRecentFile(wxConfigBase& config, const wxString& path)
+void SettingsManager::removeRecentFile(SettingsResourceAccess& config, const wxString& path)
 {
+    config.refresh();
     std::vector<wxString> paths = loadRecentFiles(config);
     paths.erase(std::remove(paths.begin(), paths.end(), path), paths.end());
     saveRecentFiles(config, paths);
 }
 
-void SettingsManager::clearRecentFiles(wxConfigBase& config)
+void SettingsManager::clearRecentFiles(SettingsResourceAccess& config)
 {
+    config.refresh();
     saveRecentFiles(config, {});
 }
 

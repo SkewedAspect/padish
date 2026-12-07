@@ -111,7 +111,7 @@ void assignMacKeys(wxStyledTextCtrl* editor)
                          const wxString text = AppUtil::readPrivateUseKeyText();
                          if(!text.empty())
                          {
-                             editor->ReplaceSelection(text);
+                             editor->ReplaceSelectionRaw(text.utf8_str());
                          }
                          return;
                      }
@@ -257,9 +257,9 @@ void EditorView::applyEditorSettings(const EditorSettingsModel& settings)
     {
         _editor->SetIndent(settings.indentWidth);
     }
-    if(settings.indentUsingSpaces == _editor->GetUseTabs())
+    if(settings.useSpacesForIndent == _editor->GetUseTabs())
     {
-        _editor->SetUseTabs(!settings.indentUsingSpaces);
+        _editor->SetUseTabs(!settings.useSpacesForIndent);
     }
 }
 

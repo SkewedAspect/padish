@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <string_view>
 #include <vector>
 #include <wx/confbase.h>
@@ -16,6 +17,9 @@
 #include "models/modeline.h"
 #include "models/settings.h"
 
+// Resource Access
+#include "resource-access/settings.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace SettingsManager
@@ -26,8 +30,9 @@ inline constexpr std::size_t MAX_RECENT_FILES = 10;
 // A value that's missing, or outside the range padish accepts, comes back as SettingsModel's default.
 SettingsModel load(const wxConfigBase& config);
 
-// Returns false when the settings couldn't be written.
-bool save(wxConfigBase& config, const SettingsModel& settings);
+// Applies the change to the settings as they are saved now, including what another running copy of padish saved, and
+// saves them. Returns false when the settings couldn't be written; the config holds them anyway.
+bool change(SettingsResourceAccess& config, const std::function<void(SettingsModel&)>& applyChange);
 
 // The values a tab uses: its own overrides where it has them, then its file's modeline, then its language's overrides,
 // then the defaults.
@@ -44,11 +49,11 @@ std::string_view getPreviewSample(Language language);
 // The most recently opened or saved file first.
 std::vector<wxString> loadRecentFiles(const wxConfigBase& config);
 
-// These don't report a failed write. The config still holds the list in memory, so the menu shows it until padish
-// quits.
-void addRecentFile(wxConfigBase& config, const wxString& path);
-void removeRecentFile(wxConfigBase& config, const wxString& path);
-void clearRecentFiles(wxConfigBase& config);
+// Each changes the list as it is saved now, including what another running copy saved. They don't report a failed
+// write. The config still holds the list, so the menu shows it until padish quits or another copy saves.
+void addRecentFile(SettingsResourceAccess& config, const wxString& path);
+void removeRecentFile(SettingsResourceAccess& config, const wxString& path);
+void clearRecentFiles(SettingsResourceAccess& config);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

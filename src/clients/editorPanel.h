@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -61,6 +62,10 @@ public:
 
     // Scintilla's own buffer, valid until the text changes.
     std::string_view getText() const;
+
+    // Changes whenever the text may have changed. Scintilla reports restyling the same way, so a change doesn't always
+    // mean a different text.
+    std::uint64_t getTextRevision() const;
 
     void showDocument(const DocumentLoadResult& loaded);
 
@@ -152,6 +157,7 @@ private:
     // Since the document was loaded, a conversion or a reload has replaced line endings, so undo and redo can bring
     // others back.
     bool _hasReplacedLineEndings = false;
+    std::uint64_t _textRevision = 0;
 
     // The lines the language and modeline were last detected from.
     std::string _detectionExcerpt;

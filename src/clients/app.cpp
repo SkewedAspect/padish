@@ -5,11 +5,11 @@
 #include <clocale>
 #include <memory>
 #include <variant>
+#include <vector>
 #include <wx/aboutdlg.h>
 #include <wx/app.h>
 #include <wx/cmndata.h>
 #include <wx/config.h>
-#include <wx/fileconf.h>
 #include <wx/filename.h>
 #include <wx/log.h>
 #include <wx/printdlg.h>
@@ -23,6 +23,9 @@
 // Managers
 #include "managers/settings.h"
 #include "managers/update.h"
+
+// Resource Access
+#include "resource-access/settings.h"
 
 // Utils
 #include "utils/app.h"
@@ -70,13 +73,7 @@ public:
         // saves, and takes ownership of the config, deleting it when the app exits.
         const wxString dataFolder = AppUtil::getDataFolder();
         const wxFileName settingsPath(dataFolder, "settings.ini");
-        auto config = std::make_unique<wxFileConfig>(wxEmptyString, wxEmptyString, settingsPath.GetFullPath(),
-                                                     wxEmptyString, wxCONFIG_USE_LOCAL_FILE);
-
-        // wxConfig replaces $NAME and ${NAME} in the values it reads with environment variables, which would change a
-        // recent file's path with a $ in it.
-        config->SetExpandEnvVars(false);
-        wxConfigBase::Set(config.release());
+        wxConfigBase::Set(std::make_unique<SettingsResourceAccess>(settingsPath.GetFullPath()).release());
 
         // Before the first window, which would otherwise show the system's appearance first.
         const bool canChooseAppearance =
@@ -137,6 +134,7 @@ public:
         // The editor windows send these up as their documents change.
         _sessionKeeper = std::make_unique<SessionKeeper>(dataFolder);
         Bind(EVT_SAVE_SESSION, [this](wxCommandEvent&) { _sessionKeeper->save(); });
+        Bind(EVT_SAVE_SESSION_FOR_QUIT, [this](wxCommandEvent& event) { event.SetInt(_saveSessionForQuit() ? 1 : 0); });
         Bind(EVT_SAVE_SESSION_SOON, [this](wxCommandEvent&) { _sessionKeeper->saveSoon(); });
 
         _updates = std::make_unique<UpdateManager>(dataFolder, *wxConfig::Get(), [this](const UpdateStatusModel& status)
@@ -163,10 +161,10 @@ public:
                                            "Close the other Padish windows, then choose Restart again.");
                      return;
                  }
-                 _restartToUpdate = true;
+                 _restarting = true;
                  if(!_closeAllWindows())
                  {
-                     _restartToUpdate = false;
+                     _restarting = false;
                  }
              });
 
@@ -193,7 +191,7 @@ public:
 
         // Velopack's updater waits for padish to end, then applies the downloaded update, unless another copy of padish
         // is running.
-        _updates->applyUpdate(_restartToUpdate);
+        _updates->applyUpdate(_restarting);
         _updates.reset();
         return wxApp::OnExit();
     }
@@ -234,7 +232,7 @@ private:
     wxWeakRef<EditorFrame> _updateFrame;
 
     // Set by Restart in the update notice, for OnExit().
-    bool _restartToUpdate = false;
+    bool _restarting = false;
 
     void _checkForUpdates(EditorFrame& frame)
     {
@@ -269,13 +267,18 @@ private:
         }
     }
 
+    // Unless Restore Session is No Documents, unsaved changes wait in the session instead of being asked about, and the
+    // windows close without asking. False when they have to ask.
+    bool _saveSessionForQuit()
+    {
+        const RestoreSession choice = SettingsManager::load(*wxConfig::Get()).restoreSession;
+        return choice != RestoreSession::NO_DOCUMENTS && _sessionKeeper->saveForQuit();
+    }
+
     // Stops at the first window the user keeps open. Returns false if any window stayed open.
     bool _closeAllWindows()
     {
-        // Unless Restore Session is No Documents, unsaved changes wait in the session instead of being asked about, and
-        // the windows close without asking.
-        const RestoreSession choice = SettingsManager::load(*wxConfig::Get()).restoreSession;
-        if(choice != RestoreSession::NO_DOCUMENTS && _sessionKeeper->saveForQuit())
+        if(_saveSessionForQuit())
         {
             for(EditorFrame* frame = _findOpenFrame(); frame != nullptr; frame = _findOpenFrame())
             {
@@ -338,18 +341,19 @@ private:
         return nullptr;
     }
 
-    // The active window, or another open one when padish isn't active.
-    EditorFrame* _findFrontFrame() const
+    // The window the user is working in: the active one, or the one whose find dialog is active. When neither, as
+    // under macOS's About panel or with padish in the background, the one active most recently.
+    static EditorFrame* _findFrontFrame()
     {
-        for(wxWindow* window : wxTopLevelWindows)
+        const std::vector<EditorFrame*> frames = EditorFrame::listFramesByActivation();
+        for(EditorFrame* frame : frames)
         {
-            auto* frame = dynamic_cast<EditorFrame*>(window);
-            if(frame != nullptr && !IsScheduledForDestruction(frame) && frame->IsActive())
+            if(frame->isInFront())
             {
                 return frame;
             }
         }
-        return _findOpenFrame();
+        return frames.empty() ? nullptr : frames.front();
     }
 };
 

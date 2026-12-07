@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 #include <wx/datetime.h>
@@ -94,7 +95,7 @@ TEST_CASE("a file opened and saved without edits keeps every byte")
         const DocumentSaveResult saved = DocumentManager::save(loaded.document, loaded.text);
         CHECK_FALSE(saved.systemErrorCode.has_value());
         CHECK_FALSE(saved.unencodable.has_value());
-        CHECK(FileResourceAccess::load(path).bytes == fixture.bytes);
+        CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == fixture.bytes);
     }
 }
 
@@ -105,6 +106,22 @@ TEST_CASE("load reports a file that can't be read")
     CHECK(loaded.systemErrorCode == ENOENT);
     CHECK_FALSE(loaded.tooLarge);
     CHECK(loaded.text.empty());
+}
+
+TEST_CASE("load refuses a file too large for any encoding to fit, without reading it")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("huge.bin");
+    createFile(path, "");
+
+    // A sparse file: 5 GB long, with nothing written, so it takes no space and reading it would take minutes.
+    constexpr off_t fiveGigabytes = static_cast<off_t>(5) * 1024 * 1024 * 1024;
+    REQUIRE(truncate(path.fn_str(), fiveGigabytes) == 0);
+
+    const DocumentLoadResult loaded = DocumentManager::load(path);
+    CHECK(loaded.tooLarge);
+    CHECK_FALSE(loaded.systemErrorCode.has_value());
+    CHECK_FALSE(loaded.outOfMemory);
 }
 
 TEST_CASE("load reads a file in the encoding it's given, and says where bytes couldn't be read")
@@ -223,7 +240,7 @@ TEST_CASE("load reads the file's modeline")
     const DocumentModel document = DocumentManager::load(path).document;
     CHECK(document.language == Language::RUBY);
     CHECK(document.modeline.overrides.tabWidth == 2);
-    CHECK(document.modeline.overrides.indentUsingSpaces == true);
+    CHECK(document.modeline.overrides.useSpacesForIndent == true);
     CHECK(document.modeline.indentWidth == 4);
 }
 
@@ -241,7 +258,7 @@ TEST_CASE("save reports a character the document's encoding can't hold and write
     CHECK(saved.unencodable->offset == 5);
     CHECK(saved.unencodable->codePoint == U'→');
     CHECK_FALSE(saved.systemErrorCode.has_value());
-    CHECK(FileResourceAccess::load(path).bytes == "caf\xE9"s);
+    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "caf\xE9"s);
 }
 
 TEST_CASE("save reports the system's error")

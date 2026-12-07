@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <wx/dir.h>
 #include <wx/file.h>
@@ -19,8 +20,17 @@
 #include <io.h>
 #include <wx/msw/wrapwin.h>
 #else
+#include <cstdio>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <copyfile.h>
+#include <sys/acl.h>
+#include <sys/attr.h>
+#else
+#include <sys/xattr.h>
+#endif
 #endif
 
 // Resource Access
@@ -32,6 +42,9 @@ namespace
 {
 // macOS refuses a single read or write of more than INT_MAX bytes.
 constexpr std::size_t MAX_TRANSFER_SIZE = INT_MAX;
+
+// How much each read asks for when the system doesn't know a file's size.
+constexpr std::size_t CHUNK_SIZE = 65536;
 
 // Linux's limit on symlinks in one path; macOS stops at 32. checkWritable() has already failed on a longer chain.
 constexpr int MAX_SYMLINK_DEPTH = 40;
@@ -55,9 +68,9 @@ std::optional<unsigned long> checkWritable(const wxString& path)
     return error;
 }
 
-// wxTempFile renames its temporary file over the path it's given, which would replace a symlink with a plain file.
-// Following the chain to its end writes the target and leaves the links as they are. ResolveLink() only decodes a
-// non-ASCII target correctly once the C library's character locale is UTF-8, which PadishApp::OnInit() sets.
+// Saving renames a temporary file over the path it's given, which would replace a symlink with a plain file. Following
+// the chain to its end writes the target and leaves the links as they are. ResolveLink() only decodes a non-ASCII
+// target correctly once the C library's character locale is UTF-8, which PadishApp::OnInit() sets.
 wxString resolveSymlinks(const wxString& path)
 {
     wxFileName name(path);
@@ -76,13 +89,22 @@ struct FileDetails
     std::uint64_t index = 0;
     std::int64_t modified = 0;
     std::uint64_t size = 0;
+
+    // How many names the file has: more than one when it has hard links.
+    std::uint64_t links = 0;
 };
 
 #ifdef _WIN32
-// Joins the two halves Windows reports a 64-bit number in.
+// Windows reports a file's size and index as two 32-bit halves.
 std::uint64_t joinHalves(DWORD high, DWORD low)
 {
     return (static_cast<std::uint64_t>(high) << 32U) | low;
+}
+
+// The C runtime keeps the Windows handle behind each file descriptor as an integer.
+HANDLE getHandle(const wxFile& file)
+{
+    return reinterpret_cast<HANDLE>(_get_osfhandle(file.fd()));
 }
 
 // Windows' stat() always reports 0 for st_ino, so the details come from the file's handle. Backup semantics let
@@ -108,6 +130,7 @@ std::optional<FileDetails> readFileDetails(const wxString& path)
         joinHalves(info.nFileIndexHigh, info.nFileIndexLow),
         static_cast<std::int64_t>(joinHalves(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime)),
         joinHalves(info.nFileSizeHigh, info.nFileSizeLow),
+        info.nNumberOfLinks,
     };
 }
 #else
@@ -131,19 +154,265 @@ std::optional<FileDetails> readFileDetails(const wxString& path)
         (static_cast<std::int64_t>(modified.tv_sec) * nanosecondsPerSecond) +
             static_cast<std::int64_t>(modified.tv_nsec),
         static_cast<std::uint64_t>(info.st_size),
+        static_cast<std::uint64_t>(info.st_nlink),
     };
 }
 #endif
 
+//----------------------------------------------------------------------------------------------------------------------
+// Loading
+//----------------------------------------------------------------------------------------------------------------------
+
+// A read can return fewer bytes than asked for, so each one continues where the last stopped. A file that shrinks
+// while being read ends early instead.
+FileLoadResult readKnownSize(wxFile& file, std::size_t size)
+{
+    std::string bytes(size, '\0');
+    std::size_t total = 0;
+    while(total < bytes.size())
+    {
+        const std::size_t request = std::min(bytes.size() - total, MAX_TRANSFER_SIZE);
+        const ssize_t count = file.Read(&bytes[total], request);
+        if(count == wxInvalidOffset)
+        {
+            return { {}, wxSysErrorCode() };
+        }
+        if(count == 0)
+        {
+            break;
+        }
+        total += static_cast<std::size_t>(count);
+    }
+    bytes.resize(total);
+    return { std::move(bytes), std::nullopt };
+}
+
+// Files in /proc report a size of 0, or none at all, so they're read until a read returns nothing.
+FileLoadResult readToEnd(wxFile& file, std::uint64_t maxBytes)
+{
+    FileLoadResult result;
+    while(true)
+    {
+        const std::size_t start = result.bytes.size();
+        result.bytes.resize(start + CHUNK_SIZE);
+        const ssize_t count = file.Read(&result.bytes[start], CHUNK_SIZE);
+        if(count == wxInvalidOffset)
+        {
+            return { {}, wxSysErrorCode() };
+        }
+        result.bytes.resize(start + static_cast<std::size_t>(count));
+        if(count == 0)
+        {
+            return result;
+        }
+        if(result.bytes.size() > maxBytes)
+        {
+            return { {}, std::nullopt, true };
+        }
+    }
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Saving
+//----------------------------------------------------------------------------------------------------------------------
+
+// The error a folder gives when this user may not create a file in it.
+bool isPermissionError(unsigned long error)
+{
+#ifdef _WIN32
+    return error == ERROR_ACCESS_DENIED;
+#else
+    return error == EACCES || error == EPERM;
+#endif
+}
+
+// A write can take fewer bytes than it was given, so each one continues where the last stopped. Then the file is
+// flushed to the disk, which wx 3.2's wxFile doesn't do.
+std::optional<unsigned long> writeAll(wxFile& file, std::string_view bytes)
+{
+    std::size_t total = 0;
+    while(total < bytes.size())
+    {
+        const std::size_t count = file.Write(&bytes[total], std::min(bytes.size() - total, MAX_TRANSFER_SIZE));
+        if(count == 0)
+        {
+            return wxSysErrorCode();
+        }
+        total += count;
+    }
+
+#ifdef _WIN32
+    const bool isFlushed = FlushFileBuffers(getHandle(file)) != 0;
+#else
+    const bool isFlushed = fsync(file.fd()) == 0;
+#endif
+    if(!isFlushed)
+    {
+        return wxSysErrorCode();
+    }
+    return std::nullopt;
+}
+
+// Truncates the file and writes it. Opening is the last step that can fail with the file still as it was.
+FileSaveResult writeInPlace(const wxString& path, std::string_view bytes)
+{
+    wxFile file;
+    if(!file.Open(path, wxFile::write))
+    {
+        return { wxSysErrorCode(), false };
+    }
+    return { writeAll(file, bytes), true };
+}
+
+#ifdef _WIN32
+// ReplaceFileW() gives the new file the original's ACL, attributes, creation date and alternate streams. A new file, or
+// a file system that can't replace one, gets a plain rename.
+std::optional<unsigned long> replaceFile(const wxString& target, const wxString& replacement, bool exists)
+{
+    if(exists && ReplaceFileW(target.wc_str(), replacement.wc_str(), nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr,
+                              nullptr) != 0)
+    {
+        return std::nullopt;
+    }
+    if(MoveFileExW(replacement.wc_str(), target.wc_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0)
+    {
+        return std::nullopt;
+    }
+    return wxSysErrorCode();
+}
+#else
+std::optional<unsigned long> replaceFile(const wxString& target, const wxString& replacement,
+                                         [[maybe_unused]] bool exists)
+{
+    if(std::rename(replacement.fn_str(), target.fn_str()) != 0)
+    {
+        return wxSysErrorCode();
+    }
+    return std::nullopt;
+}
+
+#ifdef __APPLE__
+// macOS keeps a file's creation date apart from its other times, and only setattrlist() changes it.
+void copyCreationDate(const wxString& from, const wxString& to)
+{
+    attrlist request{};
+    request.bitmapcount = ATTR_BIT_MAP_COUNT;
+    request.commonattr = ATTR_CMN_CRTIME;
+
+    // getattrlist() fills a buffer laid out exactly so: the length it wrote, then the date.
+    struct CreationDate
+    {
+        std::uint32_t length;
+        timespec created;
+    } __attribute__((aligned(4), packed));
+    CreationDate date{};
+    if(getattrlist(from.fn_str(), &request, &date, sizeof(date), 0) != 0)
+    {
+        return;
+    }
+    timespec created = date.created;
+    setattrlist(to.fn_str(), &request, &created, sizeof(created), 0);
+}
+
+// The ACL copied from the original can deny deleting the temporary file as well as the original, as a file guarded
+// against deletion has. A save that then fails takes it off, so the temporary file can go.
+void removeACL(const wxString& path)
+{
+    acl_t empty = acl_init(0);
+    acl_set_file(path.fn_str(), ACL_TYPE_EXTENDED, empty);
+    acl_free(empty);
+}
+#else
+// Linux keeps POSIX ACLs as extended attributes, so copying those copies the ACL too. An attribute this user may not
+// set, such as a security.* one, is left behind.
+void copyExtendedAttributes(const wxString& from, const wxFile& to)
+{
+    const std::string path(from.fn_str());
+    const ssize_t listSize = listxattr(path.c_str(), nullptr, 0);
+    if(listSize <= 0)
+    {
+        return;
+    }
+    std::string names(static_cast<std::size_t>(listSize), '\0');
+    const ssize_t listed = listxattr(path.c_str(), names.data(), names.size());
+    if(listed <= 0)
+    {
+        return;
+    }
+    names.resize(static_cast<std::size_t>(listed));
+
+    // The names follow one another, each ending in a NUL.
+    std::size_t start = 0;
+    while(start < names.size())
+    {
+        const std::size_t end = names.find('\0', start);
+        if(end == std::string::npos)
+        {
+            return;
+        }
+        const char* name = &names[start];
+        const ssize_t valueSize = getxattr(path.c_str(), name, nullptr, 0);
+        if(valueSize >= 0)
+        {
+            std::string value(static_cast<std::size_t>(valueSize), '\0');
+            const ssize_t read = getxattr(path.c_str(), name, value.data(), value.size());
+            if(read >= 0)
+            {
+                fsetxattr(to.fd(), name, value.data(), static_cast<std::size_t>(read), 0);
+            }
+        }
+        start = end + 1;
+    }
+}
+#endif
+
+// Gives the temporary file the original's owner, mode, ACL, extended attributes (where macOS keeps Finder tags) and
+// creation date. Each is best effort: a file saved without one beats a save that fails. A new file gets the mode its
+// folder's umask allows, as one made by open() would, rather than the temporary file's 0600.
+void copyMetadata(const wxString& original, bool exists, [[maybe_unused]] const wxString& temporaryPath,
+                  const wxFile& temporary)
+{
+    if(!exists)
+    {
+        // Masking is how a umask applies.
+        const mode_t mask = umask(0);
+        umask(mask);
+        const unsigned int mode = 0666U & ~static_cast<unsigned int>(mask);
+        fchmod(temporary.fd(), static_cast<mode_t>(mode));
+        return;
+    }
+
+    // `struct` is needed because stat is also a function.
+    struct stat info{};
+    if(stat(original.fn_str(), &info) != 0)
+    {
+        return;
+    }
+
+    // Only root can give a file to another user, so anyone else's save keeps the file as theirs. The owner goes first,
+    // because changing it clears the set-user-ID bit the mode may hold. The mask keeps the permission bits, since
+    // st_mode also holds the file's type.
+    [[maybe_unused]] const int owned = fchown(temporary.fd(), info.st_uid, info.st_gid);
+    fchmod(temporary.fd(), info.st_mode & static_cast<mode_t>(07777));
+#ifdef __APPLE__
+    copyfile(original.fn_str(), temporaryPath.fn_str(), nullptr, COPYFILE_ACL | COPYFILE_XATTR);
+    copyCreationDate(original, temporaryPath);
+#else
+    copyExtendedAttributes(original, temporary);
+#endif
+}
+#endif
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Locks
+//----------------------------------------------------------------------------------------------------------------------
+
+namespace
+{
 // Each lock covers the file's first byte, which LockFileEx() allows past the end of the empty file. The system releases
 // flock() and LockFileEx() locks when their process ends, so a crash leaves nothing behind.
 #ifdef _WIN32
-// The C runtime keeps the Windows handle behind each file descriptor as an integer.
-HANDLE getHandle(const wxFile& file)
-{
-    return reinterpret_cast<HANDLE>(_get_osfhandle(file.fd()));
-}
-
 bool takeExclusiveLock(const wxFile& file)
 {
     OVERLAPPED start{};
@@ -183,7 +452,7 @@ void releaseLock(const wxFile& file)
 
 //----------------------------------------------------------------------------------------------------------------------
 
-FileLoadResult FileResourceAccess::load(const wxString& path)
+FileLoadResult FileResourceAccess::load(const wxString& path, std::uint64_t maxBytes)
 {
     // wxWidgets reports file errors to its log, which a GUI app shows in a dialog of its own.
     const wxLogNull noLog;
@@ -194,38 +463,24 @@ FileLoadResult FileResourceAccess::load(const wxString& path)
         return { {}, wxSysErrorCode() };
     }
 
+    // A 32-bit build can't make a string as long as some files are.
+    const std::uint64_t limit = std::min<std::uint64_t>(maxBytes, std::string().max_size());
+
+    // wxFile finds the length by seeking to the end, which a file in /proc can't do.
     const wxFileOffset length = file.Length();
-    if(length == wxInvalidOffset)
+    if(length == wxInvalidOffset || length == 0)
     {
-        return { {}, wxSysErrorCode() };
+        return readToEnd(file, limit);
     }
-
-    // A read can return fewer bytes than asked for, so each one continues where the last stopped. A file that shrinks
-    // while being read ends early instead.
-    std::string bytes(static_cast<std::size_t>(length), '\0');
-    std::size_t total = 0;
-    while(total < bytes.size())
+    if(static_cast<std::uint64_t>(length) > limit)
     {
-        const std::size_t request = std::min(bytes.size() - total, MAX_TRANSFER_SIZE);
-        const ssize_t count = file.Read(&bytes[total], request);
-        if(count == wxInvalidOffset)
-        {
-            return { {}, wxSysErrorCode() };
-        }
-        if(count == 0)
-        {
-            break;
-        }
-        total += static_cast<std::size_t>(count);
+        return { {}, std::nullopt, true };
     }
-    bytes.resize(total);
-
-    return { std::move(bytes), std::nullopt };
+    return readKnownSize(file, static_cast<std::size_t>(length));
 }
 
 FileSaveResult FileResourceAccess::save(const wxString& path, std::string_view bytes)
 {
-    // Declared first so it outlives the wxTempFile, whose destructor can log too.
     const wxLogNull noLog;
 
     const std::optional<unsigned long> writeError = checkWritable(path);
@@ -234,32 +489,51 @@ FileSaveResult FileResourceAccess::save(const wxString& path, std::string_view b
         return { writeError };
     }
 
-    wxTempFile file;
-    if(!file.Open(resolveSymlinks(path)))
+    const wxString target = resolveSymlinks(path);
+    const std::optional<FileDetails> details = readFileDetails(target);
+    if(details && details->links > 1)
     {
-        return { wxSysErrorCode() };
+        return writeInPlace(target, bytes);
     }
 
-    std::size_t total = 0;
-    while(total < bytes.size())
-    {
-        const std::size_t count = std::min(bytes.size() - total, MAX_TRANSFER_SIZE);
-        if(!file.Write(&bytes[total], count))
-        {
-            return { wxSysErrorCode() };
-        }
-        total += count;
-    }
-
-    if(!file.Commit())
+    // The temporary file's name is the target's with random characters added, in the target's folder, so the rename
+    // stays on one volume.
+    wxFile temporary;
+    const wxString temporaryPath = wxFileName::CreateTempFileName(target, &temporary);
+    if(temporaryPath.empty())
     {
         const unsigned long error = wxSysErrorCode();
-
-        // Commit() closes the temporary file, so its destructor no longer deletes it when the flush or rename fails.
-        file.Discard();
+        if(details && isPermissionError(error))
+        {
+            return writeInPlace(target, bytes);
+        }
         return { error };
     }
 
+    std::optional<unsigned long> error = writeAll(temporary, bytes);
+#ifndef _WIN32
+    if(!error)
+    {
+        copyMetadata(target, details.has_value(), temporaryPath, temporary);
+    }
+#endif
+    temporary.Close();
+    if(!error)
+    {
+        error = replaceFile(target, temporaryPath, details.has_value());
+    }
+    if(error)
+    {
+        // A replace that failed after the original was gone leaves the text only in the temporary file, which stays.
+        if(!details || FileResourceAccess::exists(target))
+        {
+#ifdef __APPLE__
+            removeACL(temporaryPath);
+#endif
+            wxRemoveFile(temporaryPath);
+        }
+        return { error };
+    }
     return {};
 }
 
@@ -353,17 +627,23 @@ std::unique_ptr<wxFile> FileResourceAccess::shareFile(const wxString& path)
 }
 
 // Neither system turns a shared lock into an exclusive one without letting go of it first, so this file's lock is
-// briefly released, and then taken again as shared whatever the answer.
-bool FileResourceAccess::hasOtherLocks(const wxFile& file)
+// briefly released, and then taken again as shared whatever the answer. Two copies doing that at once could each find
+// the other's lock gone, which the check file's lock prevents.
+bool FileResourceAccess::hasOtherLocks(const wxFile& file, const wxString& checkPath)
 {
+    const std::unique_ptr<wxFile> check = lockFile(checkPath);
+    if(check == nullptr)
+    {
+        return true;
+    }
+
     releaseLock(file);
     const bool isAlone = takeExclusiveLock(file);
     if(isAlone)
     {
         releaseLock(file);
     }
-    takeSharedLock(file);
-    return !isAlone;
+    return !takeSharedLock(file) || !isAlone;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

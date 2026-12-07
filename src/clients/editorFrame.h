@@ -12,6 +12,7 @@
 #include <wx/cmndata.h>
 #include <wx/frame.h>
 #include <wx/infobar.h>
+#include <wx/weakref.h>
 
 // Clients
 #include "clients/editorPanel.h"
@@ -34,6 +35,10 @@ wxDECLARE_EVENT(EVT_SETTINGS_CHANGED, wxCommandEvent);
 // EVT_SAVE_SESSION at once.
 wxDECLARE_EVENT(EVT_SAVE_SESSION, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SAVE_SESSION_SOON, wxCommandEvent);
+
+// Sent up to the app as the last window closes, which quits padish: the app saves the session for a quit as Exit does,
+// and sets the event's int to 1 when it did, so the window closes without asking about unsaved changes.
+wxDECLARE_EVENT(EVT_SAVE_SESSION_FOR_QUIT, wxCommandEvent);
 
 // Sent up to the app by Check for Updates and by the update notice's Restart button.
 wxDECLARE_EVENT(EVT_CHECK_FOR_UPDATES, wxCommandEvent);
@@ -88,11 +93,20 @@ public:
     // The theme the settings choose for the mode padish is in now.
     static ThemeModel loadTheme(const SettingsModel& settings);
 
+    // Whether this window, or a window of its own such as its find dialog, is the active window.
+    bool isInFront() const;
+
+    // Every window, the most recently active first. Windows never active yet come last.
+    static std::vector<EditorFrame*> listFramesByActivation();
+
 private:
     wxAuiNotebook* _notebook = nullptr;
     wxMenu* _recentFilesMenu = nullptr;
     FindDialog* _findDialog = nullptr;
-    EditorPanel* _draggedPanel = nullptr;
+
+    // Weak, since closing the tab during the drag deletes it. A drag wxAuiNotebook cancels or refuses sends no event,
+    // so this can outlast its drag until the next one starts.
+    wxWeakRef<EditorPanel> _draggedPanel;
     TabGhostFrame* _tabGhost = nullptr;
 
     // Only in copies that can update.
@@ -124,6 +138,7 @@ private:
 
     void _onTabDragStarted(int page);
     void _onTabDragDone();
+    static EditorFrame* _findFrameAt(const wxPoint& point, EditorFrame* preferred);
     void _closeTabGhost();
     void _moveToNewWindow(EditorPanel* panel);
     void _addMovedPanel(EditorPanel* panel);
@@ -140,6 +155,7 @@ private:
     void _updateStatusBar(const SettingsModel& settings);
     void _updateTabBarHeight();
     wxWindow* _findWindowInFront() const;
+    bool _closeWindowInFront();
 
     void _updateTitle();
     void _updateTabLabel(EditorPanel* panel);

@@ -49,6 +49,7 @@ private:
         int start = 0;
         int end = 0;
 
+        // Compared so restyling that leaves every squiggle where it was doesn't draw them all again.
         bool operator==(const TextRange& other) const
         {
             return start == other.start && end == other.end;
@@ -60,6 +61,7 @@ private:
         int indicator = 0;
         TextRange range;
 
+        // Compared so restyling that leaves every squiggle where it was doesn't draw them all again.
         bool operator==(const SquiggleRun& other) const
         {
             return indicator == other.indicator && range == other.range;

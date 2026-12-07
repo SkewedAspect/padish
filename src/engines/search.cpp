@@ -59,7 +59,7 @@ std::size_t findNextCharacter(std::string_view text, std::size_t offset)
     }
     offset += 1;
 
-    // UTF-8 continuation bytes look like 10xxxxxx.
+    // A match must start on a whole character. UTF-8 continuation bytes look like 10xxxxxx.
     while(offset < text.size() && (static_cast<unsigned char>(text[offset]) & 0xC0U) == 0x80U)
     {
         offset += 1;
@@ -343,8 +343,8 @@ SearchResult findLastMatch(Pattern& pattern, std::string_view text, std::size_t 
         const std::size_t previousStart = windowStart;
         while(windowStart == previousStart)
         {
-            windowSize *= 2;
             windowStart = findLineStart(text, limit > windowSize ? limit - windowSize : 0);
+            windowSize *= 2;
         }
     }
 }

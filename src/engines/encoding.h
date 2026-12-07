@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 // Models
 #include "models/document.h"
@@ -49,6 +50,9 @@ DecodedText toUTF8(std::string bytes);
 // fail on text that isn't valid UTF-8, and Windows-1252 also fails on a character it has no byte for. Taken by value
 // for the same reason as toUTF8().
 EncodeResult fromUTF8(std::string text, Encoding encoding);
+
+// The character fromUTF8() would fail on, found without building the encoded text, which can be twice the size.
+std::optional<UnencodableCharacter> findUnencodable(std::string_view text, Encoding encoding);
 
 // Converts the bytes to UTF-8 as the encoding, whatever toUTF8() would detect. A BOM of the encoding at the start is
 // dropped. Either UTF-8 reads the bytes the same way, and the result is UTF-8 with BOM exactly when they start with

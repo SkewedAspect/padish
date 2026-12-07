@@ -26,6 +26,7 @@ struct FontModel
     int size = 12;
 };
 
+// EditorOverridesModel's comparison below needs ==. Comparing two optional fonts with != needs FontModel's own !=.
 inline bool operator==(const FontModel& first, const FontModel& second)
 {
     return first.face == second.face && first.size == second.size;
@@ -43,16 +44,17 @@ struct EditorOverridesModel
     std::optional<bool> useWordWrap;
     std::optional<bool> showLineNumbers;
     std::optional<int> tabWidth;
-    std::optional<bool> indentUsingSpaces;
+    std::optional<bool> useSpacesForIndent;
 
     // A modeline never sets it.
     std::optional<FontModel> font;
 };
 
+// Compared with empty overrides to tell whether a tab sets anything of its own, which Use Default Settings undoes.
 inline bool operator==(const EditorOverridesModel& first, const EditorOverridesModel& second)
 {
     return first.useWordWrap == second.useWordWrap && first.showLineNumbers == second.showLineNumbers &&
-           first.tabWidth == second.tabWidth && first.indentUsingSpaces == second.indentUsingSpaces &&
+           first.tabWidth == second.tabWidth && first.useSpacesForIndent == second.useSpacesForIndent &&
            first.font == second.font;
 }
 
@@ -67,7 +69,7 @@ struct EditorSettingsModel
     bool useWordWrap = false;
     bool showLineNumbers = false;
     int tabWidth = 4;
-    bool indentUsingSpaces = false;
+    bool useSpacesForIndent = false;
 
     // Columns an indent takes: the tab width, unless a modeline sets it.
     int indentWidth = 4;
