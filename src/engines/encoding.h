@@ -13,12 +13,6 @@
 
 //----------------------------------------------------------------------------------------------------------------------
 
-struct DecodedText
-{
-    Encoding encoding = Encoding::UTF8;
-    std::string text;
-};
-
 struct EncodeResult
 {
     std::string bytes;
@@ -33,7 +27,7 @@ struct DecodeResult
     Encoding encoding = Encoding::UTF8;
     std::string text;
 
-    // Set when some bytes couldn't be read in the encoding.
+    // Set when some bytes couldn't be read in an encoding that was chosen. A detected one reads every byte.
     std::optional<UnreadableBytes> unreadable;
 };
 
@@ -41,10 +35,16 @@ struct DecodeResult
 
 namespace EncodingEngine
 {
-// Detects the encoding and converts the bytes to UTF-8. Bytes that are neither valid UTF-8 nor valid UTF-16 after a BOM
-// are read as Windows-1252, which has a character for every byte, so this never fails and fromUTF8() gives back the
-// same bytes. The bytes are taken by value so a UTF-8 file, the common case, becomes the text without a copy.
-DecodedText toUTF8(std::string bytes);
+// Converts the bytes to UTF-8, taken by value so a UTF-8 file, the common case, becomes the text without a copy.
+//
+// Without an encoding, it's detected. Bytes that are neither valid UTF-8 nor valid UTF-16 after a BOM are read as
+// Windows-1252, which has a character for every byte, so this never fails and fromUTF8() gives back the same bytes.
+//
+// With one, the bytes are read as it, whatever detection would say. A BOM of the encoding at the start is dropped.
+// Either UTF-8 reads the bytes the same way, and the result is UTF-8 with BOM exactly when they start with one, so
+// saving writes what the file has. Bytes the encoding can't read become U+FFFD: each of Unicode's maximal subparts of
+// ill-formed UTF-8, a UTF-16 surrogate without its pair, and UTF-16's odd last byte. Windows-1252 reads every byte.
+DecodeResult toUTF8(std::string bytes, std::optional<Encoding> encoding = std::nullopt);
 
 // Converts UTF-8 text to the encoding. The UTF-8 encodings pass the bytes through unchanged. UTF-16 and Windows-1252
 // fail on text that isn't valid UTF-8, and Windows-1252 also fails on a character it has no byte for. Taken by value
@@ -53,13 +53,6 @@ EncodeResult fromUTF8(std::string text, Encoding encoding);
 
 // The character fromUTF8() would fail on, found without building the encoded text, which can be twice the size.
 std::optional<UnencodableCharacter> findUnencodable(std::string_view text, Encoding encoding);
-
-// Converts the bytes to UTF-8 as the encoding, whatever toUTF8() would detect. A BOM of the encoding at the start is
-// dropped. Either UTF-8 reads the bytes the same way, and the result is UTF-8 with BOM exactly when they start with
-// one, so saving writes what the file has. Bytes the encoding can't read become U+FFFD: each of Unicode's maximal
-// subparts of ill-formed UTF-8, a UTF-16 surrogate without its pair, and UTF-16's odd last byte. Windows-1252 reads
-// every byte.
-DecodeResult decode(std::string bytes, Encoding encoding);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

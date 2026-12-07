@@ -13,6 +13,9 @@
 // Engines
 #include "engines/search.h"
 
+// Utils
+#include "utils/text.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace
@@ -59,8 +62,8 @@ std::size_t findNextCharacter(std::string_view text, std::size_t offset)
     }
     offset += 1;
 
-    // A match must start on a whole character. UTF-8 continuation bytes look like 10xxxxxx.
-    while(offset < text.size() && (static_cast<unsigned char>(text[offset]) & 0xC0U) == 0x80U)
+    // A match must start on a whole character.
+    while(offset < text.size() && TextUtil::isUTF8ContinuationByte(text[offset]))
     {
         offset += 1;
     }
@@ -401,8 +404,8 @@ SearchResult SearchEngine::findPrevious(std::string_view text, std::size_t from,
 // Replacing
 //----------------------------------------------------------------------------------------------------------------------
 
-ReplaceResult SearchEngine::findReplacement(std::string_view text, std::size_t start, std::size_t end,
-                                            const FindOptions& options)
+ReplacementResult SearchEngine::findReplacement(std::string_view text, std::size_t start, std::size_t end,
+                                                const FindOptions& options)
 {
     Pattern pattern(options);
     if(!pattern.isValid())
@@ -422,7 +425,7 @@ ReplaceResult SearchEngine::findReplacement(std::string_view text, std::size_t s
     {
         return { SearchStatus::TOO_COMPLEX, {}, {} };
     }
-    return { SearchStatus::FOUND, { { start, end, pattern.buildReplacement(text) } }, {} };
+    return { SearchStatus::FOUND, { start, end, pattern.buildReplacement(text) }, {} };
 }
 
 ReplaceResult SearchEngine::listReplacements(std::string_view text, const FindOptions& options)

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <array>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -13,7 +15,13 @@
 #include "models/language.h"
 #include "models/modeline.h"
 
+// Utils
+#include "utils/enum.h"
+
 //----------------------------------------------------------------------------------------------------------------------
+
+// The most UTF-8 bytes a document's text can hold, since wxStyledTextCtrl addresses text with int positions.
+inline constexpr std::size_t MAX_TEXT_SIZE = INT_MAX;
 
 // What the system reports about a file, to tell whether another program has changed it. A program that saves by
 // writing a new file and renaming it over the old one changes the index, even within the same moment and size.
@@ -28,6 +36,7 @@ struct FileStamp
     std::uint64_t index = 0;
 };
 
+// A new encoding goes in ENCODINGS too.
 enum class Encoding
 {
     UTF8,
@@ -37,6 +46,12 @@ enum class Encoding
     WINDOWS_1252,
 };
 
+inline constexpr std::array ENCODINGS = {
+    Encoding::UTF8, Encoding::UTF8_BOM, Encoding::UTF16LE_BOM, Encoding::UTF16BE_BOM, Encoding::WINDOWS_1252,
+};
+static_assert(EnumUtil::isInEnumOrder(ENCODINGS), "ENCODINGS lists every encoding in the enum's order.");
+
+// A new line ending goes in LINE_ENDINGS too.
 enum class LineEnding
 {
     LF,
@@ -45,6 +60,11 @@ enum class LineEnding
     MIXED,
     NONE,
 };
+
+inline constexpr std::array LINE_ENDINGS = {
+    LineEnding::LF, LineEnding::CRLF, LineEnding::CR, LineEnding::MIXED, LineEnding::NONE,
+};
+static_assert(EnumUtil::isInEnumOrder(LINE_ENDINGS), "LINE_ENDINGS lists every line ending in the enum's order.");
 
 struct DocumentModel
 {

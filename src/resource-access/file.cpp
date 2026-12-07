@@ -49,9 +49,19 @@ constexpr std::size_t CHUNK_SIZE = 65536;
 // Linux's limit on symlinks in one path; macOS stops at 32. checkWritable() has already failed on a longer chain.
 constexpr int MAX_SYMLINK_DEPTH = 40;
 
+// The error the system gives for a path that leads nowhere: the file isn't there, or a folder on the way to it isn't.
+bool isMissingError(unsigned long error)
+{
+#ifdef _WIN32
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+#else
+    return error == ENOENT;
+#endif
+}
+
 // Opening for reading and writing, without creating or truncating, asks the system whether this user may write the
 // file. Returns the system's error for a read-only file, a read-only volume or a symlink loop, and nothing when the
-// file is writable or doesn't exist yet. Comparing with ENOENT is POSIX; Windows reports a missing file differently.
+// file is writable or doesn't exist yet.
 std::optional<unsigned long> checkWritable(const wxString& path)
 {
     wxFile file;
@@ -61,7 +71,7 @@ std::optional<unsigned long> checkWritable(const wxString& path)
     }
 
     const unsigned long error = wxSysErrorCode();
-    if(error == ENOENT)
+    if(isMissingError(error))
     {
         return std::nullopt;
     }
@@ -175,7 +185,7 @@ FileLoadResult readKnownSize(wxFile& file, std::size_t size)
         const ssize_t count = file.Read(&bytes[total], request);
         if(count == wxInvalidOffset)
         {
-            return { {}, wxSysErrorCode() };
+            return FileLoad::Failed{ wxSysErrorCode() };
         }
         if(count == 0)
         {
@@ -184,30 +194,30 @@ FileLoadResult readKnownSize(wxFile& file, std::size_t size)
         total += static_cast<std::size_t>(count);
     }
     bytes.resize(total);
-    return { std::move(bytes), std::nullopt };
+    return FileLoad::Loaded{ std::move(bytes) };
 }
 
 // Files in /proc report a size of 0, or none at all, so they're read until a read returns nothing.
 FileLoadResult readToEnd(wxFile& file, std::uint64_t maxBytes)
 {
-    FileLoadResult result;
+    std::string bytes;
     while(true)
     {
-        const std::size_t start = result.bytes.size();
-        result.bytes.resize(start + CHUNK_SIZE);
-        const ssize_t count = file.Read(&result.bytes[start], CHUNK_SIZE);
+        const std::size_t start = bytes.size();
+        bytes.resize(start + CHUNK_SIZE);
+        const ssize_t count = file.Read(&bytes[start], CHUNK_SIZE);
         if(count == wxInvalidOffset)
         {
-            return { {}, wxSysErrorCode() };
+            return FileLoad::Failed{ wxSysErrorCode() };
         }
-        result.bytes.resize(start + static_cast<std::size_t>(count));
+        bytes.resize(start + static_cast<std::size_t>(count));
         if(count == 0)
         {
-            return result;
+            return FileLoad::Loaded{ std::move(bytes) };
         }
-        if(result.bytes.size() > maxBytes)
+        if(bytes.size() > maxBytes)
         {
-            return { {}, std::nullopt, true };
+            return FileLoad::TooLarge{};
         }
     }
 }
@@ -454,13 +464,15 @@ void releaseLock(const wxFile& file)
 
 FileLoadResult FileResourceAccess::load(const wxString& path, std::uint64_t maxBytes)
 {
-    // wxWidgets reports file errors to its log, which a GUI app shows in a dialog of its own.
-    const wxLogNull noLog;
-
     wxFile file;
     if(!file.Open(path, wxFile::read))
     {
-        return { {}, wxSysErrorCode() };
+        const unsigned long error = wxSysErrorCode();
+        if(isMissingError(error))
+        {
+            return FileLoad::Missing{ error };
+        }
+        return FileLoad::Failed{ error };
     }
 
     // A 32-bit build can't make a string as long as some files are.
@@ -474,15 +486,13 @@ FileLoadResult FileResourceAccess::load(const wxString& path, std::uint64_t maxB
     }
     if(static_cast<std::uint64_t>(length) > limit)
     {
-        return { {}, std::nullopt, true };
+        return FileLoad::TooLarge{};
     }
     return readKnownSize(file, static_cast<std::size_t>(length));
 }
 
 FileSaveResult FileResourceAccess::save(const wxString& path, std::string_view bytes)
 {
-    const wxLogNull noLog;
-
     const std::optional<unsigned long> writeError = checkWritable(path);
     if(writeError)
     {
@@ -572,14 +582,11 @@ std::optional<FileStamp> FileResourceAccess::getStamp(const wxString& path)
 
 bool FileResourceAccess::createFolder(const wxString& path)
 {
-    const wxLogNull noLog;
     return wxFileName::Mkdir(path, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
 }
 
 std::vector<wxString> FileResourceAccess::listFiles(const wxString& folder)
 {
-    const wxLogNull noLog;
-
     std::vector<wxString> names;
     if(!wxDir::Exists(folder))
     {
@@ -596,7 +603,6 @@ std::vector<wxString> FileResourceAccess::listFiles(const wxString& folder)
 
 bool FileResourceAccess::deleteFile(const wxString& path)
 {
-    const wxLogNull noLog;
     return wxRemoveFile(path);
 }
 
@@ -604,8 +610,6 @@ bool FileResourceAccess::deleteFile(const wxString& path)
 // crash as held whenever its process ID belongs to a running process. After a restart that can be any program.
 std::unique_ptr<wxFile> FileResourceAccess::lockFile(const wxString& path)
 {
-    const wxLogNull noLog;
-
     auto file = std::make_unique<wxFile>();
     if(!file->Open(path, wxFile::write_append) || !takeExclusiveLock(*file))
     {
@@ -616,8 +620,6 @@ std::unique_ptr<wxFile> FileResourceAccess::lockFile(const wxString& path)
 
 std::unique_ptr<wxFile> FileResourceAccess::shareFile(const wxString& path)
 {
-    const wxLogNull noLog;
-
     auto file = std::make_unique<wxFile>();
     if(!file->Open(path, wxFile::write_append) || !takeSharedLock(*file))
     {

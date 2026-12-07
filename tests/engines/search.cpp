@@ -196,10 +196,9 @@ TEST_CASE("findReplacement replaces only a selection that is the match there")
 {
     const FindOptions swap = buildRegexOptions("(\\w+)=(\\w+)", "\\2=\\1");
 
-    const ReplaceResult result = SearchEngine::findReplacement("key=value", 0, 9, swap);
+    const ReplacementResult result = SearchEngine::findReplacement("key=value", 0, 9, swap);
     REQUIRE(result.status == SearchStatus::FOUND);
-    REQUIRE(result.replacements.size() == 1);
-    CHECK(result.replacements[0].text == "value=key");
+    CHECK(result.replacement.text == "value=key");
 
     CHECK(SearchEngine::findReplacement("key=value", 0, 3, swap).status == SearchStatus::NOT_FOUND);
 }

@@ -2,7 +2,6 @@
 // Language Engine Tests
 //----------------------------------------------------------------------------------------------------------------------
 
-#include <cstddef>
 #include <doctest/doctest.h>
 #include <set>
 #include <string>
@@ -119,20 +118,10 @@ TEST_CASE("detect prefers the extension over a shebang, and otherwise gives plai
     });
 }
 
-TEST_CASE("listLanguages gives every language once, in the enum's order")
-{
-    const std::vector<Language> languages = LanguageEngine::listLanguages();
-    REQUIRE(languages.size() == static_cast<std::size_t>(Language::YAML) + 1);
-    for(std::size_t index = 0; index < languages.size(); ++index)
-    {
-        CHECK(languages[index] == static_cast<Language>(index));
-    }
-}
-
 TEST_CASE("every language's key reads back as the same language")
 {
     std::set<std::string_view> keys;
-    for(const Language language : LanguageEngine::listLanguages())
+    for(const Language language : LANGUAGES)
     {
         const std::string_view key = LanguageEngine::toKey(language);
         INFO(key);
@@ -171,7 +160,7 @@ TEST_CASE("fromModelineName reads vim's filetypes and Emacs's mode names")
 
 TEST_CASE("fromModelineName reads every language's key")
 {
-    for(const Language language : LanguageEngine::listLanguages())
+    for(const Language language : LANGUAGES)
     {
         INFO(LanguageEngine::toKey(language));
         CHECK(LanguageEngine::fromModelineName(LanguageEngine::toKey(language)) == language);

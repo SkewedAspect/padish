@@ -15,7 +15,6 @@
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
-#include <wx/config.h>
 #include <wx/frame.h>
 #include <wx/listbox.h>
 #include <wx/panel.h>
@@ -28,13 +27,13 @@
 #include <wx/utils.h>
 
 // Clients
-#include "clients/editorFrame.h"
+#include "clients/appSettings.h"
+#include "clients/documentLabels.h"
 #include "clients/editorView.h"
+#include "clients/fontDialog.h"
 #include "clients/settingsWindow.h"
-#include "clients/syntax.h"
 
 // Managers
-#include "managers/document.h"
 #include "managers/settings.h"
 #include "managers/theme.h"
 #include "managers/update.h"
@@ -46,10 +45,8 @@
 #include "models/theme.h"
 
 // Utils
-#include "utils/app.h"
 #include "utils/colour.h"
 #include "utils/dialog.h"
-#include "utils/font.h"
 #include "utils/icon.h"
 
 // Generated
@@ -84,6 +81,18 @@ wxBitmapBundle buildPageIcon(const char* iconSVG)
     return IconUtil::fromSVG(iconSVG, colour, PAGE_ICON_SIZE, PAGE_PICTURE_SHARE);
 }
 
+// The font is one setting for every tab in every window.
+void askForDefaultFont(wxWindow* parent)
+{
+    const SettingsModel saved = AppSettings::load();
+    const std::optional<FontModel> font = FontDialog::askForFont(parent, saved.editor.font);
+    if(!font)
+    {
+        return;
+    }
+    AppSettings::change(parent, [&font](SettingsModel& settings) { settings.editor.font = *font; });
+}
+
 // On macOS, Settings is a frame with a toolbar tool per page, labelled with the page's name. An icon keeps the colour
 // of the mode it was drawn in, so each page draws its tool's icon again when the system's colours change, whether
 // Settings is shown or hidden. Elsewhere pages are tabs without icons, and there's no toolbar.
@@ -108,6 +117,18 @@ void followAppearance(wxWindow* panel, const wxString& pageName, const char* ico
                         }
                     }
                 });
+}
+
+// Saves a checkbox's state in the settings as it's clicked.
+void bindCheckBox(wxWindow* page, wxCheckBox* checkBox, const std::function<void(SettingsModel&, bool)>& setChecked)
+{
+    checkBox->Bind(wxEVT_CHECKBOX,
+                   [page, setChecked](wxCommandEvent& event)
+                   {
+                       const bool checked = event.IsChecked();
+                       AppSettings::change(page, [&setChecked, checked](SettingsModel& settings)
+                                           { setChecked(settings, checked); });
+                   });
 }
 
 // Shows the saved settings now, then again after every change, whenever Settings comes to the front, and when light or
@@ -224,7 +245,7 @@ void showOptionalTabWidth(wxChoice* choice, const std::optional<int>& value, int
 // Such as "Hack 12 pt". An empty face is the default font, shown by its name.
 wxString describeFont(const FontModel& font)
 {
-    return wxString::Format("%s %d pt", FontUtil::buildEditorFont(font.face, font.size).GetFaceName(), font.size);
+    return wxString::Format("%s %d pt", EditorView::buildFont(font).GetFaceName(), font.size);
 }
 
 // A short sample in a language, shown the way a tab would show it, with the theme for the mode padish is in. A
@@ -320,8 +341,6 @@ private:
     std::optional<Language> _getSelectedLanguage() const;
     void _changeLanguageSettings(const std::function<void(EditorOverridesModel&)>& change);
 
-    std::vector<Language> _languages;
-
     wxListBox* _languageList;
     wxStaticText* _font;
     wxButton* _chooseFont;
@@ -412,7 +431,7 @@ void SettingsPreview::show(Language language, const SettingsModel& settings, con
         editor->SetReadOnly(true);
         applyLanguage(language);
     }
-    applyTheme(EditorFrame::loadTheme(settings));
+    applyTheme(AppSettings::loadTheme(settings));
     applyEditorSettings(editorSettings);
 }
 
@@ -472,14 +491,8 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent, bool canChooseAppea
         _useAutomaticUpdates = new wxCheckBox(this, wxID_ANY, "Check Automatically");
         form->Add(new wxStaticText(this, wxID_ANY, "Updates:"), wxSizerFlags().Right());
         form->Add(_useAutomaticUpdates);
-        _useAutomaticUpdates->Bind(wxEVT_CHECKBOX,
-                                   [this](wxCommandEvent& event)
-                                   {
-                                       const bool useAutomaticUpdates = event.IsChecked();
-                                       EditorFrame::changeSettings(
-                                           this, [useAutomaticUpdates](SettingsModel& settings)
-                                           { settings.useAutomaticUpdates = useAutomaticUpdates; });
-                                   });
+        bindCheckBox(this, _useAutomaticUpdates,
+                     [](SettingsModel& settings, bool checked) { settings.useAutomaticUpdates = checked; });
     }
 
     // On macOS every page is as wide as the widest, so the narrower ones centre their controls.
@@ -494,56 +507,35 @@ GeneralSettingsPanel::GeneralSettingsPanel(wxWindow* parent, bool canChooseAppea
         })
     {
         const AppAppearance choice = value;
-        button->Bind(wxEVT_RADIOBUTTON,
-                     [this, choice](wxCommandEvent&)
-                     {
-                         EditorFrame::changeSettings(this, [choice](SettingsModel& settings)
-                                                     { settings.appearance = choice; });
-                     });
+        button->Bind(
+            wxEVT_RADIOBUTTON, [this, choice](wxCommandEvent&)
+            { AppSettings::change(this, [choice](SettingsModel& settings) { settings.appearance = choice; }); });
     }
 
-    _allDocuments->Bind(wxEVT_RADIOBUTTON,
-                        [this](wxCommandEvent&)
-                        {
-                            EditorFrame::changeSettings(this, [](SettingsModel& settings)
-                                                        { settings.restoreSession = RestoreSession::ALL_DOCUMENTS; });
-                        });
-    _unsavedDocuments->Bind(wxEVT_RADIOBUTTON,
-                            [this](wxCommandEvent&)
-                            {
-                                EditorFrame::changeSettings(
-                                    this, [](SettingsModel& settings)
-                                    { settings.restoreSession = RestoreSession::UNSAVED_DOCUMENTS; });
-                            });
-    _noDocuments->Bind(wxEVT_RADIOBUTTON,
-                       [this](wxCommandEvent&)
-                       {
-                           EditorFrame::changeSettings(this, [](SettingsModel& settings)
-                                                       { settings.restoreSession = RestoreSession::NO_DOCUMENTS; });
-                       });
+    for(const auto& [button, value] : {
+            std::pair{ _allDocuments, RestoreSession::ALL_DOCUMENTS },
+            std::pair{ _unsavedDocuments, RestoreSession::UNSAVED_DOCUMENTS },
+            std::pair{ _noDocuments, RestoreSession::NO_DOCUMENTS },
+        })
+    {
+        const RestoreSession choice = value;
+        button->Bind(
+            wxEVT_RADIOBUTTON, [this, choice](wxCommandEvent&)
+            { AppSettings::change(this, [choice](SettingsModel& settings) { settings.restoreSession = choice; }); });
+    }
 
-    _showStatusBar->Bind(wxEVT_CHECKBOX,
-                         [this](wxCommandEvent& event)
-                         {
-                             const bool showStatusBar = event.IsChecked();
-                             EditorFrame::changeSettings(this, [showStatusBar](SettingsModel& settings)
-                                                         { settings.showStatusBar = showStatusBar; });
-                         });
-    _hideTabBarWithOneTab->Bind(wxEVT_CHECKBOX,
-                                [this](wxCommandEvent& event)
-                                {
-                                    const bool showTabBarWithOneTab = !event.IsChecked();
-                                    EditorFrame::changeSettings(
-                                        this, [showTabBarWithOneTab](SettingsModel& settings)
-                                        { settings.showTabBarWithOneTab = showTabBarWithOneTab; });
-                                });
+    bindCheckBox(this, _showStatusBar, [](SettingsModel& settings, bool checked) { settings.showStatusBar = checked; });
+
+    // The checkbox hides the tab bar, and the setting shows it.
+    bindCheckBox(this, _hideTabBarWithOneTab,
+                 [](SettingsModel& settings, bool checked) { settings.showTabBarWithOneTab = !checked; });
 
     followSettings(this, [this] { _showSettings(); });
 }
 
 void GeneralSettingsPanel::_showSettings()
 {
-    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+    const SettingsModel settings = AppSettings::load();
     switch(settings.appearance)
     {
         case AppAppearance::SYSTEM:
@@ -651,65 +643,47 @@ EditorSettingsPanel::EditorSettingsPanel(wxWindow* parent) : wxPanel(parent, wxI
     addPreview(layout, _previewLabel, _preview);
     SetSizerAndFit(layout);
 
-    chooseFont->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EditorFrame::chooseFont(this); });
+    chooseFont->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { askForDefaultFont(this); });
 
     _lightTheme->Bind(wxEVT_CHOICE,
                       [this](wxCommandEvent& event)
                       {
                           const wxString name = event.GetString();
-                          EditorFrame::changeSettings(this,
-                                                      [&name](SettingsModel& settings) { settings.lightTheme = name; });
+                          AppSettings::change(this, [&name](SettingsModel& settings) { settings.lightTheme = name; });
                       });
     _darkTheme->Bind(wxEVT_CHOICE,
                      [this](wxCommandEvent& event)
                      {
                          const wxString name = event.GetString();
-                         EditorFrame::changeSettings(this,
-                                                     [&name](SettingsModel& settings) { settings.darkTheme = name; });
+                         AppSettings::change(this, [&name](SettingsModel& settings) { settings.darkTheme = name; });
                      });
     _showAllThemes->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { _showSettings(); });
     openThemesFolder->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { _openThemesFolder(); });
 
-    _useWordWrap->Bind(wxEVT_CHECKBOX,
-                       [this](wxCommandEvent& event)
-                       {
-                           const bool useWordWrap = event.IsChecked();
-                           EditorFrame::changeSettings(this, [useWordWrap](SettingsModel& settings)
-                                                       { settings.useWordWrap = useWordWrap; });
-                       });
-    _showLineNumbers->Bind(wxEVT_CHECKBOX,
-                           [this](wxCommandEvent& event)
-                           {
-                               const bool showLineNumbers = event.IsChecked();
-                               EditorFrame::changeSettings(this, [showLineNumbers](SettingsModel& settings)
-                                                           { settings.showLineNumbers = showLineNumbers; });
-                           });
+    bindCheckBox(this, _useWordWrap,
+                 [](SettingsModel& settings, bool checked) { settings.editor.useWordWrap = checked; });
+    bindCheckBox(this, _showLineNumbers,
+                 [](SettingsModel& settings, bool checked) { settings.editor.showLineNumbers = checked; });
     _tabWidth->Bind(wxEVT_CHOICE,
                     [this](wxCommandEvent& event)
                     {
                         const int width = TAB_WIDTHS.at(static_cast<std::size_t>(event.GetSelection()));
-                        EditorFrame::changeSettings(this,
-                                                    [width](SettingsModel& settings) { settings.tabWidth = width; });
+                        AppSettings::change(this,
+                                            [width](SettingsModel& settings) { settings.editor.tabWidth = width; });
                     });
-    _useSpacesForIndent->Bind(wxEVT_CHECKBOX,
-                              [this](wxCommandEvent& event)
-                              {
-                                  const bool useSpacesForIndent = event.IsChecked();
-                                  EditorFrame::changeSettings(this, [useSpacesForIndent](SettingsModel& settings)
-                                                              { settings.useSpacesForIndent = useSpacesForIndent; });
-                              });
+    bindCheckBox(this, _useSpacesForIndent,
+                 [](SettingsModel& settings, bool checked) { settings.editor.useSpacesForIndent = checked; });
 
     followSettings(this, [this] { _showSettings(); });
 }
 
 void EditorSettingsPanel::_showSettings()
 {
-    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+    const SettingsModel settings = AppSettings::load();
 
-    _font->SetLabelText(describeFont(FontModel{ settings.fontFace, settings.fontSize }));
+    _font->SetLabelText(describeFont(settings.editor.font));
 
-    const std::vector<ThemeModel> themes =
-        ThemeManager::loadAll(ThemeManager::getThemesFolder(AppUtil::getDataFolder()));
+    const std::vector<ThemeModel> themes = ThemeManager::loadAll(AppSettings::getThemesFolder());
 
     // A saved theme that's gone shows as the default, which the windows use in its place.
     const bool showAllThemes = _showAllThemes->GetValue();
@@ -730,10 +704,10 @@ void EditorSettingsPanel::_showSettings()
     showTheme(_lightTheme, Appearance::LIGHT, settings.lightTheme, defaults.lightTheme);
     showTheme(_darkTheme, Appearance::DARK, settings.darkTheme, defaults.darkTheme);
 
-    _useWordWrap->SetValue(settings.useWordWrap);
-    _showLineNumbers->SetValue(settings.showLineNumbers);
-    _tabWidth->SetSelection(findTabWidth(settings.tabWidth));
-    _useSpacesForIndent->SetValue(settings.useSpacesForIndent);
+    _useWordWrap->SetValue(settings.editor.useWordWrap);
+    _showLineNumbers->SetValue(settings.editor.showLineNumbers);
+    _tabWidth->SetSelection(findTabWidth(settings.editor.tabWidth));
+    _useSpacesForIndent->SetValue(settings.editor.useSpacesForIndent);
 
     _previewLabel->SetLabel(describePreview());
     _preview->show(Language::CPP, settings, SettingsManager::resolveDefaultEditorSettings(settings));
@@ -741,7 +715,7 @@ void EditorSettingsPanel::_showSettings()
 
 void EditorSettingsPanel::_openThemesFolder()
 {
-    const wxString themesFolder = ThemeManager::getThemesFolder(AppUtil::getDataFolder());
+    const wxString themesFolder = AppSettings::getThemesFolder();
     if(!ThemeManager::createThemesFolder(themesFolder))
     {
         DialogUtil::showError(this, L"Couldn’t create the themes folder.", themesFolder);
@@ -759,11 +733,10 @@ void EditorSettingsPanel::_openThemesFolder()
 
 LanguageSettingsPanel::LanguageSettingsPanel(wxWindow* parent) : wxPanel(parent, wxID_ANY)
 {
-    _languages = DocumentManager::listLanguages();
     wxArrayString languageNames;
-    for(const Language language : _languages)
+    for(const Language language : LANGUAGES)
     {
-        languageNames.Add(SyntaxStyler::getDisplayName(language));
+        languageNames.Add(DocumentLabels::formatLanguage(language));
     }
     _languageList =
         new wxListBox(this, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(160, 240)), languageNames, wxLB_SINGLE);
@@ -823,9 +796,9 @@ LanguageSettingsPanel::LanguageSettingsPanel(wxWindow* parent) : wxPanel(parent,
             {
                 return;
             }
-            const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+            const SettingsModel settings = AppSettings::load();
             const std::optional<FontModel> font =
-                EditorFrame::askForFont(this, SettingsManager::resolveEditorSettings(settings, *language, {}, {}).font);
+                FontDialog::askForFont(this, SettingsManager::resolveEditorSettings(settings, *language, {}, {}).font);
             if(font)
             {
                 _changeLanguageSettings([&font](EditorOverridesModel& overrides) { overrides.font = font; });
@@ -874,7 +847,7 @@ void LanguageSettingsPanel::_showSettings()
         choice->Enable(language.has_value());
     }
 
-    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+    const SettingsModel settings = AppSettings::load();
     EditorOverridesModel overrides;
     if(language)
     {
@@ -884,14 +857,13 @@ void LanguageSettingsPanel::_showSettings()
             overrides = found->second;
         }
     }
-    showOptionalBool(_useWordWrap, overrides.useWordWrap, settings.useWordWrap);
-    showOptionalBool(_showLineNumbers, overrides.showLineNumbers, settings.showLineNumbers);
-    showOptionalTabWidth(_tabWidth, overrides.tabWidth, settings.tabWidth);
-    showOptionalBool(_useSpacesForIndent, overrides.useSpacesForIndent, settings.useSpacesForIndent);
+    showOptionalBool(_useWordWrap, overrides.useWordWrap, settings.editor.useWordWrap);
+    showOptionalBool(_showLineNumbers, overrides.showLineNumbers, settings.editor.showLineNumbers);
+    showOptionalTabWidth(_tabWidth, overrides.tabWidth, settings.editor.tabWidth);
+    showOptionalBool(_useSpacesForIndent, overrides.useSpacesForIndent, settings.editor.useSpacesForIndent);
     _font->SetLabelText(overrides.font
                             ? describeFont(*overrides.font)
-                            : wxString::Format("%s (%s)", SAME_AS_EDITOR,
-                                               describeFont(FontModel{ settings.fontFace, settings.fontSize })));
+                            : wxString::Format("%s (%s)", SAME_AS_EDITOR, describeFont(settings.editor.font)));
     _chooseFont->Enable(language.has_value());
     _useEditorFont->Enable(overrides.font.has_value());
 
@@ -909,7 +881,7 @@ std::optional<Language> LanguageSettingsPanel::_getSelectedLanguage() const
     {
         return std::nullopt;
     }
-    return _languages.at(static_cast<std::size_t>(index));
+    return LANGUAGES.at(static_cast<std::size_t>(index));
 }
 
 void LanguageSettingsPanel::_changeLanguageSettings(const std::function<void(EditorOverridesModel&)>& change)
@@ -920,8 +892,8 @@ void LanguageSettingsPanel::_changeLanguageSettings(const std::function<void(Edi
         _showSettings();
         return;
     }
-    EditorFrame::changeSettings(this, [&change, language](SettingsModel& settings)
-                                { change(settings.languageOverrides[*language]); });
+    AppSettings::change(this, [&change, language](SettingsModel& settings)
+                        { change(settings.languageOverrides[*language]); });
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -971,12 +943,12 @@ void SettingsWindow::open(wxWindow& opener)
     // it's made, and Show() returns once it closes. Cancel puts back the settings it opened with.
     if(!wxPreferencesEditor::ShouldApplyChangesImmediately())
     {
-        const SettingsModel opened = SettingsManager::load(*wxConfig::Get());
+        const SettingsModel opened = AppSettings::load();
         _isAccepted = false;
         _editor->Show(_opener);
         if(!_isAccepted)
         {
-            EditorFrame::changeSettings(_opener, [&opened](SettingsModel& settings) { settings = opened; });
+            AppSettings::change(_opener, [&opened](SettingsModel& settings) { settings = opened; });
         }
         return;
     }

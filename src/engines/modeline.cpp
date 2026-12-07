@@ -14,11 +14,18 @@
 // Engines
 #include "engines/modeline.h"
 
+// Utils
+#include "utils/text.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace
 {
+// vim reads modelines from the first and the last this many lines.
 constexpr std::size_t CHECKED_LINES = 5;
+
+// What Emacs skips before the line it reads -*- from: blank lines, and the spaces that start the line.
+constexpr std::string_view BLANK_CHARACTERS = " \t\r\n";
 
 // The blank lines an excerpt reads past while it looks for the Emacs line.
 constexpr std::size_t MAX_BLANK_LINES = 1000;
@@ -44,6 +51,12 @@ bool startsWith(std::string_view text, std::string_view prefix)
     return text.substr(0, prefix.size()) == prefix;
 }
 
+// Emacs reads -*- from the line after a script's #! line, or after a troff file's '\" comment line, too.
+bool canPrecedeEmacsLine(std::string_view line)
+{
+    return startsWith(line, "#!") || startsWith(line, "'\\\"");
+}
+
 std::string_view trim(std::string_view text)
 {
     while(!text.empty() && (text.front() == ' ' || text.front() == '\t'))
@@ -55,19 +68,6 @@ std::string_view trim(std::string_view text)
         text.remove_suffix(1);
     }
     return text;
-}
-
-std::string toLowerASCII(std::string_view text)
-{
-    std::string lower(text);
-    for(char& character : lower)
-    {
-        if(character >= 'A' && character <= 'Z')
-        {
-            character = static_cast<char>(character - 'A' + 'a');
-        }
-    }
-    return lower;
 }
 
 // Digits only, between MIN_WIDTH and MAX_WIDTH.
@@ -182,8 +182,8 @@ std::vector<std::string_view> listCheckedLines(std::string_view text)
 // vim
 //----------------------------------------------------------------------------------------------------------------------
 
-// The version a "vim" marker gives, and whether Vim 9.1 would read the modeline, as chk_modeline() decides. Returns
-// the length of the marker up to its colon, or nothing when the text isn't one.
+// The length of a "vim" marker up to its colon. A marker can name a version, as vim700: and vim<800: do, and nothing
+// comes back when Vim 9.1 would skip the modeline after it, as chk_modeline() decides, or when the text isn't one.
 std::optional<std::size_t> matchVimMarker(std::string_view text)
 {
     if(text.size() < 4 || (text[0] != 'v' && text[0] != 'V') || text.substr(1, 2) != "im")
@@ -411,15 +411,10 @@ void applyVimOptions(std::string_view options, ModelineModel& modeline)
 // The text between the -*- markers, trimmed, as set-auto-mode-1 finds it.
 std::optional<std::string_view> findEmacsVariables(std::string_view text)
 {
-    std::size_t start = 0;
-    while(start < text.size() &&
-          (text[start] == ' ' || text[start] == '\t' || text[start] == '\n' || text[start] == '\r'))
-    {
-        ++start;
-    }
+    const std::size_t start = std::min(text.find_first_not_of(BLANK_CHARACTERS), text.size());
     const std::string_view firstLine = text.substr(start, findLineEnd(text, start) - start);
     std::vector<std::string_view> lines = { firstLine };
-    if((startsWith(firstLine, "#!") || startsWith(firstLine, "'\\\"")) && start + firstLine.size() < text.size())
+    if(canPrecedeEmacsLine(firstLine) && start + firstLine.size() < text.size())
     {
         const std::size_t secondStart = skipLineBreak(text, start + firstLine.size());
         lines.push_back(text.substr(secondStart, findLineEnd(text, secondStart) - secondStart));
@@ -450,7 +445,7 @@ void applyEmacsVariables(std::string_view variables, ModelineModel& modeline)
     {
         if(!variables.empty())
         {
-            modeline.languageName = toLowerASCII(variables);
+            modeline.languageName = TextUtil::toLowerASCII(variables);
         }
         return;
     }
@@ -468,9 +463,9 @@ void applyEmacsVariables(std::string_view variables, ModelineModel& modeline)
         }
         const std::string_view name = trim(pair.substr(0, colon));
         const std::string_view value = trim(pair.substr(colon + 1));
-        if(toLowerASCII(name) == "mode" && !value.empty())
+        if(TextUtil::toLowerASCII(name) == "mode" && !value.empty())
         {
-            modeline.languageName = toLowerASCII(value);
+            modeline.languageName = TextUtil::toLowerASCII(value);
         }
         else if(name == "tab-width")
         {
@@ -520,7 +515,7 @@ std::string ModelineEngine::buildExcerpt(std::size_t lineCount, const LineReader
     };
     const auto isBlank = [](std::string_view text)
     {
-        return text.find_first_not_of(" \t\r\n") == std::string_view::npos;
+        return text.find_first_not_of(BLANK_CHARACTERS) == std::string_view::npos;
     };
 
     std::set<std::size_t> lines;
@@ -544,10 +539,9 @@ std::string ModelineEngine::buildExcerpt(std::size_t lineCount, const LineReader
     if(emacsLine < lineCount && !isEmacsLineUnread)
     {
         lines.insert(emacsLine);
-        const std::string& text = read(emacsLine);
-        const std::string_view start =
-            std::string_view(text).substr(std::min(text.find_first_not_of(" \t"), text.size()));
-        if((startsWith(start, "#!") || startsWith(start, "'\\\"")) && emacsLine + 1 < lineCount)
+        const std::string_view text = read(emacsLine);
+        const std::string_view start = text.substr(std::min(text.find_first_not_of(BLANK_CHARACTERS), text.size()));
+        if(canPrecedeEmacsLine(start) && emacsLine + 1 < lineCount)
         {
             lines.insert(emacsLine + 1);
         }

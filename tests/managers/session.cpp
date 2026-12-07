@@ -5,6 +5,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <doctest/doctest.h>
@@ -13,12 +14,13 @@
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
+#include <variant>
 #include <vector>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
-#include <wx/log.h>
 
 // Managers
+#include "managers/document.h"
 #include "managers/session.h"
 
 // Resource Access
@@ -26,6 +28,7 @@
 
 // Test Support
 #include "support/temporaryFolder.h"
+#include "support/variant.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -39,13 +42,6 @@ public:
         : config(wxEmptyString, wxEmptyString, folder + "/session.ini", wxEmptyString, wxCONFIG_USE_LOCAL_FILE)
     {
         config.SetExpandEnvVars(false);
-    }
-
-    // wxFileConfig's destructor writes the file again, and logs when it can't.
-    ~SessionConfig()
-    {
-        const wxLogNull noLog;
-        config.Flush();
     }
 
     wxFileConfig config;
@@ -67,7 +63,7 @@ SessionModel buildSession()
     saved.overrides.font = FontModel{ wxString::FromUTF8("\xC3\x89toile Mono"), 15 };
     saved.language = Language::PYTHON;
     saved.stamp = FileStamp{ 1764547200123456789, 12, 987654 };
-    saved.encoding = Encoding::UTF16BE_BOM;
+    saved.fileEncoding = Encoding::UTF16BE_BOM;
 
     SessionTabModel untitled;
     untitled.tabID = 5;
@@ -88,7 +84,7 @@ SessionModel buildSession()
     edited.unsaved = UnsavedDocumentModel{ Encoding::WINDOWS_1252, LineEnding::LF };
 
     // Read as UTF-8, and changed to Windows-1252 since.
-    edited.encoding = Encoding::UTF8;
+    edited.fileEncoding = Encoding::UTF8;
 
     // A file modified before 1970, and the largest numbers a size and index can hold.
     edited.stamp = FileStamp{ -1, UINT64_MAX, UINT64_MAX };
@@ -126,7 +122,7 @@ void checkSame(const SessionTabModel& actual, const SessionTabModel& expected)
         CHECK(actual.stamp->size == expected.stamp->size);
         CHECK(actual.stamp->index == expected.stamp->index);
     }
-    CHECK(actual.encoding == expected.encoding);
+    CHECK(actual.fileEncoding == expected.fileEncoding);
     REQUIRE(actual.unsaved.has_value() == expected.unsaved.has_value());
     if(actual.unsaved)
     {
@@ -149,7 +145,7 @@ void checkSame(const SessionWindowModel& actual, const SessionWindowModel& expec
 
 std::string readText(const wxString& textFolder, int tabID)
 {
-    return SessionManager::loadText(textFolder, tabID).text;
+    return requireAlternative<SessionTextLoad::Loaded>(SessionManager::loadText(textFolder, tabID)).text;
 }
 }
 
@@ -210,8 +206,8 @@ TEST_CASE("a tab whose file's encoding padish doesn't know loads without one, an
     REQUIRE_FALSE(loaded.windows.empty());
     REQUIRE(loaded.windows[0].tabs.size() == 2);
     CHECK(loaded.windows[0].tabs[0].path == "/folder/saved.txt");
-    CHECK_FALSE(loaded.windows[0].tabs[0].encoding.has_value());
-    CHECK_FALSE(loaded.windows[0].tabs[1].encoding.has_value());
+    CHECK_FALSE(loaded.windows[0].tabs[0].fileEncoding.has_value());
+    CHECK_FALSE(loaded.windows[0].tabs[1].fileEncoding.has_value());
 }
 
 TEST_CASE("the other choices bring back only the tabs with unsaved changes")
@@ -248,9 +244,81 @@ TEST_CASE("the other choices bring back only the tabs with unsaved changes")
 TEST_CASE("loadText reports a tab without a text file as missing")
 {
     const TemporaryFolder folder;
-    const SessionTextLoadResult loaded = SessionManager::loadText(folder.getRootPath(), 42);
-    CHECK(loaded.missing);
-    CHECK_FALSE(loaded.systemErrorCode.has_value());
+    CHECK(std::holds_alternative<SessionTextLoad::Missing>(SessionManager::loadText(folder.getRootPath(), 42)));
+}
+
+TEST_CASE("loadTabDocuments reads an unchanged file in the tab's encoding, and detects a changed one again")
+{
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("menu.txt");
+    createFile(path, "caf\xC3\xA9");
+
+    SessionTabModel tab;
+    tab.tabID = 1;
+    tab.path = path;
+    tab.stamp = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path, std::nullopt)).document.stamp;
+    tab.fileEncoding = Encoding::WINDOWS_1252;
+
+    SessionTabDocuments documents = SessionManager::loadTabDocuments(folder.getRootPath(), tab);
+    REQUIRE(documents.file);
+    auto file = requireAlternative<DocumentLoad::Loaded>(*documents.file);
+    CHECK(file.document.encoding == Encoding::WINDOWS_1252);
+    CHECK(file.text == "caf\xC3\x83\xC2\xA9");
+    CHECK_FALSE(documents.unsavedText);
+
+    REQUIRE(tab.stamp);
+    tab.stamp->size += 1;
+    documents = SessionManager::loadTabDocuments(folder.getRootPath(), tab);
+    REQUIRE(documents.file);
+    file = requireAlternative<DocumentLoad::Loaded>(*documents.file);
+    CHECK(file.document.encoding == Encoding::UTF8);
+    CHECK(file.text == "caf\xC3\xA9");
+}
+
+TEST_CASE("hasDocument is false for a tab with nothing left to show")
+{
+    const TemporaryFolder folder;
+    const wxString& textFolder = folder.getRootPath();
+    const auto hasDocument = [&textFolder](const SessionTabModel& tab)
+    {
+        return SessionManager::hasDocument(SessionManager::loadTabDocuments(textFolder, tab));
+    };
+
+    SessionTabModel untitled;
+    untitled.tabID = 1;
+    CHECK(hasDocument(untitled));
+    untitled.unsaved = UnsavedDocumentModel{};
+    CHECK_FALSE(hasDocument(untitled));
+    createFile(folder.getPath("1.txt"), "draft");
+    CHECK(hasDocument(untitled));
+
+    SessionTabModel moved;
+    moved.tabID = 2;
+    moved.path = folder.getPath("moved.txt");
+    CHECK_FALSE(hasDocument(moved));
+    moved.unsaved = UnsavedDocumentModel{};
+    CHECK_FALSE(hasDocument(moved));
+    createFile(folder.getPath("2.txt"), "draft");
+    CHECK(hasDocument(moved));
+    moved.unsaved.reset();
+    createFile(moved.path, "saved");
+    CHECK(hasDocument(moved));
+}
+
+TEST_CASE("findTextDue gives a changed text the time of its last write, unless it's large")
+{
+    const WrittenSessionText written{ 3, std::chrono::steady_clock::time_point(std::chrono::seconds(100)) };
+    CHECK_FALSE(SessionManager::findTextDue(written, 3, 10));
+    CHECK(SessionManager::findTextDue(written, 4, 10) == written.time);
+    CHECK(SessionManager::findTextDue(written, 4, 32UL * 1024 * 1024) == written.time);
+}
+
+TEST_CASE("findTextDue holds a large text back about a second per megabyte, and at most five minutes")
+{
+    const WrittenSessionText written{ 3, std::chrono::steady_clock::time_point(std::chrono::seconds(100)) };
+    CHECK_FALSE(SessionManager::findTextDue(written, 3, 50'000'000));
+    CHECK(SessionManager::findTextDue(written, 4, 50'000'000) == written.time + std::chrono::seconds(50));
+    CHECK(SessionManager::findTextDue(written, 4, 2'000'000'000) == written.time + std::chrono::minutes(5));
 }
 
 TEST_CASE("lock creates the session's folder and gives the session to one holder at a time")
@@ -315,7 +383,6 @@ TEST_CASE("save keeps the file of a text it's told hasn't changed, without needi
     CHECK(SessionManager::save(session.config, textFolder, buildSession(), onlyEdited, { 5 }));
     CHECK(readText(textFolder, 5) == "untitled text");
     CHECK(readText(textFolder, 8) == "edited text, changed");
-    CHECK(SessionManager::loadText(textFolder, 5).text == "untitled text");
 }
 
 TEST_CASE("a text said to be unchanged whose file is gone needs its text")
@@ -392,7 +459,7 @@ TEST_CASE("an unsaved tab with no text given is saved without one")
 
     const std::map<int, std::string_view> onlyFirst = { { 5, "untitled text" } };
     CHECK_FALSE(SessionManager::save(session.config, textFolder, buildSession(), onlyFirst, {}));
-    CHECK(SessionManager::loadText(textFolder, 8).missing);
+    CHECK(std::holds_alternative<SessionTextLoad::Missing>(SessionManager::loadText(textFolder, 8)));
     CHECK(SessionManager::load(session.config, RestoreSession::UNSAVED_DOCUMENTS).windows.size() == 2);
 }
 

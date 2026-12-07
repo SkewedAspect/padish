@@ -11,7 +11,7 @@
 
 TEST_CASE("resolve uses the defaults where no level sets a value")
 {
-    SettingsModel defaults;
+    EditorSettingsModel defaults;
     defaults.useWordWrap = true;
     defaults.showLineNumbers = false;
     defaults.tabWidth = 3;
@@ -22,12 +22,12 @@ TEST_CASE("resolve uses the defaults where no level sets a value")
     CHECK_FALSE(resolved.showLineNumbers);
     CHECK(resolved.tabWidth == 3);
     CHECK(resolved.useSpacesForIndent);
-    CHECK(resolved.indentWidth == 3);
+    CHECK(getIndentWidth(resolved) == 3);
 }
 
 TEST_CASE("resolve takes a language's overrides over the defaults")
 {
-    SettingsModel defaults;
+    EditorSettingsModel defaults;
     defaults.useWordWrap = true;
     defaults.tabWidth = 4;
 
@@ -45,7 +45,7 @@ TEST_CASE("resolve takes a language's overrides over the defaults")
 
 TEST_CASE("resolve takes a tab's overrides over the language's and the defaults")
 {
-    SettingsModel defaults;
+    EditorSettingsModel defaults;
     defaults.useWordWrap = true;
     defaults.showLineNumbers = false;
     defaults.tabWidth = 4;
@@ -68,7 +68,7 @@ TEST_CASE("resolve takes a tab's overrides over the language's and the defaults"
 
 TEST_CASE("resolve takes a modeline over the language's overrides, and a tab's over the modeline")
 {
-    SettingsModel defaults;
+    EditorSettingsModel defaults;
     defaults.tabWidth = 4;
 
     EditorOverridesModel language;
@@ -90,9 +90,8 @@ TEST_CASE("resolve takes a modeline over the language's overrides, and a tab's o
 
 TEST_CASE("resolve takes the tab's font, else the language's, else the default font")
 {
-    SettingsModel defaults;
-    defaults.fontFace = "Hack";
-    defaults.fontSize = 12;
+    EditorSettingsModel defaults;
+    defaults.font = FontModel{ "Hack", 12 };
 
     EditorOverridesModel language;
     language.font = FontModel{ "Georgia", 14 };
@@ -107,7 +106,7 @@ TEST_CASE("resolve takes the tab's font, else the language's, else the default f
 
 TEST_CASE("the indent width is the modeline's, or else the tab width the levels give")
 {
-    SettingsModel defaults;
+    EditorSettingsModel defaults;
     defaults.tabWidth = 4;
 
     ModelineModel modeline;
@@ -119,11 +118,11 @@ TEST_CASE("the indent width is the modeline's, or else the tab width the levels 
 
     EditorSettingsModel resolved = EditorSettingsEngine::resolve(defaults, {}, modeline, tab);
     CHECK(resolved.tabWidth == 3);
-    CHECK(resolved.indentWidth == 2);
+    CHECK(getIndentWidth(resolved) == 2);
 
     modeline.indentWidth.reset();
     resolved = EditorSettingsEngine::resolve(defaults, {}, modeline, tab);
-    CHECK(resolved.indentWidth == 3);
+    CHECK(getIndentWidth(resolved) == 3);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

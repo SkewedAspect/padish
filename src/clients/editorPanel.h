@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <wx/event.h>
 #include <wx/stc/stc.h>
 
@@ -32,16 +33,28 @@
 // Sent up to the window after a document is saved under a new path, which is the event's string.
 wxDECLARE_EVENT(EVT_DOCUMENT_SAVED_AS, wxCommandEvent);
 
-// Sent up to the window after a change to the text's first or last lines has been read for a shebang and modeline,
-// which may have changed the tab's language.
-wxDECLARE_EVENT(EVT_LANGUAGE_DETECTED, wxCommandEvent);
+// When the session must have a change: at once for what decides whether it keeps a tab's text, and soon otherwise.
+enum class SessionWrite
+{
+    SOON,
+    NOW,
+};
 
-// Sent up to the window each time the tab applies its editor settings, resolved again after a change to the defaults,
-// its language, its modeline or its own choices.
-wxDECLARE_EVENT(EVT_EDITOR_SETTINGS_APPLIED, wxCommandEvent);
+// Sent up to the window when something it shows or the session keeps about the tab's document changes: whether it's
+// saved, its path, encoding, line endings, language, settings or stamp. The event's int is a SessionWrite. A tab sends
+// it while it's being made too, before the window holds it.
+wxDECLARE_EVENT(EVT_DOCUMENT_CHANGED, wxCommandEvent);
 
-// One document in a tab: the text, its file, and saving it. The editor's events propagate up to the window, which
-// keeps the title, tab labels and status bar up to date from them.
+// Replace All ran out of memory partway. The replacements it made are one undo step.
+struct ReplaceAllOutOfMemory
+{
+};
+
+// What Replace All's search found, or that there wasn't the memory to replace every match.
+using ReplaceAllResult = std::variant<SearchResult, ReplaceAllOutOfMemory>;
+
+// One document in a tab: the text, its file, and saving it. The window keeps the title, tab labels and status bar up to
+// date from its events.
 class EditorPanel : public EditorView
 {
 public:
@@ -60,6 +73,9 @@ public:
     // Changes not saved to the file, or a file that's gone, so the text is only here. Looks at the disk each time.
     bool hasUnsavedText() const;
 
+    // Changed since it was opened or saved.
+    bool isModified() const;
+
     // Scintilla's own buffer, valid until the text changes.
     std::string_view getText() const;
 
@@ -67,12 +83,12 @@ public:
     // mean a different text.
     std::uint64_t getTextRevision() const;
 
-    void showDocument(const DocumentLoadResult& loaded);
+    void showDocument(const DocumentLoad::Loaded& loaded);
 
     // Replaces the text and encoding with the file's as one undo step and marks it saved. Only the part that differs
     // is replaced: Scintilla's undo history keeps both the removed and the inserted text, and the caret and view stay
     // where they are when the change is elsewhere. When it covers them, they stay on the same line numbers.
-    void reloadDocument(const DocumentLoadResult& loaded);
+    void reloadDocument(const DocumentLoad::Loaded& loaded);
 
     // Gives the document the encoding for its next save, as an undo step of its own, so the tab shows as changed. When
     // the encoding has no character for some of the text, says so, moves the caret there and returns false.
@@ -80,6 +96,9 @@ public:
 
     // Converts every line break to LF, CRLF or CR as one undo step, and new lines get the same.
     void convertLineEndings(LineEnding lineEnding);
+
+    // LF, CRLF or CR.
+    LineEnding getNewLineEnding() const;
 
     // The file as the user has now seen it, after another program changed or removed it.
     void setStamp(const std::optional<FileStamp>& stamp);
@@ -97,8 +116,8 @@ public:
 
     // Shows the saved version, then the unsaved text over it as one undo step, so the tab shows as changed and Undo
     // goes back to the saved version. Then the tab's own settings, zoom, selection and scroll position.
-    void restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
-                    const std::optional<std::string>& unsavedText, const SettingsModel& settings);
+    void restoreTab(const SessionTabModel& tab, const DocumentLoad::Loaded& saved,
+                    const std::optional<std::string>& unsavedText);
 
     // Asks first when another program changed the file since the tab last read or wrote it.
     bool save();
@@ -114,9 +133,7 @@ public:
     SearchResult replace(const FindOptions& options);
 
     // Replaces every match as one undo action. The result has no match.
-    SearchResult replaceAll(const FindOptions& options);
-
-    static wxString formatEncoding(Encoding encoding);
+    ReplaceAllResult replaceAll(const FindOptions& options);
 
     // The language chosen from View > Language, or else the detected one.
     Language getLanguage() const;
@@ -130,11 +147,11 @@ public:
     // the detected language.
     void setLanguage(std::optional<Language> language);
 
-    // What this tab sets for itself from the menus, over the defaults in the settings.
+    // What this tab sets for itself from the menus, over the settings last applied.
     const EditorOverridesModel& getOverrides() const;
-    void setOverrides(const EditorOverridesModel& overrides, const SettingsModel& settings);
+    void setOverrides(const EditorOverridesModel& overrides);
 
-    // The one place a tab's settings reach Scintilla, through the view. What a tab uses also depends on its language.
+    // Takes the settings, which the tab keeps to resolve its own again whenever its language or choices change.
     void applySettings(const SettingsModel& settings);
 
     // What the tab uses: its own choices over its modeline, its language's settings and the defaults.
@@ -142,10 +159,6 @@ public:
 
 private:
     int _tabID;
-
-    // The view's, which most of the tab works on.
-    wxStyledTextCtrl* _editor;
-
     DocumentModel _document;
     EditorOverridesModel _overrides;
 
@@ -168,11 +181,14 @@ private:
     void _updateEditorSettings();
     TextChange _replaceChangedText(std::string_view text);
     void _detectLineEnding();
+    void _updateEOLMode();
     void _addEncodingUndoAction(Encoding before);
-    bool _saveTo(const wxString& path);
+    bool _saveTo(const wxString& path, Encoding encoding);
+    void _finishSave(DocumentModel document);
     void _select(std::size_t start, std::size_t end);
     bool _confirmSaveAsUTF8(const UnencodableCharacter& unencodable);
     bool _confirmSaveOverChange();
+    void _sendDocumentChanged(SessionWrite write);
 };
 
 //----------------------------------------------------------------------------------------------------------------------

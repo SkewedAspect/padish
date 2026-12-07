@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <wx/filename.h>
 
 // Managers
@@ -44,11 +45,12 @@ std::optional<ThemeModel> findBuiltInTheme(const wxString& name)
 std::optional<ThemeModel> loadThemeFile(const wxString& path)
 {
     FileLoadResult file = FileResourceAccess::load(path, MAX_THEME_FILE_SIZE);
-    if(file.systemErrorCode || file.tooLarge)
+    auto* loaded = std::get_if<FileLoad::Loaded>(&file);
+    if(loaded == nullptr)
     {
         return std::nullopt;
     }
-    const DecodedText decoded = EncodingEngine::toUTF8(std::move(file.bytes));
+    const DecodeResult decoded = EncodingEngine::toUTF8(std::move(loaded->bytes));
     return ThemeEngine::parse(wxFileName(path).GetName(), wxString::FromUTF8(decoded.text));
 }
 

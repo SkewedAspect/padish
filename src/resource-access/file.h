@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 #include <wx/file.h>
 #include <wx/string.h>
@@ -18,20 +19,37 @@
 
 //----------------------------------------------------------------------------------------------------------------------
 
-struct FileLoadResult
+// What loading a file found. A system error code is errno on macOS and Linux and GetLastError() on Windows, and
+// wxSysErrorMsgStr() gives the system's message for it.
+namespace FileLoad
+{
+struct Loaded
 {
     std::string bytes;
-
-    // errno on macOS and Linux. wxSysErrorMsgStr() gives the system's message for it.
-    std::optional<unsigned long> systemErrorCode;
-
-    // The file holds more bytes than the limit it was loaded with. Nothing is read when its size says so up front.
-    bool tooLarge = false;
 };
+
+// Nothing is at the path, or a folder on the way to it is missing.
+struct Missing
+{
+    unsigned long systemErrorCode = 0;
+};
+
+struct Failed
+{
+    unsigned long systemErrorCode = 0;
+};
+
+// The file holds more bytes than the limit it was loaded with. Nothing is read when its size says so up front.
+struct TooLarge
+{
+};
+}
+
+using FileLoadResult = std::variant<FileLoad::Loaded, FileLoad::Missing, FileLoad::Failed, FileLoad::TooLarge>;
 
 struct FileSaveResult
 {
-    // errno on macOS and Linux. wxSysErrorMsgStr() gives the system's message for it.
+    // errno on macOS and Linux and GetLastError() on Windows. wxSysErrorMsgStr() gives the system's message for it.
     std::optional<unsigned long> systemErrorCode;
 
     // The file itself was truncated and written, so a failed save can leave it incomplete.

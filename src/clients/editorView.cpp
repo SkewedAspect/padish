@@ -27,13 +27,13 @@ namespace
 // Scintilla 5 has five margins and Scintilla 3.7, in wxWidgets 3.2, three. A margin it doesn't have is 0 wide.
 constexpr int MARGIN_COUNT = 5;
 
+constexpr const char* BUNDLED_FACE = "Hack";
+
 // Scintilla keeps each character's style in a byte.
 constexpr std::size_t STYLE_COUNT = 256;
 
 // What can change the squiggles on screen: the text or its styling, and scrolling either way.
-constexpr auto SQUIGGLE_UPDATES = static_cast<unsigned int>(wxSTC_UPDATE_CONTENT) |
-                                  static_cast<unsigned int>(wxSTC_UPDATE_V_SCROLL) |
-                                  static_cast<unsigned int>(wxSTC_UPDATE_H_SCROLL);
+constexpr unsigned int SQUIGGLE_UPDATES = wxSTC_UPDATE_CONTENT | wxSTC_UPDATE_V_SCROLL | wxSTC_UPDATE_H_SCROLL;
 
 #ifdef __WXOSX__
 struct KeyBinding
@@ -46,10 +46,10 @@ struct KeyBinding
 // What macOS's own text fields do with these keys. wxWidgets' Scintilla starts from the Windows key map and moves only
 // some of it to the Mac's keys, so Option+Delete would be Undo. In Scintilla's terms Command is CTRL, Option is ALT and
 // Control is META.
-constexpr auto COMMAND = static_cast<unsigned int>(wxSTC_KEYMOD_CTRL);
-constexpr auto OPTION = static_cast<unsigned int>(wxSTC_KEYMOD_ALT);
-constexpr auto CONTROL = static_cast<unsigned int>(wxSTC_KEYMOD_META);
-constexpr auto SHIFT = static_cast<unsigned int>(wxSTC_KEYMOD_SHIFT);
+constexpr unsigned int COMMAND = wxSTC_KEYMOD_CTRL;
+constexpr unsigned int OPTION = wxSTC_KEYMOD_ALT;
+constexpr unsigned int CONTROL = wxSTC_KEYMOD_META;
+constexpr unsigned int SHIFT = wxSTC_KEYMOD_SHIFT;
 constexpr std::array MAC_KEY_BINDINGS = {
     KeyBinding{ wxSTC_KEY_BACK, OPTION, wxSTC_CMD_DELWORDLEFT },
     KeyBinding{ wxSTC_KEY_DELETE, OPTION, wxSTC_CMD_DELWORDRIGHTEND },
@@ -135,8 +135,7 @@ EditorView::EditorView(wxWindow* parent, ThemeModel theme) : wxPanel(parent, wxI
     // wxWidgets gives controls a theme border by default, which GTK draws as a dark frame around the text.
     _editor = new wxStyledTextCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
 
-    // Scintilla starts with a 16-pixel margin for markers such as bookmarks, which padish doesn't use.
-    _editor->SetMarginWidth(1, 0);
+    _editor->SetMarginWidth(MARKER_MARGIN, 0);
 
     // Scintilla's default scroll width is 2000 pixels, so the horizontal scrollbar shows even on an empty document.
     // Starting at 1 pixel and tracking the widest line drawn shows it only once a line is wider than the window.
@@ -168,7 +167,7 @@ EditorView::EditorView(wxWindow* parent, ThemeModel theme) : wxPanel(parent, wxI
              wxPaintDC dc(this);
              dc.SetPen(*wxTRANSPARENT_PEN);
              dc.SetBrush(wxBrush(_editor->StyleGetBackground(wxSTC_STYLE_LINENUMBER)));
-             dc.DrawRectangle(0, 0, _editor->GetMarginWidth(0), _editor->GetPosition().y);
+             dc.DrawRectangle(0, 0, _editor->GetMarginWidth(LINE_NUMBER_MARGIN), _editor->GetPosition().y);
          });
 
     // The line count changes as the text does, and zoom resizes the digits. Scintilla also reports styling with the
@@ -198,6 +197,11 @@ EditorView::EditorView(wxWindow* parent, ThemeModel theme) : wxPanel(parent, wxI
                       CallAfter([this] { _updateSquiggles(); });
                       event.Skip();
                   });
+}
+
+wxFont EditorView::buildFont(const FontModel& font)
+{
+    return FontUtil::buildFixedWidthFont({ font.face, BUNDLED_FACE }, font.size);
 }
 
 wxStyledTextCtrl* EditorView::getEditor() const
@@ -240,7 +244,7 @@ void EditorView::applyTheme(const ThemeModel& theme)
 
 void EditorView::applyEditorSettings(const EditorSettingsModel& settings)
 {
-    _applyFont(FontUtil::buildEditorFont(settings.font.face, settings.font.size));
+    _applyFont(buildFont(settings.font));
 
     const int wrapMode = settings.useWordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE;
     if(wrapMode != _editor->GetWrapMode())
@@ -253,9 +257,10 @@ void EditorView::applyEditorSettings(const EditorSettingsModel& settings)
     {
         _editor->SetTabWidth(settings.tabWidth);
     }
-    if(settings.indentWidth != _editor->GetIndent())
+    const int indentWidth = getIndentWidth(settings);
+    if(indentWidth != _editor->GetIndent())
     {
-        _editor->SetIndent(settings.indentWidth);
+        _editor->SetIndent(indentWidth);
     }
     if(settings.useSpacesForIndent == _editor->GetUseTabs())
     {
@@ -407,7 +412,7 @@ int EditorView::_getLineNumberWidth() const
 
 void EditorView::_updateLineNumberWidth()
 {
-    if(_editor->GetMarginWidth(0) > 0)
+    if(_editor->GetMarginWidth(LINE_NUMBER_MARGIN) > 0)
     {
         _setLineNumberWidth(_getLineNumberWidth());
     }
@@ -415,11 +420,11 @@ void EditorView::_updateLineNumberWidth()
 
 void EditorView::_setLineNumberWidth(int width)
 {
-    if(width == _editor->GetMarginWidth(0))
+    if(width == _editor->GetMarginWidth(LINE_NUMBER_MARGIN))
     {
         return;
     }
-    _editor->SetMarginWidth(0, width);
+    _editor->SetMarginWidth(LINE_NUMBER_MARGIN, width);
 
     // The padding above the editor carries on the margin's colour.
     RefreshRect(wxRect(0, 0, GetClientSize().GetWidth(), _editor->GetPosition().y));

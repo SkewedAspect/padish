@@ -59,18 +59,8 @@ protected:
                 }
             });
 
-        if(result.failed)
-        {
-            _sendStatus(UpdateStatus::Failed{});
-        }
-        else if(result.version.empty())
-        {
-            _sendStatus(UpdateStatus::UpToDate{});
-        }
-        else
-        {
-            _sendStatus(UpdateStatus::Ready{ result.version });
-        }
+        // Each of the download's outcomes is also a status. The lambda takes any of them, which makes it a template.
+        _sendStatus(std::visit([](const auto& outcome) -> UpdateStatusModel { return outcome; }, result));
         return nullptr;
     }
 
@@ -97,7 +87,7 @@ private:
     }
 };
 
-bool isBusy(const UpdateStatusModel& status)
+bool isCheckRunningOrUpdateReady(const UpdateStatusModel& status)
 {
     return std::holds_alternative<UpdateStatus::Checking>(status) ||
            std::holds_alternative<UpdateStatus::Downloading>(status) ||
@@ -156,7 +146,7 @@ const UpdateStatusModel& UpdateManager::getStatus() const
 
 void UpdateManager::checkForUpdates()
 {
-    if(!isAvailable() || isBusy(_status))
+    if(!isAvailable() || isCheckRunningOrUpdateReady(_status))
     {
         return;
     }
@@ -185,18 +175,9 @@ bool UpdateManager::canApplyUpdate() const
 
 void UpdateManager::applyUpdate(bool restarting) const
 {
-    if(!canApplyUpdate())
+    if(canApplyUpdate())
     {
-        return;
-    }
-
-    if(restarting)
-    {
-        UpdateResourceAccess::applyUpdateAndRestart();
-    }
-    else
-    {
-        UpdateResourceAccess::applyUpdateOnExit();
+        UpdateResourceAccess::applyUpdate(restarting);
     }
 }
 

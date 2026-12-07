@@ -20,31 +20,25 @@
 #include "clients/tabGhostFrame.h"
 
 // Models
+#include "models/editorSettings.h"
 #include "models/find.h"
 #include "models/session.h"
 #include "models/settings.h"
-#include "models/theme.h"
 #include "models/update.h"
 
 //----------------------------------------------------------------------------------------------------------------------
-
-// Sent to every top-level window after the settings change. The new settings are in wxConfig::Get().
-wxDECLARE_EVENT(EVT_SETTINGS_CHANGED, wxCommandEvent);
 
 // Sent up to the app when what the session holds changes: EVT_SAVE_SESSION_SOON has it saved within a few seconds, and
 // EVT_SAVE_SESSION at once.
 wxDECLARE_EVENT(EVT_SAVE_SESSION, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SAVE_SESSION_SOON, wxCommandEvent);
 
-// Sent up to the app as the last window closes, which quits padish: the app saves the session for a quit as Exit does,
-// and sets the event's int to 1 when it did, so the window closes without asking about unsaved changes.
-wxDECLARE_EVENT(EVT_SAVE_SESSION_FOR_QUIT, wxCommandEvent);
-
 // Sent up to the app by Check for Updates and by the update notice's Restart button.
 wxDECLARE_EVENT(EVT_CHECK_FOR_UPDATES, wxCommandEvent);
 wxDECLARE_EVENT(EVT_RESTART_TO_UPDATE, wxCommandEvent);
 
-// A window holding one or more documents in tabs. It always has at least one tab: closing the last one closes it.
+// A window holding one or more documents in tabs. It always has at least one tab: closing the last one closes it. Its
+// menus are built in editorFrameMenus.cpp.
 class EditorFrame : public wxFrame
 {
 public:
@@ -56,7 +50,7 @@ public:
     explicit EditorFrame(const SessionWindowModel& window);
 
     // False when there wasn't the memory for the tab, which is left out.
-    bool restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
+    bool restoreTab(const SessionTabModel& tab, const DocumentLoad::Loaded& saved,
                     const std::optional<std::string>& unsavedText);
     void showRestoredTab(int tabID);
 
@@ -66,6 +60,9 @@ public:
     // Opens the file in the current tab when it holds an untitled, unedited document, and in a new tab otherwise.
     // Returns false when it couldn't, after saying why.
     bool openFile(const wxString& path);
+
+    // Shows the tab holding the file and brings the window to the front. Null when no tab here holds it.
+    EditorPanel* showFile(const wxString& path);
 
     // Prints the current tab after the printer's dialog, on the page set up, which keeps the printer and paper chosen.
     void print(wxPageSetupDialogData& pageSetup);
@@ -80,26 +77,11 @@ public:
     // Changes what the bar says while it's showing, and leaves it hidden otherwise.
     void refreshUpdateStatus(const UpdateStatusModel& status);
 
-    // Loads the saved settings, changes them and saves them, then sends EVT_SETTINGS_CHANGED. Loading first means a
-    // change made in one place never writes back an older copy of a setting changed in another.
-    static void changeSettings(wxWindow* parent, const std::function<void(SettingsModel&)>& change);
-
-    // The font is one setting for every tab in every window.
-    static void chooseFont(wxWindow* parent);
-
-    // Asks for a font, starting on the one given, whose empty face the dialog shows by its name. Empty when cancelled.
-    static std::optional<FontModel> askForFont(wxWindow* parent, const FontModel& font);
-
-    // The theme the settings choose for the mode padish is in now.
-    static ThemeModel loadTheme(const SettingsModel& settings);
-
-    // Whether this window, or a window of its own such as its find dialog, is the active window.
-    bool isInFront() const;
-
-    // Every window, the most recently active first. Windows never active yet come last.
-    static std::vector<EditorFrame*> listFramesByActivation();
-
 private:
+    // Shows the rest of a tab command's menu item, such as its check mark, and says whether the command applies to the
+    // active tab.
+    using TabCommandUpdate = std::function<bool(wxUpdateUIEvent& event, const EditorPanel& panel)>;
+
     wxAuiNotebook* _notebook = nullptr;
     wxMenu* _recentFilesMenu = nullptr;
     FindDialog* _findDialog = nullptr;
@@ -118,17 +100,29 @@ private:
     void _buildWindow();
     void _buildNotebook();
     void _buildUpdateBar();
-    void _buildMenuBar();
-    void _bindEncodingCommands();
-    void _bindPrintCommands();
-    wxMenu* _buildLanguageMenu();
     void _buildStatusBar(const SettingsModel& settings);
+
+    void _buildMenuBar();
+    wxMenu* _buildFileMenu();
+    wxMenu* _buildEditMenu();
+    wxMenu* _buildFormatMenu();
+    wxMenu* _buildViewMenu();
+    wxMenu* _buildLanguageMenu();
+    wxMenu* _buildHelpMenu();
+    void _bindTabCommand(int command, const std::function<void(EditorPanel&)>& run,
+                         const TabCommandUpdate& update = {});
+    void _bindTabCommandUpdate(int command, const TabCommandUpdate& update = {});
+    void _bindOverrideToggle(int command, bool EditorSettingsModel::* setting,
+                             std::optional<bool> EditorOverridesModel::* override);
+    void _openRecentFile(const wxString& path);
+    void _updateRecentFilesMenu();
 
     EditorPanel* _addPanel();
     EditorPanel* _getActivePanel() const;
-    EditorPanel* _findPanel(const wxObject* editor) const;
     EditorPanel* _findUnsavedPanel() const;
     void _showPanel(EditorPanel* panel);
+    void _onTabsChanged();
+    void _onDocumentChanged(const wxCommandEvent& event);
 
     void _closePanel(EditorPanel* panel);
     void _discardPanel(EditorPanel* panel);
@@ -138,7 +132,6 @@ private:
 
     void _onTabDragStarted(int page);
     void _onTabDragDone();
-    static EditorFrame* _findFrameAt(const wxPoint& point, EditorFrame* preferred);
     void _closeTabGhost();
     void _moveToNewWindow(EditorPanel* panel);
     void _addMovedPanel(EditorPanel* panel);
@@ -149,6 +142,7 @@ private:
     void _onFindAction(FindAction action);
     void _findAgain(FindDirection direction);
     void _showSearchProblem(const FindOptions& options, const SearchResult& result);
+    void _showFindProblem(const wxString& message, const wxString& details, long icon);
     void _goToLine();
 
     void _applySettings(const SettingsModel& settings);
@@ -164,18 +158,12 @@ private:
     void _onActivePanelChanged();
     void _sendAppEvent(wxEventType type);
 
-    static EditorPanel* _showOpenDocument(const wxString& path);
-    bool _showLoadProblem(const wxString& path, const DocumentLoadResult& loaded);
+    void _showLoadProblem(const wxString& path, const DocumentLoadResult& result);
     void _reloadFromDisk(EditorPanel* panel, std::optional<Encoding> encoding = std::nullopt);
     void _checkDiskSoon();
     void _checkDisk(EditorPanel* panel);
     void _onOpen();
     void _onClose(wxCloseEvent& event);
-
-    void _openRecentFile(const wxString& path);
-    void _updateRecentFilesMenu();
-    static void _addRecentFile(const wxString& path);
-    static void _updateAllRecentFilesMenus();
 };
 
 //----------------------------------------------------------------------------------------------------------------------

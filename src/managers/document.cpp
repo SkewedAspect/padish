@@ -2,7 +2,6 @@
 // Document Manager
 //----------------------------------------------------------------------------------------------------------------------
 
-#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <new>
@@ -10,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <wx/filename.h>
 
 // Managers
@@ -26,13 +26,13 @@
 // Resource Access
 #include "resource-access/file.h"
 
+// Utils
+#include "utils/overloaded.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace
 {
-// wxStyledTextCtrl addresses text with int positions.
-constexpr std::size_t MAX_TEXT_SIZE = INT_MAX;
-
 // UTF-16 text shrinks the most as UTF-8, to half its size less the byte order mark, so a larger file can't fit whatever
 // its encoding. Checking first spares reading one that can't.
 constexpr std::uint64_t MAX_FILE_SIZE = (2 * static_cast<std::uint64_t>(MAX_TEXT_SIZE)) + 2;
@@ -46,53 +46,45 @@ bool isSameStamp(const std::optional<FileStamp>& first, const std::optional<File
     return first->modified == second->modified && first->size == second->size && first->index == second->index;
 }
 
+DocumentLoadResult decodeFile(const wxString& path, std::string bytes, std::optional<Encoding> encoding,
+                              const std::optional<FileStamp>& stamp)
+{
+    // Windows-1252 text can grow to three times its size as UTF-8, so the limit applies after converting.
+    DecodeResult decoded = EncodingEngine::toUTF8(std::move(bytes), encoding);
+    if(decoded.text.size() > MAX_TEXT_SIZE)
+    {
+        return DocumentLoad::TooLarge{};
+    }
+
+    DocumentLoad::Loaded loaded;
+    loaded.unreadable = decoded.unreadable;
+    loaded.document.path = path;
+    loaded.document.encoding = decoded.encoding;
+    loaded.document.fileEncoding = decoded.encoding;
+    loaded.document.lineEnding = LineEndingEngine::detect(decoded.text);
+    DocumentManager::detectModelineAndLanguage(loaded.document, decoded.text);
+    loaded.document.stamp = stamp;
+    loaded.text = std::move(decoded.text);
+    return loaded;
+}
+
 DocumentLoadResult loadFile(const wxString& path, std::optional<Encoding> encoding)
 {
-    DocumentLoadResult result;
-
     // Taken before reading, so a change made during the read shows up at the next check.
     const std::optional<FileStamp> stamp = FileResourceAccess::getStamp(path);
 
     FileLoadResult file = FileResourceAccess::load(path, MAX_FILE_SIZE);
-    if(file.systemErrorCode)
-    {
-        result.systemErrorCode = file.systemErrorCode;
-        return result;
-    }
-    if(file.tooLarge)
-    {
-        result.tooLarge = true;
-        return result;
-    }
-
-    // Windows-1252 text can grow to three times its size as UTF-8, so the limit applies after converting.
-    DecodedText decoded;
-    std::optional<UnreadableBytes> unreadable;
-    if(encoding)
-    {
-        DecodeResult chosen = EncodingEngine::decode(std::move(file.bytes), *encoding);
-        decoded = DecodedText{ chosen.encoding, std::move(chosen.text) };
-        unreadable = chosen.unreadable;
-    }
-    else
-    {
-        decoded = EncodingEngine::toUTF8(std::move(file.bytes));
-    }
-    if(decoded.text.size() > MAX_TEXT_SIZE)
-    {
-        result.tooLarge = true;
-        return result;
-    }
-
-    result.unreadable = unreadable;
-    result.document.path = path;
-    result.document.encoding = decoded.encoding;
-    result.document.fileEncoding = decoded.encoding;
-    result.document.lineEnding = LineEndingEngine::detect(decoded.text);
-    DocumentManager::detectLanguage(result.document, decoded.text);
-    result.document.stamp = stamp;
-    result.text = std::move(decoded.text);
-    return result;
+    return std::visit(
+        Overloaded{
+            [&path, encoding, &stamp](FileLoad::Loaded& loaded)
+            { return decodeFile(path, std::move(loaded.bytes), encoding, stamp); },
+            [](const FileLoad::Missing& missing) -> DocumentLoadResult
+            { return DocumentLoad::Failed{ missing.systemErrorCode }; },
+            [](const FileLoad::Failed& failed) -> DocumentLoadResult
+            { return DocumentLoad::Failed{ failed.systemErrorCode }; },
+            [](const FileLoad::TooLarge&) -> DocumentLoadResult { return DocumentLoad::TooLarge{}; },
+        },
+        file);
 }
 }
 
@@ -108,16 +100,12 @@ DocumentLoadResult DocumentManager::load(const wxString& path, std::optional<Enc
     }
     catch(const std::bad_alloc&)
     {
-        DocumentLoadResult result;
-        result.outOfMemory = true;
-        return result;
+        return DocumentLoad::OutOfMemory{};
     }
 }
 
 DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::string_view text)
 {
-    DocumentSaveResult result;
-
     // Encoding takes a copy of the text, and often a second, so a large file can run out of memory where opening it
     // didn't.
     std::optional<EncodeResult> encoded;
@@ -127,23 +115,19 @@ DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::str
     }
     catch(const std::bad_alloc&)
     {
-        result.outOfMemory = true;
-        return result;
+        return DocumentSave::OutOfMemory{};
     }
     if(encoded->unencodable)
     {
-        result.unencodable = encoded->unencodable;
-        return result;
+        return DocumentSave::Unencodable{ *encoded->unencodable };
     }
 
     const FileSaveResult file = FileResourceAccess::save(document.path, encoded->bytes);
-    result.systemErrorCode = file.systemErrorCode;
-    result.writtenInPlace = file.writtenInPlace;
-    if(!file.systemErrorCode)
+    if(file.systemErrorCode)
     {
-        result.stamp = FileResourceAccess::getStamp(document.path);
+        return DocumentSave::Failed{ *file.systemErrorCode, file.writtenInPlace };
     }
-    return result;
+    return DocumentSave::Saved{ FileResourceAccess::getStamp(document.path) };
 }
 
 std::optional<UnencodableCharacter> DocumentManager::findUnencodable(std::string_view text, Encoding encoding)
@@ -190,8 +174,8 @@ SearchResult DocumentManager::findPrevious(std::string_view text, std::size_t fr
     return SearchEngine::findPrevious(text, from, options);
 }
 
-ReplaceResult DocumentManager::findReplacement(std::string_view text, std::size_t start, std::size_t end,
-                                               const FindOptions& options)
+ReplacementResult DocumentManager::findReplacement(std::string_view text, std::size_t start, std::size_t end,
+                                                   const FindOptions& options)
 {
     return SearchEngine::findReplacement(text, start, end, options);
 }
@@ -211,7 +195,7 @@ LineEnding DocumentManager::detectLineEnding(std::string_view text)
     return LineEndingEngine::detect(text);
 }
 
-void DocumentManager::detectLanguage(DocumentModel& document, std::string_view text)
+void DocumentManager::detectModelineAndLanguage(DocumentModel& document, std::string_view text)
 {
     document.modeline = ModelineEngine::parse(text);
     std::optional<Language> language;
@@ -226,11 +210,6 @@ void DocumentManager::detectLanguage(DocumentModel& document, std::string_view t
 std::string DocumentManager::buildDetectionExcerpt(std::size_t lineCount, const LineReader& readLine)
 {
     return ModelineEngine::buildExcerpt(lineCount, readLine);
-}
-
-std::vector<Language> DocumentManager::listLanguages()
-{
-    return LanguageEngine::listLanguages();
 }
 
 //----------------------------------------------------------------------------------------------------------------------

@@ -9,19 +9,16 @@
 // Engines
 #include "engines/textDiff.h"
 
+// Utils
+#include "utils/text.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace
 {
-// A UTF-8 byte from 0x80 to 0xBF continues a character that started before it.
 bool isContinuationByte(std::string_view text, std::size_t offset)
 {
-    if(offset >= text.size())
-    {
-        return false;
-    }
-    const auto byte = static_cast<unsigned char>(text[offset]);
-    return byte >= 0x80 && byte <= 0xBF;
+    return offset < text.size() && TextUtil::isUTF8ContinuationByte(text[offset]);
 }
 }
 

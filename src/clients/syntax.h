@@ -24,8 +24,6 @@ struct SquiggledStyle
     int indicator;
 };
 
-wxString getDisplayName(Language language);
-
 // Sets the lexer, its keywords and settings, and styles the text again from the start as it's shown. applyTheme()
 // gives the new lexer's styles their colours.
 void setLanguage(wxStyledTextCtrl* editor, Language language);

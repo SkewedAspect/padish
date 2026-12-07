@@ -38,9 +38,6 @@ enum class SearchStatus
 
     // PCRE2 stopped because the search needed more backtracking or memory than its limits allow.
     TOO_COMPLEX,
-
-    // Replace All ran out of memory. The replacements it made are one undo step.
-    OUT_OF_MEMORY,
 };
 
 // Byte offsets into UTF-8 text, which are also the editor's positions.
@@ -63,8 +60,19 @@ struct SearchResult
 {
     SearchStatus status = SearchStatus::NOT_FOUND;
 
-    // Set when the status is FOUND.
+    // Set when the status is FOUND. Replace All finds every match and replaces them, so it leaves this empty.
     SearchMatch match;
+
+    // Set when the status is INVALID_PATTERN: PCRE2's description of the problem.
+    std::string patternError;
+};
+
+struct ReplacementResult
+{
+    SearchStatus status = SearchStatus::NOT_FOUND;
+
+    // Set when the status is FOUND.
+    Replacement replacement;
 
     // Set when the status is INVALID_PATTERN: PCRE2's description of the problem.
     std::string patternError;

@@ -3,13 +3,11 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
 #include <wx/fileconf.h>
-#include <wx/log.h>
 #include <wx/sstream.h>
 #include <wx/tokenzr.h>
 
@@ -20,22 +18,46 @@
 
 namespace
 {
-struct RoleKey
+// The name a theme file gives a role in its roles group.
+const char* getRoleKey(Role role)
 {
-    Role role;
-    const char* key;
-};
-
-constexpr std::array ROLE_KEYS = {
-    RoleKey{ Role::COMMENT, "comment" },     RoleKey{ Role::STRING, "string" },
-    RoleKey{ Role::NUMBER, "number" },       RoleKey{ Role::KEYWORD, "keyword" },
-    RoleKey{ Role::TYPE, "type" },           RoleKey{ Role::PREPROCESSOR, "preprocessor" },
-    RoleKey{ Role::OPERATOR, "operator" },   RoleKey{ Role::TAG, "tag" },
-    RoleKey{ Role::ATTRIBUTE, "attribute" }, RoleKey{ Role::HEADING, "heading" },
-    RoleKey{ Role::STRONG, "strong" },       RoleKey{ Role::EMPHASIS, "emphasis" },
-    RoleKey{ Role::LINK, "link" },           RoleKey{ Role::INSERTED, "inserted" },
-    RoleKey{ Role::DELETED, "deleted" },     RoleKey{ Role::INVALID, "error" },
-};
+    switch(role)
+    {
+        case Role::COMMENT:
+            return "comment";
+        case Role::STRING:
+            return "string";
+        case Role::NUMBER:
+            return "number";
+        case Role::KEYWORD:
+            return "keyword";
+        case Role::TYPE:
+            return "type";
+        case Role::PREPROCESSOR:
+            return "preprocessor";
+        case Role::OPERATOR:
+            return "operator";
+        case Role::TAG:
+            return "tag";
+        case Role::ATTRIBUTE:
+            return "attribute";
+        case Role::HEADING:
+            return "heading";
+        case Role::STRONG:
+            return "strong";
+        case Role::EMPHASIS:
+            return "emphasis";
+        case Role::LINK:
+            return "link";
+        case Role::INSERTED:
+            return "inserted";
+        case Role::DELETED:
+            return "deleted";
+        case Role::INVALID:
+            return "error";
+    }
+    return "error";
+}
 
 std::optional<std::uint8_t> parseHexByte(const wxString& digits)
 {
@@ -159,8 +181,6 @@ std::optional<Appearance> readAppearance(const wxConfigBase& config)
 
 ThemeModel ThemeEngine::parse(const wxString& name, const wxString& text)
 {
-    // wxFileConfig reports lines it can't read to its log, which a GUI app shows in a dialog of its own.
-    const wxLogNull noLog;
     wxStringInputStream stream(text);
     const wxFileConfig config(stream);
 
@@ -174,11 +194,11 @@ ThemeModel ThemeEngine::parse(const wxString& name, const wxString& text)
     theme.lineNumberBackground = readColour(config, "editor/lineNumberBackground");
     theme.lineNumberText = readColour(config, "editor/lineNumberText");
 
-    for(const RoleKey& roleKey : ROLE_KEYS)
+    for(const Role role : ROLES)
     {
-        if(const std::optional<RoleStyle> style = readRoleStyle(config, wxString("roles/") + roleKey.key))
+        if(const std::optional<RoleStyle> style = readRoleStyle(config, wxString("roles/") + getRoleKey(role)))
         {
-            theme.roles[roleKey.role] = *style;
+            theme.roles[role] = *style;
         }
     }
     return theme;

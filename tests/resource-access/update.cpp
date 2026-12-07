@@ -6,6 +6,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <doctest/doctest.h>
+#include <variant>
 
 // Resource Access
 #include "resource-access/update.h"
@@ -18,12 +19,11 @@ TEST_CASE("a copy Velopack didn't install gets no updates")
 
     bool reported = false;
     const UpdateDownloadResult result = UpdateResourceAccess::downloadUpdate([&reported](int) { reported = true; });
-    CHECK(result.version.empty());
-    CHECK(result.failed);
+    CHECK(std::holds_alternative<UpdateStatus::Failed>(result));
     CHECK_FALSE(reported);
 
-    CHECK_FALSE(UpdateResourceAccess::applyUpdateOnExit());
-    CHECK_FALSE(UpdateResourceAccess::applyUpdateAndRestart());
+    CHECK_FALSE(UpdateResourceAccess::applyUpdate(false));
+    CHECK_FALSE(UpdateResourceAccess::applyUpdate(true));
 }
 
 //----------------------------------------------------------------------------------------------------------------------

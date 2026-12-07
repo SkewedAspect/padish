@@ -12,6 +12,7 @@
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <variant>
 #include <vector>
 
 #ifdef __APPLE__
@@ -30,6 +31,7 @@
 
 // Test Support
 #include "support/temporaryFolder.h"
+#include "support/variant.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -121,13 +123,10 @@ TEST_CASE("load reads every byte of a file")
     createFile(folder.getPath("bytes.bin"), buildAllBytes());
     createFile(folder.getPath("empty.txt"), "");
 
-    const FileLoadResult loaded = FileResourceAccess::load(folder.getPath("bytes.bin"), ANY_SIZE);
-    CHECK_FALSE(loaded.systemErrorCode.has_value());
-    CHECK(loaded.bytes == buildAllBytes());
-
-    const FileLoadResult empty = FileResourceAccess::load(folder.getPath("empty.txt"), ANY_SIZE);
-    CHECK_FALSE(empty.systemErrorCode.has_value());
-    CHECK(empty.bytes.empty());
+    CHECK(requireAlternative<FileLoad::Loaded>(FileResourceAccess::load(folder.getPath("bytes.bin"), ANY_SIZE)).bytes ==
+          buildAllBytes());
+    CHECK(requireAlternative<FileLoad::Loaded>(FileResourceAccess::load(folder.getPath("empty.txt"), ANY_SIZE))
+              .bytes.empty());
 }
 
 TEST_CASE("load refuses a file over its limit without reading it")
@@ -136,33 +135,28 @@ TEST_CASE("load refuses a file over its limit without reading it")
     const wxString path = folder.getPath("ten.txt");
     createFile(path, "0123456789");
 
-    const FileLoadResult over = FileResourceAccess::load(path, 9);
-    CHECK(over.tooLarge);
-    CHECK_FALSE(over.systemErrorCode.has_value());
-    CHECK(over.bytes.empty());
-
-    const FileLoadResult exact = FileResourceAccess::load(path, 10);
-    CHECK_FALSE(exact.tooLarge);
-    CHECK(exact.bytes == "0123456789");
+    CHECK(std::holds_alternative<FileLoad::TooLarge>(FileResourceAccess::load(path, 9)));
+    CHECK(requireAlternative<FileLoad::Loaded>(FileResourceAccess::load(path, 10)).bytes == "0123456789");
 }
 
 #ifdef __linux__
 TEST_CASE("load reads a file the system reports as empty until it ends")
 {
-    const FileLoadResult status = FileResourceAccess::load("/proc/self/status", ANY_SIZE);
-    CHECK_FALSE(status.systemErrorCode.has_value());
-    CHECK(status.bytes.find("Name:") == 0);
-
-    CHECK(FileResourceAccess::load("/proc/self/status", 4).tooLarge);
+    CHECK(requireAlternative<FileLoad::Loaded>(FileResourceAccess::load("/proc/self/status", ANY_SIZE))
+              .bytes.find("Name:") == 0);
+    CHECK(std::holds_alternative<FileLoad::TooLarge>(FileResourceAccess::load("/proc/self/status", 4)));
 }
 #endif
 
-TEST_CASE("load reports a missing file")
+TEST_CASE("load reports a missing file, also when its folder is missing")
 {
     const TemporaryFolder folder;
-    const FileLoadResult loaded = FileResourceAccess::load(folder.getPath("missing.txt"), ANY_SIZE);
-    CHECK(loaded.systemErrorCode == ENOENT);
-    CHECK(loaded.bytes.empty());
+    for(const wxString& path : { folder.getPath("missing.txt"), folder.getPath("missing/file.txt") })
+    {
+        CAPTURE(path);
+        CHECK(requireAlternative<FileLoad::Missing>(FileResourceAccess::load(path, ANY_SIZE)).systemErrorCode ==
+              ENOENT);
+    }
 }
 
 TEST_CASE("load reports a file the user may not read")
@@ -172,9 +166,7 @@ TEST_CASE("load reports a file the user may not read")
     createFile(path, "secret");
     chmod(path.fn_str(), 0000);
 
-    const FileLoadResult loaded = FileResourceAccess::load(path, ANY_SIZE);
-    CHECK(loaded.systemErrorCode == EACCES);
-    CHECK(loaded.bytes.empty());
+    CHECK(requireAlternative<FileLoad::Failed>(FileResourceAccess::load(path, ANY_SIZE)).systemErrorCode == EACCES);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -188,7 +180,7 @@ TEST_CASE("save creates a new file that load reads back")
 
     const FileSaveResult saved = FileResourceAccess::save(path, buildAllBytes());
     CHECK_FALSE(saved.systemErrorCode.has_value());
-    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == buildAllBytes());
+    CHECK(readFile(path) == buildAllBytes());
 }
 
 TEST_CASE("save replaces a file and keeps its permission bits")
@@ -200,7 +192,7 @@ TEST_CASE("save replaces a file and keeps its permission bits")
 
     const FileSaveResult saved = FileResourceAccess::save(path, "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
-    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "new");
+    CHECK(readFile(path) == "new");
     CHECK(getPermissions(path) == 0640U);
 }
 
@@ -213,7 +205,7 @@ TEST_CASE("save refuses a read-only file and leaves it as it was")
 
     const FileSaveResult saved = FileResourceAccess::save(path, "new");
     CHECK(saved.systemErrorCode == EACCES);
-    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "old");
+    CHECK(readFile(path) == "old");
     CHECK(getPermissions(path) == 0444U);
 }
 
@@ -229,7 +221,7 @@ TEST_CASE("save writes in place in a folder the user can't create files in")
     const FileSaveResult saved = FileResourceAccess::save(path, "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(saved.writtenInPlace);
-    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "new");
+    CHECK(readFile(path) == "new");
 
     wxArrayString files;
     CHECK(wxDir::GetAllFiles(folder.getRootPath(), &files) == 1);
@@ -246,7 +238,7 @@ TEST_CASE("save writes a file with hard links in place, so every name sees the n
     const FileSaveResult saved = FileResourceAccess::save(path, "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(saved.writtenInPlace);
-    CHECK(FileResourceAccess::load(other, ANY_SIZE).bytes == "new");
+    CHECK(readFile(other) == "new");
 }
 
 TEST_CASE("a failed save creates nothing")
@@ -289,7 +281,7 @@ TEST_CASE("save keeps a file's extended attributes")
     const FileSaveResult saved = FileResourceAccess::save(path, "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK_FALSE(saved.writtenInPlace);
-    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "new");
+    CHECK(readFile(path) == "new");
     CHECK(getAttribute(path) == "red");
 }
 #endif
@@ -332,7 +324,7 @@ TEST_CASE("a save that can't replace a file guarded against deletion leaves no t
 
     CHECK(saved.systemErrorCode.has_value());
     CHECK(files == std::vector<wxString>{ "guarded.txt" });
-    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "old");
+    CHECK(readFile(path) == "old");
 }
 #endif
 
@@ -351,7 +343,7 @@ TEST_CASE("save writes through a chain of symlinks and keeps the links")
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("first.txt")));
     CHECK(isSymlink(folder.getPath("second.txt")));
-    CHECK(FileResourceAccess::load(folder.getPath("target.txt"), ANY_SIZE).bytes == "new");
+    CHECK(readFile(folder.getPath("target.txt")) == "new");
 }
 
 TEST_CASE("save writes through symlinks whose targets have non-ASCII names")
@@ -370,8 +362,8 @@ TEST_CASE("save writes through symlinks whose targets have non-ASCII names")
     CHECK_FALSE(FileResourceAccess::save(folder.getPath("second.txt"), "new").systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("first.txt")));
     CHECK(isSymlink(folder.getPath("second.txt")));
-    CHECK(FileResourceAccess::load(sameFolderTarget, ANY_SIZE).bytes == "new");
-    CHECK(FileResourceAccess::load(otherFolder + "/cible.txt", ANY_SIZE).bytes == "new");
+    CHECK(readFile(sameFolderTarget) == "new");
+    CHECK(readFile(otherFolder + "/cible.txt") == "new");
 
     wxArrayString files;
     CHECK(wxDir::GetAllFiles(folder.getRootPath(), &files) == 4);
@@ -385,7 +377,7 @@ TEST_CASE("save through a symlink to a missing file creates the file and keeps t
     const FileSaveResult saved = FileResourceAccess::save(folder.getPath("link.txt"), "new");
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("link.txt")));
-    CHECK(FileResourceAccess::load(folder.getPath("missing.txt"), ANY_SIZE).bytes == "new");
+    CHECK(readFile(folder.getPath("missing.txt")) == "new");
 }
 
 TEST_CASE("save refuses a symlink loop and leaves the links as they were")

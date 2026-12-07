@@ -53,7 +53,8 @@ Headers are title-only unless there is a constraint the code can't show.
 - An identifier that refers to another record is `<noun>ID`.
 - Private fields and private methods take a `_` prefix: `_filePath`, `_detectEncoding()`. A leading underscore
   followed by a lowercase letter is legal inside a class.
-- Result types are `<Noun>Result`.
+- Result types are `<Noun>Result`. Data passed between layers is a `<Noun>Model` struct, except for small values
+  named for the one thing they hold, such as `FileStamp`, `FindOptions` and `TextChange`.
 - Overrides of wxWidgets virtual functions keep wxWidgets' names: `OnInit()`.
 
 Booleans:
@@ -81,8 +82,9 @@ Functions start with a verb. These are the preferred ones, not a closed list:
 
 The directory carries the role, the file carries the noun, and the class carries both: `src/managers/document.h`
 declares `DocumentManager`; `src/engines/encoding.h` declares `namespace EncodingEngine`. Clients are named for the
-wxWidgets class they derive from instead: `EditorFrame` is a `wxFrame`, `PadishApp` is a `wxApp`. Multi-word
-directories are kebab-case: `resource-access`.
+wxWidgets class they derive from instead: `EditorFrame` is a `wxFrame`, `PadishApp` is a `wxApp`. A client class that
+derives from nothing, and a client namespace, is named for what it does: `SessionKeeper`, `SyntaxStyler`,
+`AppSettings`, `DocumentLabels`. Multi-word directories are kebab-case: `resource-access`.
 
 ## Files and includes
 
@@ -90,6 +92,9 @@ directories are kebab-case: `resource-access`.
 - External headers (standard library, wxWidgets, doctest) come first, then a blank line, then padish headers grouped
   by layer under comment headers (`// Managers`, `// Engines`, ...).
 - padish headers are included with paths relative to `src/`: `#include "clients/editorFrame.h"`.
+- A class too long for one file splits by concern into `<class><Concern>.cpp`, declared in the class's one header:
+  `editorFrameMenus.cpp` builds `EditorFrame`'s menus. IDs or constants both files need go in a header of their own,
+  as `editorFrameCommands.h` holds the frame's command IDs.
 
 ```cpp
 #include <string>
@@ -107,7 +112,17 @@ directories are kebab-case: `resource-access`.
 - C++17. Use wxWidgets' file, path and thread classes (`wxFile`, `wxFileName`, `wxThread`) instead of
   `std::filesystem` and `std::thread`; a later Windows XP build depends on this.
 - padish code doesn't throw. Expected failures, such as a missing file, no permission, or text that can't be
-  encoded, come back as `<Noun>Result` structs.
+  encoded, come back as `<Noun>Result`s.
+- A result that is one of several outcomes is a `std::variant` of small structs, in a namespace named for the
+  result: `DocumentLoadResult` is one of `DocumentLoad::Loaded`, `DocumentLoad::Failed`, `DocumentLoad::TooLarge`
+  and `DocumentLoad::OutOfMemory`. Read it with `std::visit` and `Overloaded` (`utils/overloaded.h`), which doesn't
+  compile while an outcome has no lambda, or with `std::get_if` where only one outcome matters.
+- An enum padish lists or stores has its values listed in order right below it, as `LANGUAGES` lists `Language`,
+  with a `static_assert` through `EnumUtil::isInEnumOrder()`. Formatting a value is a `switch`, so `-Wswitch` points
+  at each one a new value needs. Reading a value loops over the list.
+- wxWidgets' log is off, from `PadishApp::OnInit()`. Its GUI target shows errors in dialogs of its own, and logging
+  can change the system's error code before padish reads it. padish reports what goes wrong through results and
+  `DialogUtil`.
 - Events use `Bind()` with lambdas, never wxWidgets' event-table macros. Lambdas list their captures explicitly.
 - `new` is only for this fixed list of things wxWidgets deletes: windows, sizers, menus and AUI art providers. A child
   window passed a parent is deleted by that parent; a top-level window (no parent) is deleted by wxWidgets after it
@@ -139,6 +154,11 @@ Allowed only with a comment saying why. The reason must be performance or correc
 - Bit manipulation
 - Move-only signatures
 
+Testing and combining a library's flag constants isn't the bit manipulation that list means, and needs no comment.
+`bugprone-signed-bitwise` rejects a signed operand that isn't a literal, so a getter's flags are cast to
+`unsigned int` before they're tested, and so is the first of an enum's flags when three or more are combined:
+`static_cast<unsigned int>(wxAUI_NB_TOP) | wxAUI_NB_TAB_MOVE | wxAUI_NB_SCROLL_BUTTONS`.
+
 Code should be readable by an amateur, but every line has a cost. Between two equally clear options, take the one with
 less code.
 
@@ -152,15 +172,19 @@ less code.
 
 | Layer | Directory | Holds |
 |-------|-----------|-------|
-| Clients | `src/clients/` | The wxApp, windows, menus, dialogs, `EditorView` (the Scintilla control as tabs and the Settings previews show it), and `SyntaxStyler`, which sets Scintilla's lexer and applies themes |
-| Managers | `src/managers/` | Coordination of engines and resource access: `DocumentManager`, `SessionManager`, `SettingsManager`, `ThemeManager` |
-| Engines | `src/engines/` | Pure logic as free functions in a namespace, with no state and no I/O: encoding and line-ending detection and conversion, searching and replacing, finding where two texts differ, language detection (`LanguageEngine`), theme parsing (`ThemeEngine`), resolving a tab's editor settings (`EditorSettingsEngine`), reading vim and Emacs modelines (`ModelineEngine`) |
-| Resource Access | `src/resource-access/` | All I/O: `FileResourceAccess`, `SettingsResourceAccess`, `UpdateResourceAccess` |
-| Models | `src/models/` | Plain data passed between layers: `DocumentModel`, `SessionModel`, `SettingsModel`, `ThemeModel`, `ModelineModel`, `EditorSettingsModel`, `EditorOverridesModel`, the `Language` enum |
-| Utils | `src/utils/` | Helpers any layer may call, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone: `AppUtil`, `ColourUtil`, `ConfigUtil`, `DialogUtil`, `FontUtil`, `IconUtil`, `PrintUtil`, `SpinCtrlUtil`, `UrlUtil` |
+| Clients | `src/clients/` | Who uses padish: the app, its windows, menus and dialogs, and the classes and namespaces that serve them through wxWidgets' GUI library, such as `EditorFrame`, `EditorView`, `SessionKeeper`, `SyntaxStyler`, `AppSettings` and `AppInfo` |
+| Managers | `src/managers/` | What padish does: each owns the steps of a family of use cases and calls engines, resource access and other managers for them, such as `DocumentManager`, `SessionManager` and `UpdateManager` |
+| Engines | `src/engines/` | How a piece of padish's work is done: free functions in a namespace with no state and no I/O, such as `EncodingEngine`, `SearchEngine` and `ModelineEngine` |
+| Resource Access | `src/resource-access/` | All I/O, behind operations named for what padish needs, such as `FileResourceAccess` and `EditorSettingsResourceAccess` |
+| Models | `src/models/` | Plain data passed between layers: models, results, and enums with their value lists |
+| Utils | `src/utils/` | Code that would work unchanged in another wxWidgets app, and workarounds for library bugs, kept behind one function so only that function changes when the bug is gone, such as `DialogUtil`, `TextUtil` and `AppUtil`. padish's own facts, such as its data folder, version and links, belong to a client: `AppInfo` |
 
-- Clients call managers. Managers call engines and resource access. Engines and resource access call neither each
-  other nor anything above them. Models pass between all layers, and any layer may call utils.
+- Clients call managers. Managers call engines, resource access and other managers. Engines and resource access call
+  neither each other nor anything above them. Models pass between all layers, and any layer may call utils.
+- A manager is a namespace of free functions, unless it holds state: `UpdateManager` is a class, since it keeps the
+  update's status between checks.
+- Searching, replacing and diffing need the editor's text, which only a client can reach, so `DocumentManager`
+  passes those calls on to their engines. Clients still call the manager.
 - A util that needs wxWidgets' GUI library builds into the app, not `padishCore`, which the tests link without a GUI.
 - Managers never touch Scintilla or other UI.
 - Derive facts instead of storing copies. The modified flag comes from Scintilla's save point.
@@ -173,7 +197,8 @@ another running copy saved, and `SettingsManager`'s writes take that type so non
 ## Tests
 
 - Tests use doctest and mirror `src/` under `tests/`. Helpers shared by several test files go in `tests/support/`.
-- `tests/main.cpp` runs the tests after setting the same character locale as `PadishApp::OnInit()`.
+- `tests/main.cpp` runs the tests after setting the same character locale as `PadishApp::OnInit()`, and turns
+  logging off as it does.
 - Engines, resource access, managers and the utils in `padishCore` are tested without a GUI.
 - Resource access is tested against real temporary files, with no mocks.
 - Everything runs under the `debug-sanitized` preset: `cmake --workflow --preset debug-sanitized`.

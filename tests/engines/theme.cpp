@@ -102,7 +102,7 @@ deleted = #00000f
 error = #000010
 )");
 
-    REQUIRE(theme.roles.size() == static_cast<std::size_t>(Role::INVALID) + 1);
+    REQUIRE(theme.roles.size() == ROLES.size());
     for(const auto& [role, style] : theme.roles)
     {
         CHECK(isColour(style.colour, 0, 0, static_cast<int>(role) + 1));

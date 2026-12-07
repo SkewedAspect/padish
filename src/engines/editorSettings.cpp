@@ -21,21 +21,16 @@ void applyOverrides(EditorSettingsModel& settings, const EditorOverridesModel& o
 
 //----------------------------------------------------------------------------------------------------------------------
 
-EditorSettingsModel EditorSettingsEngine::resolve(const SettingsModel& defaults,
+EditorSettingsModel EditorSettingsEngine::resolve(const EditorSettingsModel& defaults,
                                                   const EditorOverridesModel& languageOverrides,
                                                   const ModelineModel& modeline,
                                                   const EditorOverridesModel& tabOverrides)
 {
-    EditorSettingsModel resolved;
-    resolved.useWordWrap = defaults.useWordWrap;
-    resolved.showLineNumbers = defaults.showLineNumbers;
-    resolved.tabWidth = defaults.tabWidth;
-    resolved.useSpacesForIndent = defaults.useSpacesForIndent;
-    resolved.font = FontModel{ defaults.fontFace, defaults.fontSize };
+    EditorSettingsModel resolved = defaults;
     applyOverrides(resolved, languageOverrides);
     applyOverrides(resolved, modeline.overrides);
     applyOverrides(resolved, tabOverrides);
-    resolved.indentWidth = modeline.indentWidth.value_or(resolved.tabWidth);
+    resolved.indentWidth = modeline.indentWidth;
     return resolved;
 }
 

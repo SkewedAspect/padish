@@ -9,7 +9,6 @@
 #include <vector>
 #include <wx/file.h>
 #include <wx/filename.h>
-#include <wx/log.h>
 #include <wx/mstream.h>
 
 // Resource Access
@@ -27,8 +26,6 @@ std::optional<std::string> readBytes(const wxString& path)
         return std::string();
     }
 
-    // wxFile logs a file it can't open, which a GUI app shows in a dialog of its own.
-    const wxLogNull noLog;
     wxFile file;
     if(!file.Open(path))
     {
@@ -114,8 +111,6 @@ void SettingsResourceAccess::refresh()
         return;
     }
 
-    // wxFileConfig logs lines it can't read, which a GUI app shows in a dialog of its own.
-    const wxLogNull noLog;
     wxMemoryInputStream stream(bytes->data(), bytes->size());
     wxFileConfig saved(stream);
     saved.SetExpandEnvVars(false);

@@ -10,10 +10,8 @@
 #include <wx/statbox.h>
 
 // Clients
+#include "clients/editorView.h"
 #include "clients/fontDialog.h"
-
-// Models
-#include "models/editorSettings.h"
 
 // Utils
 #include "utils/spinCtrl.h"
@@ -94,6 +92,16 @@ FontDialog::FontDialog(wxWindow* parent, const wxString& faceName, int size)
     };
     Bind(wxEVT_TEXT, onSizeChange);
     Bind(wxEVT_SPINCTRL, onSizeChange);
+}
+
+std::optional<FontModel> FontDialog::askForFont(wxWindow* parent, const FontModel& font)
+{
+    FontDialog dialog(parent, EditorView::buildFont(font).GetFaceName(), font.size);
+    if(dialog.ShowModal() != wxID_OK)
+    {
+        return std::nullopt;
+    }
+    return FontModel{ dialog.getFaceName(), dialog.getSize() };
 }
 
 wxString FontDialog::getFaceName() const

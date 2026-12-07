@@ -27,7 +27,16 @@
 class EditorView : public wxPanel
 {
 public:
+    // Scintilla's margins as padish uses them. Scintilla starts with a margin for markers such as bookmarks, which
+    // padish doesn't use, so it's hidden.
+    static constexpr int LINE_NUMBER_MARGIN = 0;
+    static constexpr int MARKER_MARGIN = 1;
+
     EditorView(wxWindow* parent, ThemeModel theme);
+
+    // The font a font setting names. An empty face, or one that isn't installed, is Hack, which ships with padish, and
+    // else the system's fixed-width font. The font returned names the face it got.
+    static wxFont buildFont(const FontModel& font);
 
     wxStyledTextCtrl* getEditor() const;
 

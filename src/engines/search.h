@@ -26,7 +26,8 @@ SearchResult findPrevious(std::string_view text, std::size_t from, const FindOpt
 
 // The replacement for the text from start to end, when that text is the match found at start. An empty match at start
 // doesn't count unless start and end are the same, as findNext() passes over it.
-ReplaceResult findReplacement(std::string_view text, std::size_t start, std::size_t end, const FindOptions& options);
+ReplacementResult findReplacement(std::string_view text, std::size_t start, std::size_t end,
+                                  const FindOptions& options);
 
 // A replacement for every match, found the way Perl and JavaScript find them for a global replace: after an empty
 // match, a longer match at the same place is tried before moving on one character.

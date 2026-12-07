@@ -63,18 +63,23 @@ inline bool operator!=(const EditorOverridesModel& first, const EditorOverridesM
     return !(first == second);
 }
 
-// What a tab uses, once every level has been applied over the defaults.
+// The defaults every tab starts from, and what a tab uses once every level has been applied over them. The member
+// initializers are padish's defaults, used until the user changes them.
 struct EditorSettingsModel
 {
     bool useWordWrap = false;
     bool showLineNumbers = false;
     int tabWidth = 4;
     bool useSpacesForIndent = false;
-
-    // Columns an indent takes: the tab width, unless a modeline sets it.
-    int indentWidth = 4;
-
     FontModel font;
+
+    // Columns an indent takes, which only a modeline sets apart from the tab width. Empty means the tab width.
+    std::optional<int> indentWidth;
 };
+
+inline int getIndentWidth(const EditorSettingsModel& settings)
+{
+    return settings.indentWidth.value_or(settings.tabWidth);
+}
 
 //----------------------------------------------------------------------------------------------------------------------

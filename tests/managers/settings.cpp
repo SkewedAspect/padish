@@ -14,12 +14,13 @@
 #include <vector>
 #include <wx/fileconf.h>
 #include <wx/filename.h>
-#include <wx/log.h>
 #include <wx/sstream.h>
 
 // Managers
-#include "managers/document.h"
 #include "managers/settings.h"
+
+// Models
+#include "models/language.h"
 
 // Resource Access
 #include "resource-access/settings.h"
@@ -42,12 +43,11 @@ void checkSame(const EditorOverridesModel& actual, const EditorOverridesModel& e
 
 void checkSame(const SettingsModel& actual, const SettingsModel& expected)
 {
-    CHECK(actual.fontFace == expected.fontFace);
-    CHECK(actual.fontSize == expected.fontSize);
-    CHECK(actual.useWordWrap == expected.useWordWrap);
-    CHECK(actual.showLineNumbers == expected.showLineNumbers);
-    CHECK(actual.tabWidth == expected.tabWidth);
-    CHECK(actual.useSpacesForIndent == expected.useSpacesForIndent);
+    CHECK(actual.editor.font == expected.editor.font);
+    CHECK(actual.editor.useWordWrap == expected.editor.useWordWrap);
+    CHECK(actual.editor.showLineNumbers == expected.editor.showLineNumbers);
+    CHECK(actual.editor.tabWidth == expected.editor.tabWidth);
+    CHECK(actual.editor.useSpacesForIndent == expected.editor.useSpacesForIndent);
     CHECK(actual.showStatusBar == expected.showStatusBar);
     CHECK(actual.showTabBarWithOneTab == expected.showTabBarWithOneTab);
     CHECK(actual.restoreSession == expected.restoreSession);
@@ -88,12 +88,12 @@ TEST_CASE("load returns the defaults when nothing is saved")
 TEST_CASE("saved settings load back the same")
 {
     SettingsModel settings;
-    settings.fontFace = wxString::FromUTF8("\xC3\x89toile Mono");
-    settings.fontSize = 16;
-    settings.useWordWrap = true;
-    settings.showLineNumbers = true;
-    settings.tabWidth = 8;
-    settings.useSpacesForIndent = true;
+    settings.editor.font.face = wxString::FromUTF8("\xC3\x89toile Mono");
+    settings.editor.font.size = 16;
+    settings.editor.useWordWrap = true;
+    settings.editor.showLineNumbers = true;
+    settings.editor.tabWidth = 8;
+    settings.editor.useSpacesForIndent = true;
     settings.showStatusBar = false;
     settings.showTabBarWithOneTab = false;
     settings.restoreSession = RestoreSession::ALL_DOCUMENTS;
@@ -137,8 +137,8 @@ TEST_CASE("change writes the settings to the config's file")
     const wxString path = folder.getPath("settings.ini");
 
     SettingsModel settings;
-    settings.fontSize = 16;
-    settings.useWordWrap = true;
+    settings.editor.font.size = 16;
+    settings.editor.useWordWrap = true;
 
     SettingsResourceAccess written(path);
     CHECK(SettingsManager::change(written, [&settings](SettingsModel& saved) { saved = settings; }));
@@ -154,22 +154,19 @@ TEST_CASE("change keeps what another running copy saved since this one read the 
     SettingsResourceAccess first(path);
     SettingsResourceAccess second(path);
 
-    CHECK(SettingsManager::change(first, [](SettingsModel& settings) { settings.fontSize = 16; }));
-    CHECK(SettingsManager::change(second, [](SettingsModel& settings) { settings.useWordWrap = true; }));
-    CHECK(SettingsManager::change(first, [](SettingsModel& settings) { settings.tabWidth = 8; }));
+    CHECK(SettingsManager::change(first, [](SettingsModel& settings) { settings.editor.font.size = 16; }));
+    CHECK(SettingsManager::change(second, [](SettingsModel& settings) { settings.editor.useWordWrap = true; }));
+    CHECK(SettingsManager::change(first, [](SettingsModel& settings) { settings.editor.tabWidth = 8; }));
 
     const SettingsResourceAccess reread(path);
     const SettingsModel loaded = SettingsManager::load(reread);
-    CHECK(loaded.fontSize == 16);
-    CHECK(loaded.useWordWrap);
-    CHECK(loaded.tabWidth == 8);
+    CHECK(loaded.editor.font.size == 16);
+    CHECK(loaded.editor.useWordWrap);
+    CHECK(loaded.editor.tabWidth == 8);
 }
 
 TEST_CASE("change reports a settings file it can't write")
 {
-    // The config flushes again when it's destroyed, and would log the same failure.
-    const wxLogNull noLog;
-
     const TemporaryFolder folder;
     chmod(folder.getRootPath().fn_str(), 0555);
 
@@ -201,12 +198,12 @@ tabWidth=8
 
     const SettingsModel loaded = SettingsManager::load(config);
     const SettingsModel defaults;
-    CHECK(loaded.fontSize == defaults.fontSize);
+    CHECK(loaded.editor.font.size == defaults.editor.font.size);
     CHECK(loaded.restoreSession == defaults.restoreSession);
     CHECK(loaded.appearance == defaults.appearance);
     CHECK(loaded.lightTheme == defaults.lightTheme);
-    CHECK(loaded.tabWidth == defaults.tabWidth);
-    CHECK(loaded.useWordWrap);
+    CHECK(loaded.editor.tabWidth == defaults.editor.tabWidth);
+    CHECK(loaded.editor.useWordWrap);
 
     // A font needs both its face and a size the font dialog would accept.
     EditorOverridesModel python;
@@ -268,7 +265,7 @@ TEST_CASE("automatic updates are on until the user turns them off")
 TEST_CASE("resolveEditorSettings uses the overrides of the tab's language and no other")
 {
     SettingsModel settings;
-    settings.tabWidth = 4;
+    settings.editor.tabWidth = 4;
     settings.languageOverrides[Language::PYTHON].tabWidth = 2;
 
     EditorOverridesModel tab;
@@ -282,20 +279,20 @@ TEST_CASE("resolveEditorSettings uses the overrides of the tab's language and no
 TEST_CASE("resolveDefaultEditorSettings leaves out every language's overrides")
 {
     SettingsModel settings;
-    settings.useWordWrap = true;
-    settings.tabWidth = 4;
+    settings.editor.useWordWrap = true;
+    settings.editor.tabWidth = 4;
     settings.languageOverrides[Language::PLAIN_TEXT].useWordWrap = false;
     settings.languageOverrides[Language::PYTHON].tabWidth = 2;
 
     const EditorSettingsModel resolved = SettingsManager::resolveDefaultEditorSettings(settings);
     CHECK(resolved.useWordWrap);
     CHECK(resolved.tabWidth == 4);
-    CHECK(resolved.indentWidth == 4);
+    CHECK(getIndentWidth(resolved) == 4);
 }
 
 TEST_CASE("getPreviewSample gives every language a sample with a tab and a line too long for the preview")
 {
-    for(const Language language : DocumentManager::listLanguages())
+    for(const Language language : LANGUAGES)
     {
         INFO(static_cast<int>(language));
         const std::string_view sample = SettingsManager::getPreviewSample(language);
@@ -407,9 +404,6 @@ TEST_CASE("a recent file joins the list another running copy saved since this on
 
 TEST_CASE("the config holds the recent files when its file can't be written")
 {
-    // The config flushes again when it's destroyed, and would log the same failure.
-    const wxLogNull noLog;
-
     const TemporaryFolder folder;
     chmod(folder.getRootPath().fn_str(), 0555);
 

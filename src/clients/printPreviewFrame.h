@@ -4,9 +4,26 @@
 
 #pragma once
 
+#include <wx/cmndata.h>
 #include <wx/print.h>
+#include <wx/string.h>
 
 //----------------------------------------------------------------------------------------------------------------------
+
+// wxWidgets' preview prints through a printer of its own and forgets the printer chosen, so this one prints as File >
+// Print... does. The page setup must outlive it.
+class EditorPrintPreview : public wxPrintPreview
+{
+public:
+    EditorPrintPreview(wxPrintout* previewPrintout, wxPrintout* printPrintout, wxPrintDialogData* printDialogData,
+                       wxPageSetupDialogData& pageSetup, wxString name);
+
+    bool Print(bool interactive) override;
+
+private:
+    wxPageSetupDialogData& _pageSetup;
+    wxString _name;
+};
 
 // wxWidgets' print preview window with padish's icons on its buttons. It keeps the other windows from use until it
 // closes, and deletes the preview when it does, which deletes its printouts.

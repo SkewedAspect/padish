@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
+#include <variant>
 #include <vector>
 #include <wx/datetime.h>
 #include <wx/filefn.h>
@@ -18,11 +19,9 @@
 // Managers
 #include "managers/document.h"
 
-// Resource Access
-#include "resource-access/file.h"
-
 // Test Support
 #include "support/temporaryFolder.h"
+#include "support/variant.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -46,11 +45,11 @@ DocumentModel takeStamp(DocumentModel document, const DiskCheckResult& checked)
     return document;
 }
 
-DocumentModel detectLanguage(const wxString& path, std::string_view text)
+DocumentModel detectModelineAndLanguage(const wxString& path, std::string_view text)
 {
     DocumentModel document;
     document.path = path;
-    DocumentManager::detectLanguage(document, text);
+    DocumentManager::detectModelineAndLanguage(document, text);
     return document;
 }
 }
@@ -85,27 +84,21 @@ TEST_CASE("a file opened and saved without edits keeps every byte")
         const wxString path = folder.getPath(fixture.name + ".txt");
         createFile(path, fixture.bytes);
 
-        const DocumentLoadResult loaded = DocumentManager::load(path);
-        CHECK_FALSE(loaded.systemErrorCode.has_value());
-        CHECK_FALSE(loaded.tooLarge);
+        const auto loaded = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path));
         CHECK(loaded.document.path == path);
         CHECK(loaded.document.encoding == fixture.encoding);
         CHECK(loaded.document.lineEnding == fixture.lineEnding);
 
-        const DocumentSaveResult saved = DocumentManager::save(loaded.document, loaded.text);
-        CHECK_FALSE(saved.systemErrorCode.has_value());
-        CHECK_FALSE(saved.unencodable.has_value());
-        CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == fixture.bytes);
+        CHECK(std::holds_alternative<DocumentSave::Saved>(DocumentManager::save(loaded.document, loaded.text)));
+        CHECK(readFile(path) == fixture.bytes);
     }
 }
 
 TEST_CASE("load reports a file that can't be read")
 {
     const TemporaryFolder folder;
-    const DocumentLoadResult loaded = DocumentManager::load(folder.getPath("missing.txt"));
-    CHECK(loaded.systemErrorCode == ENOENT);
-    CHECK_FALSE(loaded.tooLarge);
-    CHECK(loaded.text.empty());
+    const DocumentLoadResult result = DocumentManager::load(folder.getPath("missing.txt"));
+    CHECK(requireAlternative<DocumentLoad::Failed>(result).systemErrorCode == ENOENT);
 }
 
 TEST_CASE("load refuses a file too large for any encoding to fit, without reading it")
@@ -118,10 +111,7 @@ TEST_CASE("load refuses a file too large for any encoding to fit, without readin
     constexpr off_t fiveGigabytes = static_cast<off_t>(5) * 1024 * 1024 * 1024;
     REQUIRE(truncate(path.fn_str(), fiveGigabytes) == 0);
 
-    const DocumentLoadResult loaded = DocumentManager::load(path);
-    CHECK(loaded.tooLarge);
-    CHECK_FALSE(loaded.systemErrorCode.has_value());
-    CHECK_FALSE(loaded.outOfMemory);
+    CHECK(std::holds_alternative<DocumentLoad::TooLarge>(DocumentManager::load(path)));
 }
 
 TEST_CASE("load reads a file in the encoding it's given, and says where bytes couldn't be read")
@@ -130,12 +120,12 @@ TEST_CASE("load reads a file in the encoding it's given, and says where bytes co
     const wxString path = folder.getPath("stray.txt");
     createFile(path, "caf\xE9 au lait\nna\xC3\xAFve\n");
 
-    const DocumentLoadResult detected = DocumentManager::load(path);
+    const auto detected = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path));
     CHECK(detected.document.encoding == Encoding::WINDOWS_1252);
     CHECK(detected.document.fileEncoding == Encoding::WINDOWS_1252);
     CHECK_FALSE(detected.unreadable);
 
-    const DocumentLoadResult chosen = DocumentManager::load(path, Encoding::UTF8);
+    const auto chosen = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path, Encoding::UTF8));
     CHECK(chosen.document.encoding == Encoding::UTF8);
     CHECK(chosen.document.fileEncoding == Encoding::UTF8);
     CHECK(chosen.text == "caf\xEF\xBF\xBD au lait\nna\xC3\xAFve\n");
@@ -153,7 +143,7 @@ TEST_CASE("load as UTF-8 keeps a file's UTF-8 BOM, so saving writes it again")
     const wxString path = folder.getPath("bom.txt");
     createFile(path, "\xEF\xBB\xBFna\xC3\xAFve");
 
-    const DocumentLoadResult loaded = DocumentManager::load(path, Encoding::UTF8);
+    const auto loaded = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path, Encoding::UTF8));
     CHECK(loaded.text == "na\xC3\xAFve");
     CHECK(loaded.document.encoding == Encoding::UTF8_BOM);
     CHECK(loaded.document.fileEncoding == Encoding::UTF8_BOM);
@@ -176,8 +166,9 @@ TEST_CASE("load in the encoding detection would choose reads the file the same")
         INFO(fileName);
         const wxString path = folder.getPath(fileName);
         createFile(path, bytes);
-        const DocumentLoadResult detected = DocumentManager::load(path);
-        const DocumentLoadResult chosen = DocumentManager::load(path, detected.document.encoding);
+        const auto detected = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path));
+        const auto chosen =
+            requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path, detected.document.encoding));
         CHECK(chosen.text == detected.text);
         CHECK(chosen.document.encoding == detected.document.encoding);
         CHECK_FALSE(chosen.unreadable);
@@ -205,27 +196,28 @@ TEST_CASE("load detects the language from the file's name, or a shebang in its d
     const TemporaryFolder folder;
     const wxString python = folder.getPath(wxString::FromUTF8("caf\xC3\xA9.py"));
     createFile(python, "print()\n");
-    CHECK(DocumentManager::load(python).document.language == Language::PYTHON);
+    CHECK(requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(python)).document.language ==
+          Language::PYTHON);
 
     const wxString script = folder.getPath("build");
     createFile(script, "\xFF\xFE" "#\0!\0/\0b\0i\0n\0/\0s\0h\0\n\0"s);
-    CHECK(DocumentManager::load(script).document.language == Language::SHELL);
+    CHECK(requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(script)).document.language == Language::SHELL);
 }
 
-TEST_CASE("detectLanguage reads the file name from a path, and a shebang without one")
+TEST_CASE("detectModelineAndLanguage reads the file name from a path, and a shebang without one")
 {
-    CHECK(detectLanguage("/projects/padish/CMakeLists.txt", "").language == Language::CMAKE);
-    CHECK(detectLanguage("/projects/padish/main.rb", "#!/bin/sh\n").language == Language::RUBY);
-    CHECK(detectLanguage("", "#!/usr/bin/env ruby\n").language == Language::RUBY);
-    CHECK(detectLanguage("", "").language == Language::PLAIN_TEXT);
+    CHECK(detectModelineAndLanguage("/projects/padish/CMakeLists.txt", "").language == Language::CMAKE);
+    CHECK(detectModelineAndLanguage("/projects/padish/main.rb", "#!/bin/sh\n").language == Language::RUBY);
+    CHECK(detectModelineAndLanguage("", "#!/usr/bin/env ruby\n").language == Language::RUBY);
+    CHECK(detectModelineAndLanguage("", "").language == Language::PLAIN_TEXT);
 }
 
-TEST_CASE("detectLanguage takes a modeline's language over the file name, unless it doesn't know the name")
+TEST_CASE("detectModelineAndLanguage takes a modeline's language over the file name, unless it doesn't know the name")
 {
-    CHECK(detectLanguage("/projects/main.py", "# vim: ft=ruby\n").language == Language::RUBY);
-    CHECK(detectLanguage("/projects/notes.txt", "-*- mode: python -*-\n").language == Language::PYTHON);
+    CHECK(detectModelineAndLanguage("/projects/main.py", "# vim: ft=ruby\n").language == Language::RUBY);
+    CHECK(detectModelineAndLanguage("/projects/notes.txt", "-*- mode: python -*-\n").language == Language::PYTHON);
 
-    const DocumentModel unknown = detectLanguage("/projects/main.py", "# vim: ft=cobol ts=2\n");
+    const DocumentModel unknown = detectModelineAndLanguage("/projects/main.py", "# vim: ft=cobol ts=2\n");
     CHECK(unknown.language == Language::PYTHON);
     CHECK(unknown.modeline.languageName == "cobol");
     CHECK(unknown.modeline.overrides.tabWidth == 2);
@@ -237,7 +229,7 @@ TEST_CASE("load reads the file's modeline")
     const wxString path = folder.getPath("notes.txt");
     createFile(path, "# -*- mode: ruby; tab-width: 2 -*-\nputs 1\n# vim: sw=4 et\n");
 
-    const DocumentModel document = DocumentManager::load(path).document;
+    const DocumentModel document = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path)).document;
     CHECK(document.language == Language::RUBY);
     CHECK(document.modeline.overrides.tabWidth == 2);
     CHECK(document.modeline.overrides.useSpacesForIndent == true);
@@ -250,15 +242,14 @@ TEST_CASE("save reports a character the document's encoding can't hold and write
     const wxString path = folder.getPath("notes.txt");
     createFile(path, "caf\xE9"s);
 
-    const DocumentLoadResult loaded = DocumentManager::load(path);
+    const auto loaded = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path));
     REQUIRE(loaded.document.encoding == Encoding::WINDOWS_1252);
 
-    const DocumentSaveResult saved = DocumentManager::save(loaded.document, loaded.text + "\xE2\x86\x92");
-    REQUIRE(saved.unencodable.has_value());
-    CHECK(saved.unencodable->offset == 5);
-    CHECK(saved.unencodable->codePoint == U'→');
-    CHECK_FALSE(saved.systemErrorCode.has_value());
-    CHECK(FileResourceAccess::load(path, ANY_SIZE).bytes == "caf\xE9"s);
+    const auto unencodable = requireAlternative<DocumentSave::Unencodable>(
+        DocumentManager::save(loaded.document, loaded.text + "\xE2\x86\x92"));
+    CHECK(unencodable.character.offset == 5);
+    CHECK(unencodable.character.codePoint == U'→');
+    CHECK(readFile(path) == "caf\xE9"s);
 }
 
 TEST_CASE("save reports the system's error")
@@ -271,10 +262,9 @@ TEST_CASE("save reports the system's error")
     DocumentModel document;
     document.path = path;
 
-    const DocumentSaveResult saved = DocumentManager::save(document, "new");
-    CHECK(saved.systemErrorCode == EACCES);
-    CHECK_FALSE(saved.unencodable.has_value());
-    CHECK_FALSE(saved.stamp.has_value());
+    const auto failed = requireAlternative<DocumentSave::Failed>(DocumentManager::save(document, "new"));
+    CHECK(failed.systemErrorCode == EACCES);
+    CHECK_FALSE(failed.writtenInPlace);
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -288,7 +278,7 @@ TEST_CASE("checkDisk finds a file rewritten in place, even at the same size")
     createFile(path, "first");
     setOldModifiedTime(path);
 
-    const DocumentModel document = DocumentManager::load(path).document;
+    const DocumentModel document = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path)).document;
     CHECK(DocumentManager::checkDisk(document).status == DiskStatus::UNCHANGED);
 
     createFile(path, "other");
@@ -316,7 +306,7 @@ TEST_CASE("checkDisk finds a file replaced by another renamed over it")
     setOldModifiedTime(path);
     setOldModifiedTime(replacement);
 
-    const DocumentModel document = DocumentManager::load(path).document;
+    const DocumentModel document = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path)).document;
     REQUIRE(wxRenameFile(replacement, path));
     CHECK(DocumentManager::checkDisk(document).status == DiskStatus::CHANGED);
 }
@@ -327,7 +317,7 @@ TEST_CASE("checkDisk reports a deleted file once, and finds it again when it com
     const wxString path = folder.getPath("notes.txt");
     createFile(path, "text");
 
-    const DocumentModel document = DocumentManager::load(path).document;
+    const DocumentModel document = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path)).document;
     REQUIRE(wxRemoveFile(path));
     const DiskCheckResult missing = DocumentManager::checkDisk(document);
     CHECK(missing.status == DiskStatus::MISSING);
@@ -347,8 +337,8 @@ TEST_CASE("checkDisk finds a saved file unchanged, and an untitled document alwa
     createFile(path, "old");
     setOldModifiedTime(path);
 
-    DocumentModel document = DocumentManager::load(path).document;
-    const DocumentSaveResult saved = DocumentManager::save(document, "new");
+    DocumentModel document = requireAlternative<DocumentLoad::Loaded>(DocumentManager::load(path)).document;
+    const auto saved = requireAlternative<DocumentSave::Saved>(DocumentManager::save(document, "new"));
     REQUIRE(saved.stamp.has_value());
     CHECK(DocumentManager::checkDisk(document).status == DiskStatus::CHANGED);
 

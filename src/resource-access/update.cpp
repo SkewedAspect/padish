@@ -40,27 +40,6 @@ void reportProgress(void* onProgress, size_t percent)
 {
     (*static_cast<std::function<void(int)>*>(onProgress))(static_cast<int>(percent));
 }
-
-bool applyPendingUpdate(bool restarting)
-{
-    try
-    {
-        std::unique_ptr<Velopack::UpdateManager> manager = openUpdateManager();
-        std::optional<Velopack::VelopackAsset> pending = manager->UpdatePendingRestart();
-        if(!pending)
-        {
-            return false;
-        }
-
-        // Updating on the way out happens after padish's windows have gone, so it does so without a progress window.
-        manager->WaitExitThenApplyUpdates(*pending, !restarting, restarting);
-        return true;
-    }
-    catch(const std::exception&)
-    {
-        return false;
-    }
-}
 }
 #endif
 
@@ -94,7 +73,6 @@ bool UpdateResourceAccess::isInstalled()
 
 UpdateDownloadResult UpdateResourceAccess::downloadUpdate([[maybe_unused]] const std::function<void(int)>& onProgress)
 {
-    UpdateDownloadResult result;
 #ifdef PADISH_UPDATER
     try
     {
@@ -102,36 +80,42 @@ UpdateDownloadResult UpdateResourceAccess::downloadUpdate([[maybe_unused]] const
         std::optional<Velopack::UpdateInfo> update = manager->CheckForUpdates();
         if(!update)
         {
-            return result;
+            return UpdateStatus::UpToDate{};
         }
 
         std::function<void(int)> report = onProgress;
         manager->DownloadUpdates(*update, &reportProgress, &report);
-        result.version = update->TargetFullRelease.Version;
+        return UpdateStatus::Ready{ update->TargetFullRelease.Version };
     }
     catch(const std::exception&)
     {
-        result.failed = true;
+        return UpdateStatus::Failed{};
     }
 #else
-    result.failed = true;
-#endif
-    return result;
-}
-
-bool UpdateResourceAccess::applyUpdateOnExit()
-{
-#ifdef PADISH_UPDATER
-    return applyPendingUpdate(false);
-#else
-    return false;
+    return UpdateStatus::Failed{};
 #endif
 }
 
-bool UpdateResourceAccess::applyUpdateAndRestart()
+bool UpdateResourceAccess::applyUpdate([[maybe_unused]] bool restarting)
 {
 #ifdef PADISH_UPDATER
-    return applyPendingUpdate(true);
+    try
+    {
+        std::unique_ptr<Velopack::UpdateManager> manager = openUpdateManager();
+        std::optional<Velopack::VelopackAsset> pending = manager->UpdatePendingRestart();
+        if(!pending)
+        {
+            return false;
+        }
+
+        // Updating on the way out happens after padish's windows have gone, so it does so without a progress window.
+        manager->WaitExitThenApplyUpdates(*pending, !restarting, restarting);
+        return true;
+    }
+    catch(const std::exception&)
+    {
+        return false;
+    }
 #else
     return false;
 #endif

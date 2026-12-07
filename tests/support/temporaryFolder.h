@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <doctest/doctest.h>
@@ -61,6 +63,19 @@ inline void createFile(const wxString& path, const std::string& bytes)
 {
     wxFile file(path, wxFile::write);
     file.Write(bytes.data(), bytes.size());
+}
+
+// Reads the file with wxFile, not through the code under test. Empty when there's no file.
+inline std::string readFile(const wxString& path)
+{
+    if(!wxFile::Exists(path))
+    {
+        return {};
+    }
+    wxFile file(path);
+    std::string bytes(static_cast<std::size_t>(std::max<wxFileOffset>(file.Length(), 0)), '\0');
+    file.Read(bytes.data(), bytes.size());
+    return bytes;
 }
 
 //----------------------------------------------------------------------------------------------------------------------

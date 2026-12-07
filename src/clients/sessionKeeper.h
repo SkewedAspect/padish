@@ -4,8 +4,6 @@
 
 #pragma once
 
-#include <chrono>
-#include <cstdint>
 #include <map>
 #include <memory>
 #include <wx/file.h>
@@ -16,17 +14,13 @@
 // Clients
 #include "clients/editorFrame.h"
 
+// Managers
+#include "managers/session.h"
+
 // Models
 #include "models/settings.h"
 
 //----------------------------------------------------------------------------------------------------------------------
-
-// What a save wrote for an unsaved tab.
-struct WrittenSessionText
-{
-    std::uint64_t revision = 0;
-    std::chrono::steady_clock::time_point time;
-};
 
 // Keeps the open windows and documents for the next launch: restores them at launch, saves them as they change, and
 // saves them for a quit. One padish at a time keeps the session, and any other leaves it alone.

@@ -9,6 +9,9 @@
 // Engines
 #include "engines/encoding.h"
 
+// Utils
+#include "utils/text.h"
+
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace
@@ -122,11 +125,11 @@ UTF8Sequence readUTF8(std::string_view text, std::size_t offset)
     char32_t codePoint = lead & (0xFFU >> (leadInfo.length + 1));
     for(std::size_t index = 1; index < leadInfo.length; ++index)
     {
-        const auto byte = static_cast<unsigned char>(text[offset + index]);
-        if(byte < 0x80 || byte > 0xBF)
+        if(!TextUtil::isUTF8ContinuationByte(text[offset + index]))
         {
             return {};
         }
+        const auto byte = static_cast<unsigned char>(text[offset + index]);
         codePoint = (codePoint << 6U) | (byte & 0x3FU);
     }
     return { codePoint, leadInfo.length };
@@ -418,18 +421,13 @@ EncodeResult writeWindows1252(const std::string& text)
     }
     return result;
 }
-}
 
-//----------------------------------------------------------------------------------------------------------------------
-// Public API
-//----------------------------------------------------------------------------------------------------------------------
-
-DecodedText EncodingEngine::toUTF8(std::string bytes)
+DecodeResult detectAndDecode(std::string bytes)
 {
     if(hasPrefix(bytes, UTF8_BOM_BYTES) && isUTF8(bytes, UTF8_BOM_BYTES.size()))
     {
         bytes.erase(0, UTF8_BOM_BYTES.size());
-        return { Encoding::UTF8_BOM, std::move(bytes) };
+        return { Encoding::UTF8_BOM, std::move(bytes), std::nullopt };
     }
 
     // UTF-16 only when it's well-formed after its BOM.
@@ -438,7 +436,7 @@ DecodedText EncodingEngine::toUTF8(std::string bytes)
         DecodeResult decoded = decodeUTF16(bytes, UTF16LE_BOM_BYTES.size(), false);
         if(!decoded.unreadable)
         {
-            return { Encoding::UTF16LE_BOM, std::move(decoded.text) };
+            return decoded;
         }
     }
 
@@ -447,16 +445,50 @@ DecodedText EncodingEngine::toUTF8(std::string bytes)
         DecodeResult decoded = decodeUTF16(bytes, UTF16BE_BOM_BYTES.size(), true);
         if(!decoded.unreadable)
         {
-            return { Encoding::UTF16BE_BOM, std::move(decoded.text) };
+            return decoded;
         }
     }
 
     if(isUTF8(bytes, 0))
     {
-        return { Encoding::UTF8, std::move(bytes) };
+        return { Encoding::UTF8, std::move(bytes), std::nullopt };
     }
 
-    return { Encoding::WINDOWS_1252, readWindows1252(bytes) };
+    return { Encoding::WINDOWS_1252, readWindows1252(bytes), std::nullopt };
+}
+
+DecodeResult decodeAs(std::string bytes, Encoding encoding)
+{
+    switch(encoding)
+    {
+        case Encoding::UTF8:
+        case Encoding::UTF8_BOM:
+        {
+            const std::size_t start = hasPrefix(bytes, UTF8_BOM_BYTES) ? UTF8_BOM_BYTES.size() : 0;
+            return decodeUTF8(std::move(bytes), start);
+        }
+        case Encoding::UTF16LE_BOM:
+            return decodeUTF16(bytes, hasPrefix(bytes, UTF16LE_BOM_BYTES) ? UTF16LE_BOM_BYTES.size() : 0, false);
+        case Encoding::UTF16BE_BOM:
+            return decodeUTF16(bytes, hasPrefix(bytes, UTF16BE_BOM_BYTES) ? UTF16BE_BOM_BYTES.size() : 0, true);
+        case Encoding::WINDOWS_1252:
+            break;
+    }
+    return { Encoding::WINDOWS_1252, readWindows1252(bytes), std::nullopt };
+}
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Public API
+//----------------------------------------------------------------------------------------------------------------------
+
+DecodeResult EncodingEngine::toUTF8(std::string bytes, std::optional<Encoding> encoding)
+{
+    if(encoding)
+    {
+        return decodeAs(std::move(bytes), *encoding);
+    }
+    return detectAndDecode(std::move(bytes));
 }
 
 std::optional<UnencodableCharacter> EncodingEngine::findUnencodable(std::string_view text, Encoding encoding)
@@ -502,26 +534,6 @@ EncodeResult EncodingEngine::fromUTF8(std::string text, Encoding encoding)
 
     // Windows-1252 returns after the switch, so GCC and MSVC see a return on every control path.
     return writeWindows1252(text);
-}
-
-DecodeResult EncodingEngine::decode(std::string bytes, Encoding encoding)
-{
-    switch(encoding)
-    {
-        case Encoding::UTF8:
-        case Encoding::UTF8_BOM:
-        {
-            const std::size_t start = hasPrefix(bytes, UTF8_BOM_BYTES) ? UTF8_BOM_BYTES.size() : 0;
-            return decodeUTF8(std::move(bytes), start);
-        }
-        case Encoding::UTF16LE_BOM:
-            return decodeUTF16(bytes, hasPrefix(bytes, UTF16LE_BOM_BYTES) ? UTF16LE_BOM_BYTES.size() : 0, false);
-        case Encoding::UTF16BE_BOM:
-            return decodeUTF16(bytes, hasPrefix(bytes, UTF16BE_BOM_BYTES) ? UTF16BE_BOM_BYTES.size() : 0, true);
-        case Encoding::WINDOWS_1252:
-            break;
-    }
-    return { Encoding::WINDOWS_1252, readWindows1252(bytes), std::nullopt };
 }
 
 //----------------------------------------------------------------------------------------------------------------------

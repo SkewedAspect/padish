@@ -68,6 +68,7 @@ add_library(padishCore STATIC
     src/managers/settings.cpp
     src/managers/theme.cpp
     src/managers/update.cpp
+    src/resource-access/editorSettings.cpp
     src/resource-access/file.cpp
     src/resource-access/settings.cpp
     src/resource-access/update.cpp
@@ -130,7 +131,12 @@ target_include_directories(padishCore PRIVATE "${PROJECT_BINARY_DIR}/generated")
 add_executable(padish WIN32 MACOSX_BUNDLE
     src/clients/app.cpp
     src/clients/appIcon.cpp
+    src/clients/appInfo.cpp
+    src/clients/appSettings.cpp
+    src/clients/documentLabels.cpp
+    src/clients/documentMessages.cpp
     src/clients/editorFrame.cpp
+    src/clients/editorFrameMenus.cpp
     src/clients/editorPanel.cpp
     src/clients/editorPrintout.cpp
     src/clients/editorView.cpp
@@ -142,6 +148,7 @@ add_executable(padish WIN32 MACOSX_BUNDLE
     src/clients/settingsWindow.cpp
     src/clients/syntax.cpp
     src/clients/tabGhostFrame.cpp
+    src/clients/windowRegistry.cpp
     src/utils/app.cpp
     src/utils/colour.cpp
     src/utils/dialog.cpp

@@ -78,7 +78,6 @@ wxBitmap drawTab(wxAuiNotebook* notebook, size_t index)
 
 //----------------------------------------------------------------------------------------------------------------------
 
-// wxBORDER_NONE is a constant of a plain enum, which is signed, so the styles are combined as unsigned bits.
 TabGhostFrame::TabGhostFrame(wxAuiNotebook* notebook, size_t page)
     : wxFrame(wxGetTopLevelParent(notebook), wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
               static_cast<long>(static_cast<unsigned int>(wxBORDER_NONE) | wxFRAME_NO_TASKBAR | wxFRAME_TOOL_WINDOW |

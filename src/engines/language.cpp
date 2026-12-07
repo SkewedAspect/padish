@@ -5,10 +5,12 @@
 #include <array>
 #include <cstddef>
 #include <string>
-#include <vector>
 
 // Engines
 #include "engines/language.h"
+
+// Utils
+#include "utils/text.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -19,8 +21,6 @@ struct NamedLanguage
     std::string_view name;
     Language language;
 };
-
-constexpr Language LAST_LANGUAGE = Language::YAML;
 
 constexpr std::array WHOLE_NAMES = {
     NamedLanguage{ "CMakeLists.txt", Language::CMAKE }, NamedLanguage{ "GNUmakefile", Language::MAKEFILE },
@@ -136,64 +136,36 @@ constexpr std::array INTERPRETERS = {
     NamedLanguage{ "make", Language::MAKEFILE },
 };
 
-// vim's filetypes and Emacs's mode names without "-mode", in lowercase. Each language's padish key is here too.
+// vim's filetypes and Emacs's mode names without "-mode", in lowercase, where they aren't a language's key. Keys read
+// as modeline names too.
 constexpr std::array MODELINE_NAMES = {
     NamedLanguage{ "plaintext", Language::PLAIN_TEXT },
     NamedLanguage{ "text", Language::PLAIN_TEXT },
     NamedLanguage{ "fundamental", Language::PLAIN_TEXT },
-    NamedLanguage{ "batch", Language::BATCH },
     NamedLanguage{ "dosbatch", Language::BATCH },
     NamedLanguage{ "bat", Language::BATCH },
-    NamedLanguage{ "c", Language::C },
-    NamedLanguage{ "csharp", Language::CSHARP },
     NamedLanguage{ "cs", Language::CSHARP },
-    NamedLanguage{ "cpp", Language::CPP },
     NamedLanguage{ "c++", Language::CPP },
-    NamedLanguage{ "cmake", Language::CMAKE },
-    NamedLanguage{ "css", Language::CSS },
-    NamedLanguage{ "diff", Language::DIFF },
-    NamedLanguage{ "go", Language::GO },
-    NamedLanguage{ "html", Language::HTML },
     NamedLanguage{ "mhtml", Language::HTML },
-    NamedLanguage{ "ini", Language::INI },
     NamedLanguage{ "dosini", Language::INI },
     NamedLanguage{ "conf", Language::INI },
     NamedLanguage{ "conf-unix", Language::INI },
     NamedLanguage{ "conf-windows", Language::INI },
-    NamedLanguage{ "java", Language::JAVA },
-    NamedLanguage{ "javascript", Language::JAVASCRIPT },
     NamedLanguage{ "js", Language::JAVASCRIPT },
     NamedLanguage{ "js2", Language::JAVASCRIPT },
-    NamedLanguage{ "json", Language::JSON },
     NamedLanguage{ "js-json", Language::JSON },
-    NamedLanguage{ "lua", Language::LUA },
-    NamedLanguage{ "makefile", Language::MAKEFILE },
     NamedLanguage{ "make", Language::MAKEFILE },
     NamedLanguage{ "makefile-gmake", Language::MAKEFILE },
     NamedLanguage{ "makefile-bsdmake", Language::MAKEFILE },
-    NamedLanguage{ "markdown", Language::MARKDOWN },
     NamedLanguage{ "gfm", Language::MARKDOWN },
-    NamedLanguage{ "perl", Language::PERL },
     NamedLanguage{ "cperl", Language::PERL },
-    NamedLanguage{ "php", Language::PHP },
-    NamedLanguage{ "powershell", Language::POWERSHELL },
     NamedLanguage{ "ps1", Language::POWERSHELL },
-    NamedLanguage{ "python", Language::PYTHON },
-    NamedLanguage{ "ruby", Language::RUBY },
-    NamedLanguage{ "rust", Language::RUST },
-    NamedLanguage{ "shell", Language::SHELL },
     NamedLanguage{ "sh", Language::SHELL },
     NamedLanguage{ "bash", Language::SHELL },
     NamedLanguage{ "zsh", Language::SHELL },
     NamedLanguage{ "shell-script", Language::SHELL },
-    NamedLanguage{ "sql", Language::SQL },
-    NamedLanguage{ "swift", Language::SWIFT },
-    NamedLanguage{ "toml", Language::TOML },
     NamedLanguage{ "conf-toml", Language::TOML },
-    NamedLanguage{ "typescript", Language::TYPESCRIPT },
-    NamedLanguage{ "xml", Language::XML },
     NamedLanguage{ "nxml", Language::XML },
-    NamedLanguage{ "yaml", Language::YAML },
 };
 
 // A template, so each name table can stay a constexpr array of its own size, made when padish is compiled with nothing
@@ -209,19 +181,6 @@ std::optional<Language> findName(const std::array<NamedLanguage, Size>& table, s
         }
     }
     return std::nullopt;
-}
-
-std::string toLowerASCII(std::string_view text)
-{
-    std::string lower(text);
-    for(char& character : lower)
-    {
-        if(character >= 'A' && character <= 'Z')
-        {
-            character = static_cast<char>(character - 'A' + 'a');
-        }
-    }
-    return lower;
 }
 
 bool isSpace(char character)
@@ -296,23 +255,14 @@ Language LanguageEngine::detect(std::string_view fileName, std::string_view text
     const std::size_t dot = fileName.rfind('.');
     if(dot != std::string_view::npos && dot != 0)
     {
-        if(const std::optional<Language> language = findName(EXTENSIONS, toLowerASCII(fileName.substr(dot + 1))))
+        if(const std::optional<Language> language =
+               findName(EXTENSIONS, TextUtil::toLowerASCII(fileName.substr(dot + 1))))
         {
             return *language;
         }
     }
 
     return detectShebang(text).value_or(Language::PLAIN_TEXT);
-}
-
-std::vector<Language> LanguageEngine::listLanguages()
-{
-    std::vector<Language> languages;
-    for(int index = 0; index <= static_cast<int>(LAST_LANGUAGE); ++index)
-    {
-        languages.push_back(static_cast<Language>(index));
-    }
-    return languages;
 }
 
 std::string_view LanguageEngine::toKey(Language language)
@@ -378,14 +328,14 @@ std::string_view LanguageEngine::toKey(Language language)
         case Language::XML:
             return "xml";
         case Language::YAML:
-            break;
+            return "yaml";
     }
-    return "yaml";
+    return "plainText";
 }
 
 std::optional<Language> LanguageEngine::fromKey(std::string_view key)
 {
-    for(const Language language : listLanguages())
+    for(const Language language : LANGUAGES)
     {
         if(toKey(language) == key)
         {
@@ -398,12 +348,16 @@ std::optional<Language> LanguageEngine::fromKey(std::string_view key)
 // vim joins filetypes with dots, as in cpp.doxygen, and Emacs 29 names its tree-sitter modes python-ts-mode.
 std::optional<Language> LanguageEngine::fromModelineName(std::string_view name)
 {
-    std::string lower = toLowerASCII(name.substr(0, name.find('.')));
+    std::string lower = TextUtil::toLowerASCII(name.substr(0, name.find('.')));
     const std::string_view treeSitterSuffix = "-ts";
     if(lower.size() > treeSitterSuffix.size() &&
        std::string_view(lower).substr(lower.size() - treeSitterSuffix.size()) == treeSitterSuffix)
     {
         lower.resize(lower.size() - treeSitterSuffix.size());
+    }
+    if(const std::optional<Language> language = fromKey(lower))
+    {
+        return language;
     }
     return findName(MODELINE_NAMES, lower);
 }

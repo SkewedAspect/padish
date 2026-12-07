@@ -6,7 +6,6 @@
 #include <array>
 #include <cstddef>
 #include <initializer_list>
-#include <limits>
 #include <map>
 #include <memory>
 #include <new>
@@ -15,12 +14,8 @@
 #include <variant>
 #include <vector>
 #include <wx/app.h>
-#include <wx/config.h>
-#include <wx/control.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
-#include <wx/log.h>
-#include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/numdlg.h>
 #include <wx/print.h>
@@ -32,35 +27,33 @@
 #include <wx/weakref.h>
 
 // Clients
+#include "clients/app.h"
 #include "clients/appIcon.h"
+#include "clients/appSettings.h"
+#include "clients/documentLabels.h"
+#include "clients/documentMessages.h"
 #include "clients/editorFrame.h"
+#include "clients/editorFrameCommands.h"
 #include "clients/editorPrintout.h"
-#include "clients/fontDialog.h"
 #include "clients/nativeTabArt.h"
 #include "clients/printPreviewFrame.h"
-#include "clients/syntax.h"
+#include "clients/windowRegistry.h"
 
 // Managers
 #include "managers/document.h"
-#include "managers/settings.h"
 #include "managers/theme.h"
 #include "managers/update.h"
-
-// Resource Access
-#include "resource-access/settings.h"
 
 // Utils
 #include "utils/app.h"
 #include "utils/dialog.h"
-#include "utils/font.h"
+#include "utils/overloaded.h"
 #include "utils/print.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
 namespace
 {
-constexpr const wchar_t* OUT_OF_MEMORY_DETAILS = L"There isn’t enough memory to hold it.";
-
 enum StatusField
 {
     POSITION_FIELD,
@@ -71,147 +64,15 @@ enum StatusField
     STATUS_FIELD_COUNT,
 };
 
-// Menu commands without a wxWidgets stock ID.
-enum MenuCommand
-{
-    FIND_NEXT = wxID_HIGHEST + 1,
-    FIND_PREVIOUS,
-    GO_TO_LINE,
-    WORD_WRAP,
-    LINE_NUMBERS,
-    STATUS_BAR,
-    NEW_TAB,
-    CLOSE_WINDOW,
-    RELOAD_FROM_DISK,
-    NEXT_TAB,
-    PREVIOUS_TAB,
-    CLEAR_RECENT_FILES,
-    LINE_ENDING_LF,
-    LINE_ENDING_CRLF,
-    LINE_ENDING_CR,
-    ENCODING_UTF8,
-    ENCODING_UTF8_BOM,
-    ENCODING_UTF16LE,
-    ENCODING_UTF16BE,
-    ENCODING_WINDOWS_1252,
-    REOPEN_UTF8,
-    REOPEN_UTF16LE,
-    REOPEN_UTF16BE,
-    REOPEN_WINDOWS_1252,
-    INDENT_USING_SPACES,
-    USE_DEFAULT_SETTINGS,
-    AUTOMATIC_LANGUAGE,
-    PROJECT_PAGE,
-    REPORT_BUG,
-    CHECK_FOR_UPDATES,
-    RESTART_TO_UPDATE,
-    HIDE_UPDATE_BAR,
-
-    // Open Recent's files take the IDs from here up to RECENT_FILE_LAST, so this stays the last command.
-    RECENT_FILE,
-};
-
-constexpr int RECENT_FILE_LAST = RECENT_FILE + static_cast<int>(SettingsManager::MAX_RECENT_FILES) - 1;
-
-// Format > Tab Width's items take the IDs after Open Recent's, one per width in TAB_WIDTHS, and View > Language's the
-// IDs after those, one per language.
-constexpr int TAB_WIDTH_FIRST = RECENT_FILE_LAST + 1;
-constexpr int TAB_WIDTH_LAST = TAB_WIDTH_FIRST + static_cast<int>(TAB_WIDTHS.size()) - 1;
-constexpr int LANGUAGE_FIRST = TAB_WIDTH_LAST + 1;
-
-// Format > Line Endings' items, with the line ending each converts to and Scintilla's mode for giving it to new lines.
-struct LineEndingCommand
-{
-    int command;
-    LineEnding lineEnding;
-    int eolMode;
-};
-
-constexpr std::array LINE_ENDING_COMMANDS = {
-    LineEndingCommand{ LINE_ENDING_LF, LineEnding::LF, wxSTC_EOL_LF },
-    LineEndingCommand{ LINE_ENDING_CRLF, LineEnding::CRLF, wxSTC_EOL_CRLF },
-    LineEndingCommand{ LINE_ENDING_CR, LineEnding::CR, wxSTC_EOL_CR },
-};
-
-// A Format > Encoding or File > Reopen with Encoding item, with the encoding it chooses.
-struct EncodingCommand
-{
-    int command;
-    Encoding encoding;
-};
-
-// Format > Encoding chooses what saving writes, so its items are radio items, checked by the tab's.
-constexpr std::array CHANGE_ENCODING_COMMANDS = {
-    EncodingCommand{ ENCODING_UTF8, Encoding::UTF8 },
-    EncodingCommand{ ENCODING_UTF8_BOM, Encoding::UTF8_BOM },
-    EncodingCommand{ ENCODING_UTF16LE, Encoding::UTF16LE_BOM },
-    EncodingCommand{ ENCODING_UTF16BE, Encoding::UTF16BE_BOM },
-    EncodingCommand{ ENCODING_WINDOWS_1252, Encoding::WINDOWS_1252 },
-};
-
-// File > Reopen with Encoding reads the file again in the encoding chosen. UTF-8 reads the same with a BOM or without,
-// and the tab keeps what the file has, so it's offered once.
-constexpr std::array REOPEN_ENCODING_COMMANDS = {
-    EncodingCommand{ REOPEN_UTF8, Encoding::UTF8 },
-    EncodingCommand{ REOPEN_UTF16LE, Encoding::UTF16LE_BOM },
-    EncodingCommand{ REOPEN_UTF16BE, Encoding::UTF16BE_BOM },
-    EncodingCommand{ REOPEN_WINDOWS_1252, Encoding::WINDOWS_1252 },
-};
-
-// The windows that have been active, the most recent first: wxTopLevelWindows keeps the order they were made in.
-std::vector<wxWeakRef<EditorFrame>> activationOrder;
-
-// PadishApp::OnInit() makes the config one before any window opens.
-SettingsResourceAccess& getSettingsConfig()
-{
-    return static_cast<SettingsResourceAccess&>(*wxConfig::Get());
-}
-
-wxMenu* buildChangeEncodingMenu()
-{
-    auto* menu = new wxMenu();
-    for(const EncodingCommand& item : CHANGE_ENCODING_COMMANDS)
-    {
-        menu->AppendRadioItem(item.command, EditorPanel::formatEncoding(item.encoding));
-    }
-    return menu;
-}
-
-wxMenu* buildReopenMenu()
-{
-    auto* menu = new wxMenu();
-    for(const EncodingCommand& item : REOPEN_ENCODING_COMMANDS)
-    {
-        menu->Append(item.command, EditorPanel::formatEncoding(item.encoding));
-    }
-    return menu;
-}
-
-wxString formatLineEnding(LineEnding lineEnding)
-{
-    switch(lineEnding)
-    {
-        case LineEnding::CRLF:
-            return "CRLF";
-        case LineEnding::CR:
-            return "CR";
-        case LineEnding::MIXED:
-            return "Mixed";
-        case LineEnding::LF:
-        case LineEnding::NONE:
-            break;
-    }
-    return "LF";
-}
-
 // What the Tab key inserts and the width that matters for it, then the other width when a modeline sets the two apart,
 // as vim's ts=8 sw=4 does.
 wxString formatIndentation(const EditorSettingsModel& settings)
 {
+    const int indentWidth = getIndentWidth(settings);
     if(settings.useSpacesForIndent)
     {
-        wxString text = wxString::Format("Spaces: %d", settings.indentWidth);
-        if(settings.tabWidth != settings.indentWidth)
+        wxString text = wxString::Format("Spaces: %d", indentWidth);
+        if(settings.tabWidth != indentWidth)
         {
             text += wxString::Format(", Tab Width: %d", settings.tabWidth);
         }
@@ -219,9 +80,9 @@ wxString formatIndentation(const EditorSettingsModel& settings)
     }
 
     wxString text = wxString::Format("Tabs: %d", settings.tabWidth);
-    if(settings.indentWidth != settings.tabWidth)
+    if(indentWidth != settings.tabWidth)
     {
-        text += wxString::Format(", Indent: %d", settings.indentWidth);
+        text += wxString::Format(", Indent: %d", indentWidth);
     }
     return text;
 }
@@ -230,74 +91,8 @@ wxString formatIndentation(const EditorSettingsModel& settings)
 wxString formatTabName(const EditorPanel& panel)
 {
     const wxString name = panel.getDisplayName();
-    return panel.getEditor()->GetModify() ? L"• " + name : name;
+    return panel.isModified() ? L"• " + name : name;
 }
-
-// Paper is white, so a printout takes the light mode theme whatever mode the window is in.
-ThemeModel loadPaperTheme()
-{
-    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
-    return ThemeManager::loadTheme(ThemeManager::getThemesFolder(AppUtil::getDataFolder()), settings.lightTheme, false);
-}
-
-// wxWidgets shows macOS's print panel with the highest page as the last of a range to print, 9999 when nothing set it,
-// which chooses "Range from 1 to 9999" over All Pages. The largest int is what macOS keeps for all pages, so the panel
-// chooses All Pages; wxWidgets replaces it with the real page count after the panel closes.
-wxPrintDialogData buildPrintDialogData(const wxPageSetupDialogData& pageSetup)
-{
-    wxPrintDialogData printDialogData(pageSetup.GetPrintData());
-#ifdef __WXOSX__
-    printDialogData.SetMaxPage(std::numeric_limits<int>::max());
-#endif
-    return printDialogData;
-}
-
-// Prints after the printer's dialog, or without it when not asked to. On success the page setup keeps the printer and
-// paper chosen; a failure is reported and a cancel isn't.
-bool printPages(wxWindow* parent, wxPrinter& printer, wxPrintout& printout, wxPageSetupDialogData& pageSetup,
-                const wxString& name, bool showDialog)
-{
-    if(printer.Print(parent, &printout, showDialog))
-    {
-        pageSetup.SetPrintData(printer.GetPrintDialogData().GetPrintData());
-        return true;
-    }
-    if(PrintUtil::hasFailed(printout))
-    {
-        DialogUtil::showError(parent, wxString::Format(L"Couldn’t print “%s”.", name),
-                              L"The system couldn’t start printing.");
-    }
-    return false;
-}
-
-// wxWidgets' preview prints through a printer of its own and forgets the printer chosen, so this one prints as File >
-// Print... does.
-class EditorPrintPreview : public wxPrintPreview
-{
-public:
-    EditorPrintPreview(wxPrintout* previewPrintout, wxPrintout* printPrintout, wxPrintDialogData* printDialogData,
-                       wxPageSetupDialogData& pageSetup, wxString name)
-        : wxPrintPreview(previewPrintout, printPrintout, printDialogData),
-          _pageSetup(pageSetup),
-          _name(std::move(name))
-    {
-    }
-
-    bool Print(bool interactive) override
-    {
-        wxPrintout* printout = GetPrintoutForPrinting();
-        if(printout == nullptr)
-        {
-            return false;
-        }
-        wxPrinter printer(&GetPrintDialogData());
-        return printPages(GetFrame(), printer, *printout, _pageSetup, _name, interactive);
-    }
-
-private:
-    wxPageSetupDialogData& _pageSetup;
-    wxString _name;
-};
 
 // PCRE2 describes a problem in lowercase, without a full stop.
 wxString formatPatternError(const std::string& error)
@@ -308,33 +103,6 @@ wxString formatPatternError(const std::string& error)
         return description;
     }
     return description.Left(1).Upper() + description.Mid(1) + ".";
-}
-
-// Each file's name, followed by its folder's name when another file in the list has the same name, as macOS does.
-std::vector<wxString> formatRecentFileLabels(const std::vector<wxString>& paths)
-{
-    std::vector<wxString> names;
-    names.reserve(paths.size());
-    for(const wxString& path : paths)
-    {
-        names.push_back(wxFileName(path).GetFullName());
-    }
-
-    std::vector<wxString> labels;
-    labels.reserve(paths.size());
-    for(std::size_t index = 0; index < paths.size(); ++index)
-    {
-        wxString label = names[index];
-        if(std::count(names.begin(), names.end(), label) > 1)
-        {
-            const wxArrayString folders = wxFileName(paths[index]).GetDirs();
-            label += L" — " + (folders.empty() ? wxString("/") : folders.Last());
-        }
-
-        // An & in a menu label marks the letter after it as the item's mnemonic.
-        labels.push_back(wxControl::EscapeMnemonics(label));
-    }
-    return labels;
 }
 
 // wxWidgets 3.3 renamed GeometrySerializer to GeometryStore, deprecating the old name, and padish also builds with 3.2.
@@ -396,13 +164,9 @@ private:
 
 // The event type's initializer, wxNewEventType(), only increments a counter.
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-wxDEFINE_EVENT(EVT_SETTINGS_CHANGED, wxCommandEvent);
-// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 wxDEFINE_EVENT(EVT_SAVE_SESSION, wxCommandEvent);
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 wxDEFINE_EVENT(EVT_SAVE_SESSION_SOON, wxCommandEvent);
-// NOLINTNEXTLINE(bugprone-throwing-static-initialization)
-wxDEFINE_EVENT(EVT_SAVE_SESSION_FOR_QUIT, wxCommandEvent);
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
 wxDEFINE_EVENT(EVT_CHECK_FOR_UPDATES, wxCommandEvent);
 // NOLINTNEXTLINE(bugprone-throwing-static-initialization)
@@ -443,13 +207,14 @@ void EditorFrame::_buildWindow()
 {
     SetIcons(AppIcon::load());
 
-    _buildStatusBar(SettingsManager::load(*wxConfig::Get()));
+    _buildStatusBar(AppSettings::load());
     _buildNotebook();
     _buildUpdateBar();
     _buildMenuBar();
 
     Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) { _onClose(event); });
-    Bind(EVT_SETTINGS_CHANGED, [this](wxCommandEvent&) { _applySettings(SettingsManager::load(*wxConfig::Get())); });
+    Bind(EVT_SETTINGS_CHANGED, [this](wxCommandEvent&) { _applySettings(AppSettings::load()); });
+    Bind(EVT_RECENT_FILES_CHANGED, [this](wxCommandEvent&) { _updateRecentFilesMenu(); });
 
     // The editor keeps keyboard focus while its window is in the background, so Scintilla would keep blinking the
     // caret, waking padish twice a second. Without focus it stops the timer and hides the caret, as macOS editors do
@@ -466,15 +231,7 @@ void EditorFrame::_buildWindow()
              if(event.GetActive())
              {
                  _checkDiskSoon();
-
-                 // Gone windows leave empty references, which go too.
-                 const auto isThisOrGone = [this](const wxWeakRef<EditorFrame>& frame)
-                 {
-                     return frame.get() == nullptr || frame.get() == this;
-                 };
-                 activationOrder.erase(std::remove_if(activationOrder.begin(), activationOrder.end(), isThisOrGone),
-                                       activationOrder.end());
-                 activationOrder.insert(activationOrder.begin(), wxWeakRef<EditorFrame>(this));
+                 WindowRegistry::noteActivated(*this);
              }
              event.Skip();
          });
@@ -484,7 +241,7 @@ void EditorFrame::_buildWindow()
     Bind(wxEVT_SYS_COLOUR_CHANGED,
          [this](wxSysColourChangedEvent& event)
          {
-             const ThemeModel theme = loadTheme(SettingsManager::load(*wxConfig::Get()));
+             const ThemeModel theme = AppSettings::loadTheme(AppSettings::load());
              for(EditorPanel* panel : listPanels())
              {
                  panel->applyTheme(theme);
@@ -505,72 +262,40 @@ void EditorFrame::_buildWindow()
              event.Skip();
          });
 
-    // The editors' events come up through their tabs.
-    //
-    // Scintilla reports leaving the save point in the middle of an insert or a delete, before it has finished the
-    // change, so everything here waits until it's done. On GTK a new tab label draws the whole window at once, and an
-    // editor drawn mid-change can put the error squiggle on a run of width 0, which wxWidgets asserts on.
-    const auto onSavePoint = [this](wxStyledTextEvent& event)
-    {
-        const wxWeakRef<EditorPanel> panel = _findPanel(event.GetEventObject());
-        CallAfter(
-            [this, panel]
-            {
-                if(panel)
-                {
-                    _updateTabLabel(panel);
-                }
-                _updateTitle();
-
-                // Saving, or changing a saved document, decides whether the session needs its text.
-                _sendAppEvent(EVT_SAVE_SESSION);
-            });
-    };
-    Bind(wxEVT_STC_SAVEPOINTREACHED, onSavePoint);
-    Bind(wxEVT_STC_SAVEPOINTLEFT, onSavePoint);
+    // The tabs' and the editors' events come up through the notebook.
+    Bind(EVT_DOCUMENT_CHANGED, [this](wxCommandEvent& event) { _onDocumentChanged(event); });
     Bind(wxEVT_STC_UPDATEUI,
          [this](wxStyledTextEvent& event)
          {
              _updatePosition();
 
-             // The event's flags say what changed, and Scintilla also sets this one when it restyles the text. They're
-             // signed ints, so they're compared as unsigned bits.
-             const auto updated = static_cast<unsigned int>(event.GetUpdated());
-             if((updated & static_cast<unsigned int>(wxSTC_UPDATE_CONTENT)) != 0)
+             // Scintilla also reports restyling as a change of content.
+             if((static_cast<unsigned int>(event.GetUpdated()) & wxSTC_UPDATE_CONTENT) != 0)
              {
                  _sendAppEvent(EVT_SAVE_SESSION_SOON);
              }
          });
-    Bind(EVT_DOCUMENT_SAVED_AS, [](wxCommandEvent& event) { _addRecentFile(event.GetString()); });
-    Bind(EVT_LANGUAGE_DETECTED, [this](wxCommandEvent&) { _updateDocumentStatus(); });
-    Bind(EVT_EDITOR_SETTINGS_APPLIED, [this](wxCommandEvent&) { _updateDocumentStatus(); });
+    Bind(EVT_DOCUMENT_SAVED_AS, [](wxCommandEvent& event) { AppSettings::addRecentFile(event.GetString()); });
 
-    // Sent once for each undo and redo, after the tab has looked at its line endings again, and for an encoding's undo
-    // and redo after the tab has taken the encoding.
-    Bind(wxEVT_STC_MODIFIED,
-         [this](wxStyledTextEvent& event)
+    // The tabs' drop targets queue the files dropped on them.
+    Bind(wxEVT_DROP_FILES,
+         [this](wxDropFilesEvent& event)
          {
-             _updateDocumentStatus();
-             event.Skip();
+             // The event holds the paths in an array of its own, as long as it says.
+             const wxString* files = event.GetFiles();
+             const std::vector<wxString> paths(files, files + event.GetNumberOfFiles());
+             for(const wxString& path : paths)
+             {
+                 openFile(path);
+             }
          });
 }
 
 void EditorFrame::_buildNotebook()
 {
-    // The notebook's styles are constants of a plain enum, which is signed, so they're combined as unsigned bits.
-    unsigned int style = 0;
-    for(const wxAuiNotebookOption option : {
-            wxAUI_NB_TOP,
-            wxAUI_NB_TAB_MOVE,
-            wxAUI_NB_TAB_EXTERNAL_MOVE,
-            wxAUI_NB_SCROLL_BUTTONS,
-            wxAUI_NB_WINDOWLIST_BUTTON,
-            wxAUI_NB_CLOSE_ON_ALL_TABS,
-            wxAUI_NB_MIDDLE_CLICK_CLOSE,
-        })
-    {
-        style |= static_cast<unsigned int>(option);
-    }
+    const unsigned int style = static_cast<unsigned int>(wxAUI_NB_TOP) | wxAUI_NB_TAB_MOVE |
+                               wxAUI_NB_TAB_EXTERNAL_MOVE | wxAUI_NB_SCROLL_BUTTONS | wxAUI_NB_WINDOWLIST_BUTTON |
+                               wxAUI_NB_CLOSE_ON_ALL_TABS | wxAUI_NB_MIDDLE_CLICK_CLOSE;
     _notebook = new wxAuiNotebook(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, static_cast<long>(style));
 
 #if !wxCHECK_VERSION(3, 3, 0)
@@ -591,7 +316,7 @@ void EditorFrame::_buildNotebook()
                     [this](wxAuiNotebookEvent& event)
                     {
                         auto* source = dynamic_cast<EditorFrame*>(wxGetTopLevelParent(event.GetDragSource()));
-                        if(_findFrameAt(wxGetMousePosition(), source) == this)
+                        if(WindowRegistry::findFrameAt(wxGetMousePosition(), source) == this)
                         {
                             event.Allow();
                         }
@@ -621,552 +346,6 @@ void EditorFrame::_buildNotebook()
                     });
 }
 
-void EditorFrame::_buildMenuBar()
-{
-    auto* fileMenu = new wxMenu();
-    fileMenu->Append(NEW_TAB, "New &Tab\tCtrl+T");
-    fileMenu->Append(wxID_NEW, "&New Window\tCtrl+N");
-    fileMenu->Append(wxID_OPEN);
-    _recentFilesMenu = new wxMenu();
-    fileMenu->AppendSubMenu(_recentFilesMenu, "Open &Recent");
-    _updateRecentFilesMenu();
-    fileMenu->AppendSeparator();
-    fileMenu->Append(wxID_CLOSE, "&Close Tab\tCtrl+W");
-    fileMenu->Append(CLOSE_WINDOW, "Close &Window\tCtrl+Shift+W");
-    fileMenu->Append(wxID_SAVE);
-    fileMenu->Append(wxID_SAVEAS);
-    fileMenu->Append(RELOAD_FROM_DISK, "Reload from &Disk");
-    fileMenu->AppendSubMenu(buildReopenMenu(), "Reopen with &Encoding");
-    fileMenu->AppendSeparator();
-
-    // PadishApp keeps the page set up for every window, so it answers these.
-    fileMenu->Append(wxID_PRINT_SETUP, "Page Set&up...\tCtrl+Shift+P");
-    fileMenu->Append(wxID_PREVIEW, "Print Pre&view");
-    fileMenu->Append(wxID_PRINT, "&Print...\tCtrl+P");
-    fileMenu->AppendSeparator();
-    fileMenu->Append(wxID_EXIT);
-
-    auto* editMenu = new wxMenu();
-    editMenu->Append(wxID_UNDO);
-    editMenu->Append(wxID_REDO);
-    editMenu->AppendSeparator();
-    editMenu->Append(wxID_CUT);
-    editMenu->Append(wxID_COPY);
-    editMenu->Append(wxID_PASTE);
-    editMenu->Append(wxID_SELECTALL);
-    editMenu->AppendSeparator();
-    editMenu->Append(wxID_FIND);
-    editMenu->Append(FIND_NEXT, "Find &Next\tCtrl+G");
-    editMenu->Append(FIND_PREVIOUS, "Find &Previous\tCtrl+Shift+G");
-    // The stock shortcut for Replace is Ctrl+H, which on macOS is Cmd+H, Hide.
-    editMenu->Append(wxID_REPLACE, "Rep&lace...\tCtrl+Alt+F");
-    editMenu->AppendSeparator();
-    editMenu->Append(GO_TO_LINE, "&Go To Line...\tCtrl+L");
-
-    // On macOS, wxWidgets moves this to the app menu, along with the separator before it. PadishApp opens the window.
-    editMenu->AppendSeparator();
-    editMenu->Append(wxID_PREFERENCES, "&Settings...\tCtrl+,");
-
-    auto* formatMenu = new wxMenu();
-    formatMenu->Append(wxID_SELECT_FONT, "&Font...");
-    formatMenu->AppendCheckItem(WORD_WRAP, "&Word Wrap");
-
-    // Check items, not radio items: a width a modeline sets may be none of these, and a radio group always has one
-    // checked.
-    auto* tabWidthMenu = new wxMenu();
-    for(std::size_t index = 0; index < TAB_WIDTHS.size(); ++index)
-    {
-        tabWidthMenu->AppendCheckItem(TAB_WIDTH_FIRST + static_cast<int>(index),
-                                      wxString::Format("&%d", TAB_WIDTHS.at(index)));
-    }
-    formatMenu->AppendSubMenu(tabWidthMenu, "&Tab Width");
-    formatMenu->AppendCheckItem(INDENT_USING_SPACES, "&Indent Using Spaces");
-    auto* lineEndingMenu = new wxMenu();
-    lineEndingMenu->AppendRadioItem(LINE_ENDING_LF, "&LF (macOS, Linux)");
-    lineEndingMenu->AppendRadioItem(LINE_ENDING_CRLF, "&CRLF (Windows)");
-    lineEndingMenu->AppendRadioItem(LINE_ENDING_CR, "C&R (classic Mac OS)");
-    formatMenu->AppendSubMenu(lineEndingMenu, "&Line Endings");
-    formatMenu->AppendSubMenu(buildChangeEncodingMenu(), "&Encoding");
-    formatMenu->AppendSeparator();
-    formatMenu->Append(USE_DEFAULT_SETTINGS, "Use &Default Settings");
-
-    auto* viewMenu = new wxMenu();
-    viewMenu->Append(wxID_ZOOM_IN, "Zoom &In\tCtrl+=");
-    viewMenu->Append(wxID_ZOOM_OUT, "Zoom &Out\tCtrl+-");
-    viewMenu->Append(wxID_ZOOM_100, "&Actual Size\tCtrl+0");
-    viewMenu->AppendSeparator();
-    viewMenu->AppendSubMenu(_buildLanguageMenu(), "Lan&guage");
-    viewMenu->AppendCheckItem(LINE_NUMBERS, "&Line Numbers");
-    viewMenu->AppendCheckItem(STATUS_BAR, "&Status Bar");
-    viewMenu->AppendSeparator();
-    viewMenu->Append(NEXT_TAB, "Show &Next Tab\tCtrl+Shift+]");
-    viewMenu->Append(PREVIOUS_TAB, "Show &Previous Tab\tCtrl+Shift+[");
-
-    // On macOS, wxWidgets moves About to the app menu and hides the separator before it, and macOS gives the menu
-    // titled Help its search field. PadishApp shows the About box.
-    auto* helpMenu = new wxMenu();
-    helpMenu->Append(PROJECT_PAGE, "Padish on &GitHub");
-    helpMenu->Append(REPORT_BUG, "&Report a Bug...");
-#ifndef __WXOSX__
-    if(UpdateManager::isAvailable())
-    {
-        helpMenu->Append(CHECK_FOR_UPDATES, "Check for &Updates...");
-    }
-#endif
-    helpMenu->AppendSeparator();
-    helpMenu->Append(wxID_ABOUT, "&About Padish");
-
-    // The menu bar owns its menus and the frame owns the menu bar.
-    auto* menuBar = new wxMenuBar();
-    menuBar->Append(fileMenu, "&File");
-    menuBar->Append(editMenu, "&Edit");
-    menuBar->Append(formatMenu, "F&ormat");
-    menuBar->Append(viewMenu, "&View");
-    menuBar->Append(helpMenu, "&Help");
-    SetMenuBar(menuBar);
-
-#ifdef __WXOSX__
-    // Mac apps put it in the app menu, after About.
-    if(UpdateManager::isAvailable())
-    {
-        menuBar->OSXGetAppleMenu()->Insert(1, CHECK_FOR_UPDATES, "Check for Updates...");
-    }
-#endif
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _sendAppEvent(EVT_CHECK_FOR_UPDATES); }, CHECK_FOR_UPDATES);
-
-    // wxWidgets reports a browser that fails to open.
-    Bind(wxEVT_MENU, [](wxCommandEvent&) { wxLaunchDefaultBrowser(AppUtil::getHomepage()); }, PROJECT_PAGE);
-    Bind(wxEVT_MENU, [](wxCommandEvent&) { wxLaunchDefaultBrowser(AppUtil::getBugReportUrl()); }, REPORT_BUG);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _addPanel(); }, NEW_TAB);
-    // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
-    Bind(wxEVT_MENU, [](wxCommandEvent&) { (new EditorFrame())->Show(); }, wxID_NEW);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _onOpen(); }, wxID_OPEN);
-
-    // Both commands rebuild the Open Recent menu, which would delete the item whose command is still running.
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent& event)
-        {
-            const std::vector<wxString> paths = SettingsManager::loadRecentFiles(*wxConfig::Get());
-            const auto index = static_cast<std::size_t>(event.GetId() - RECENT_FILE);
-            if(index < paths.size())
-            {
-                CallAfter([this, path = paths[index]] { _openRecentFile(path); });
-            }
-        },
-        RECENT_FILE, RECENT_FILE_LAST);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            CallAfter(
-                []
-                {
-                    SettingsManager::clearRecentFiles(getSettingsConfig());
-                    _updateAllRecentFilesMenus();
-                });
-        },
-        CLEAR_RECENT_FILES);
-
-    // While another window is in front, such as Settings, which has no menu bar of its own, macOS shows this window's
-    // menus and sends their commands here. Close Tab and Close Window then close the window in front, and the commands
-    // for this window's tabs are greyed out, which also turns off their shortcuts.
-    for(const int command : std::initializer_list<int>{
-            NEW_TAB,
-            wxID_SAVE,
-            wxID_SELECT_FONT,
-            wxID_SAVEAS,
-            wxID_FIND,
-            FIND_NEXT,
-            FIND_PREVIOUS,
-            wxID_REPLACE,
-            GO_TO_LINE,
-            wxID_ZOOM_IN,
-            wxID_ZOOM_OUT,
-            wxID_ZOOM_100,
-            NEXT_TAB,
-            PREVIOUS_TAB,
-        })
-    {
-        Bind(
-            wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& event) { event.Enable(_findWindowInFront() == nullptr); },
-            command);
-    }
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            if(!_closeWindowInFront())
-            {
-                _closePanel(_getActivePanel());
-            }
-        },
-        wxID_CLOSE);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            if(!_closeWindowInFront())
-            {
-                Close();
-            }
-        },
-        CLOSE_WINDOW);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            EditorPanel* panel = _getActivePanel();
-            panel->save();
-            _updateTabLabel(panel);
-            _updateTitle();
-            _updateDocumentStatus();
-        },
-        wxID_SAVE);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            EditorPanel* panel = _getActivePanel();
-            panel->saveAs();
-            _updateTabLabel(panel);
-            _updateTitle();
-            _updateDocumentStatus();
-        },
-        wxID_SAVEAS);
-    Bind(
-        wxEVT_UPDATE_UI,
-        [this](wxUpdateUIEvent& event)
-        {
-            const EditorPanel* panel = _getActivePanel();
-            event.Enable(panel != nullptr && !panel->getDocument().path.empty() && panel->getEditor()->GetModify() &&
-                         _findWindowInFront() == nullptr);
-        },
-        RELOAD_FROM_DISK);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _reloadFromDisk(_getActivePanel()); }, RELOAD_FROM_DISK);
-
-    _bindEncodingCommands();
-    _bindPrintCommands();
-
-    // Cut, Copy, Paste and Select All go to whichever control has focus, but wxWidgets sends Undo and Redo to the frame
-    // even when a text field in the find dialog has focus.
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            wxStyledTextCtrl* editor = _getActivePanel()->getEditor();
-            if(FindFocus() == editor)
-            {
-                editor->Undo();
-            }
-        },
-        wxID_UNDO);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            wxStyledTextCtrl* editor = _getActivePanel()->getEditor();
-            if(FindFocus() == editor)
-            {
-                editor->Redo();
-            }
-        },
-        wxID_REDO);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->Cut(); }, wxID_CUT);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->Copy(); }, wxID_COPY);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->Paste(); }, wxID_PASTE);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->SelectAll(); }, wxID_SELECTALL);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _openFindDialog(false); }, wxID_FIND);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _findAgain(FindDirection::NEXT); }, FIND_NEXT);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _findAgain(FindDirection::PREVIOUS); }, FIND_PREVIOUS);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _openFindDialog(true); }, wxID_REPLACE);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _goToLine(); }, GO_TO_LINE);
-
-    // Font, Word Wrap, Tab Width, Indent Using Spaces and Line Numbers set the active tab's own value and Status Bar
-    // this window's, none of them a default. Only the Settings window changes the default font. Use Default Settings
-    // clears the tab's own values.
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            EditorPanel* panel = _getActivePanel();
-            const std::optional<FontModel> font = askForFont(this, panel->getEditorSettings().font);
-            if(font)
-            {
-                EditorOverridesModel overrides = panel->getOverrides();
-                overrides.font = font;
-                panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
-            }
-        },
-        wxID_SELECT_FONT);
-
-    // The check marks follow the active tab and window, and the commands toggle what they have rather than trusting
-    // the menu's own check state, which is only up to date while the menu is open.
-    Bind(
-        wxEVT_UPDATE_UI,
-        [this](wxUpdateUIEvent& event)
-        {
-            const EditorPanel* panel = _getActivePanel();
-            event.Check(panel != nullptr && panel->getEditor()->GetWrapMode() != wxSTC_WRAP_NONE);
-            event.Enable(_findWindowInFront() == nullptr);
-        },
-        WORD_WRAP);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            EditorPanel* panel = _getActivePanel();
-            EditorOverridesModel overrides = panel->getOverrides();
-            overrides.useWordWrap = panel->getEditor()->GetWrapMode() == wxSTC_WRAP_NONE;
-            panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
-        },
-        WORD_WRAP);
-
-    Bind(
-        wxEVT_UPDATE_UI,
-        [this](wxUpdateUIEvent& event)
-        {
-            const EditorPanel* panel = _getActivePanel();
-            const auto index = static_cast<std::size_t>(event.GetId() - TAB_WIDTH_FIRST);
-            event.Check(panel != nullptr && panel->getEditor()->GetTabWidth() == TAB_WIDTHS.at(index));
-            event.Enable(_findWindowInFront() == nullptr);
-        },
-        TAB_WIDTH_FIRST, TAB_WIDTH_LAST);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent& event)
-        {
-            EditorPanel* panel = _getActivePanel();
-            EditorOverridesModel overrides = panel->getOverrides();
-            overrides.tabWidth = TAB_WIDTHS.at(static_cast<std::size_t>(event.GetId() - TAB_WIDTH_FIRST));
-            panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
-        },
-        TAB_WIDTH_FIRST, TAB_WIDTH_LAST);
-    Bind(
-        wxEVT_UPDATE_UI,
-        [this](wxUpdateUIEvent& event)
-        {
-            const EditorPanel* panel = _getActivePanel();
-            event.Check(panel != nullptr && !panel->getEditor()->GetUseTabs());
-            event.Enable(_findWindowInFront() == nullptr);
-        },
-        INDENT_USING_SPACES);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            EditorPanel* panel = _getActivePanel();
-            EditorOverridesModel overrides = panel->getOverrides();
-            overrides.useSpacesForIndent = panel->getEditor()->GetUseTabs();
-            panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
-        },
-        INDENT_USING_SPACES);
-
-    // The checked item is the ending new lines get. Choosing one converts every line, even when it's already checked,
-    // which is how a file with mixed endings gets one kind.
-    for(const LineEndingCommand& item : LINE_ENDING_COMMANDS)
-    {
-        Bind(
-            wxEVT_UPDATE_UI,
-            [this, item](wxUpdateUIEvent& event)
-            {
-                const EditorPanel* panel = _getActivePanel();
-                event.Check(panel != nullptr && panel->getEditor()->GetEOLMode() == item.eolMode);
-                event.Enable(_findWindowInFront() == nullptr);
-            },
-            item.command);
-        Bind(
-            wxEVT_MENU,
-            [this, item](wxCommandEvent&)
-            {
-                _getActivePanel()->convertLineEndings(item.lineEnding);
-                _updateDocumentStatus();
-            },
-            item.command);
-    }
-
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->ZoomIn(); }, wxID_ZOOM_IN);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->ZoomOut(); }, wxID_ZOOM_OUT);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _getActivePanel()->getEditor()->SetZoom(0); }, wxID_ZOOM_100);
-
-    Bind(
-        wxEVT_UPDATE_UI,
-        [this](wxUpdateUIEvent& event)
-        {
-            const EditorPanel* panel = _getActivePanel();
-            event.Check(panel != nullptr && panel->getEditor()->GetMarginWidth(0) > 0);
-            event.Enable(_findWindowInFront() == nullptr);
-        },
-        LINE_NUMBERS);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            EditorPanel* panel = _getActivePanel();
-            EditorOverridesModel overrides = panel->getOverrides();
-            overrides.showLineNumbers = panel->getEditor()->GetMarginWidth(0) == 0;
-            panel->setOverrides(overrides, SettingsManager::load(*wxConfig::Get()));
-        },
-        LINE_NUMBERS);
-    Bind(
-        wxEVT_UPDATE_UI,
-        [this](wxUpdateUIEvent& event)
-        {
-            event.Check(GetStatusBar()->IsShown());
-            event.Enable(_findWindowInFront() == nullptr);
-        },
-        STATUS_BAR);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            _showStatusBar = !GetStatusBar()->IsShown();
-            _updateStatusBar(SettingsManager::load(*wxConfig::Get()));
-        },
-        STATUS_BAR);
-
-    Bind(
-        wxEVT_UPDATE_UI,
-        [this](wxUpdateUIEvent& event)
-        {
-            const EditorPanel* panel = _getActivePanel();
-            event.Enable(panel != nullptr && panel->getOverrides() != EditorOverridesModel{} &&
-                         _findWindowInFront() == nullptr);
-        },
-        USE_DEFAULT_SETTINGS);
-    Bind(
-        wxEVT_MENU, [this](wxCommandEvent&)
-        { _getActivePanel()->setOverrides(EditorOverridesModel{}, SettingsManager::load(*wxConfig::Get())); },
-        USE_DEFAULT_SETTINGS);
-
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(true); }, NEXT_TAB);
-    Bind(wxEVT_MENU, [this](wxCommandEvent&) { _notebook->AdvanceSelection(false); }, PREVIOUS_TAB);
-}
-
-void EditorFrame::_bindEncodingCommands()
-{
-    // The checked encoding is the one saving writes. Choosing another leaves the tab unsaved until the next save.
-    for(const EncodingCommand& item : CHANGE_ENCODING_COMMANDS)
-    {
-        Bind(
-            wxEVT_UPDATE_UI,
-            [this, item](wxUpdateUIEvent& event)
-            {
-                const EditorPanel* panel = _getActivePanel();
-                event.Check(panel != nullptr && panel->getDocument().encoding == item.encoding);
-                event.Enable(_findWindowInFront() == nullptr);
-            },
-            item.command);
-        Bind(
-            wxEVT_MENU,
-            [this, item](wxCommandEvent&)
-            {
-                EditorPanel* panel = _getActivePanel();
-                if(panel->getDocument().encoding == item.encoding || !panel->changeEncoding(item.encoding))
-                {
-                    return;
-                }
-
-                // Scintilla doesn't report leaving the save point for this, as it does for an edit.
-                _updateTabLabel(panel);
-                _updateTitle();
-                _updateDocumentStatus();
-                _sendAppEvent(EVT_SAVE_SESSION);
-            },
-            item.command);
-    }
-
-    // Reopening reads the file again in the encoding chosen, with no question, since Undo brings back the text before.
-    for(const EncodingCommand& item : REOPEN_ENCODING_COMMANDS)
-    {
-        Bind(
-            wxEVT_UPDATE_UI,
-            [this](wxUpdateUIEvent& event)
-            {
-                const EditorPanel* panel = _getActivePanel();
-                event.Enable(panel != nullptr && !panel->getDocument().path.empty() && _findWindowInFront() == nullptr);
-            },
-            item.command);
-        Bind(
-            wxEVT_MENU, [this, item](wxCommandEvent&) { _reloadFromDisk(_getActivePanel(), item.encoding); },
-            item.command);
-    }
-}
-
-void EditorFrame::_bindPrintCommands()
-{
-    for(const int command : { wxID_PRINT_SETUP, wxID_PREVIEW, wxID_PRINT })
-    {
-        Bind(
-            wxEVT_UPDATE_UI, [this](wxUpdateUIEvent& event)
-            { event.Enable(_getActivePanel() != nullptr && _findWindowInFront() == nullptr); }, command);
-    }
-}
-
-// Check items, not radio items: while Automatic is checked, no language is.
-wxMenu* EditorFrame::_buildLanguageMenu()
-{
-    // The menu bar owns its menus, submenus included.
-    auto* languageMenu = new wxMenu();
-    languageMenu->AppendCheckItem(AUTOMATIC_LANGUAGE, "&Automatic");
-    languageMenu->AppendSeparator();
-    const std::vector<Language> languages = DocumentManager::listLanguages();
-    for(std::size_t index = 0; index < languages.size(); ++index)
-    {
-        languageMenu->AppendCheckItem(LANGUAGE_FIRST + static_cast<int>(index),
-                                      SyntaxStyler::getDisplayName(languages[index]));
-    }
-
-    // Automatic is checked while the active tab has no language chosen, and names the one it has instead. Choosing a
-    // language keeps it for the tab, even when it's the detected one.
-    Bind(
-        wxEVT_UPDATE_UI,
-        [this](wxUpdateUIEvent& event)
-        {
-            const EditorPanel* panel = _getActivePanel();
-            if(panel != nullptr)
-            {
-                event.SetText(
-                    wxString::Format("&Automatic (%s)", SyntaxStyler::getDisplayName(panel->getDetectedLanguage())));
-            }
-            event.Check(panel != nullptr && !panel->getChosenLanguage());
-            event.Enable(_findWindowInFront() == nullptr);
-        },
-        AUTOMATIC_LANGUAGE);
-    Bind(
-        wxEVT_MENU,
-        [this](wxCommandEvent&)
-        {
-            _getActivePanel()->setLanguage(std::nullopt);
-            _updateDocumentStatus();
-        },
-        AUTOMATIC_LANGUAGE);
-    const int languageLast = LANGUAGE_FIRST + static_cast<int>(languages.size()) - 1;
-    Bind(
-        wxEVT_UPDATE_UI,
-        [this, languages](wxUpdateUIEvent& event)
-        {
-            const EditorPanel* panel = _getActivePanel();
-            const auto index = static_cast<std::size_t>(event.GetId() - LANGUAGE_FIRST);
-            event.Check(panel != nullptr && index < languages.size() && panel->getChosenLanguage() == languages[index]);
-            event.Enable(_findWindowInFront() == nullptr);
-        },
-        LANGUAGE_FIRST, languageLast);
-    Bind(
-        wxEVT_MENU,
-        [this, languages](wxCommandEvent& event)
-        {
-            const auto index = static_cast<std::size_t>(event.GetId() - LANGUAGE_FIRST);
-            if(index < languages.size())
-            {
-                _getActivePanel()->setLanguage(languages[index]);
-                _updateDocumentStatus();
-            }
-        },
-        LANGUAGE_FIRST, languageLast);
-    return languageMenu;
-}
-
 void EditorFrame::_buildStatusBar(const SettingsModel& settings)
 {
     CreateStatusBar(STATUS_FIELD_COUNT);
@@ -1184,17 +363,16 @@ void EditorFrame::_buildStatusBar(const SettingsModel& settings)
 // Session
 //----------------------------------------------------------------------------------------------------------------------
 
-bool EditorFrame::restoreTab(const SessionTabModel& tab, const DocumentLoadResult& saved,
+bool EditorFrame::restoreTab(const SessionTabModel& tab, const DocumentLoad::Loaded& saved,
                              const std::optional<std::string>& unsavedText)
 {
-    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+    const SettingsModel settings = AppSettings::load();
 
-    // The notebook deletes its pages.
-    auto* panel = new EditorPanel(_notebook, settings, loadTheme(settings), tab.tabID);
+    auto* panel = new EditorPanel(_notebook, settings, AppSettings::loadTheme(settings), tab.tabID);
     _notebook->AddPage(panel, panel->getDisplayName(), false);
     try
     {
-        panel->restoreTab(tab, saved, unsavedText, settings);
+        panel->restoreTab(tab, saved, unsavedText);
     }
     catch(const std::bad_alloc&)
     {
@@ -1202,7 +380,6 @@ bool EditorFrame::restoreTab(const SessionTabModel& tab, const DocumentLoadResul
         _notebook->DeletePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
         return false;
     }
-    _updateTabLabel(panel);
     return true;
 }
 
@@ -1239,12 +416,10 @@ SessionWindowModel EditorFrame::buildSessionWindow() const
 
 EditorPanel* EditorFrame::_addPanel()
 {
-    // The notebook deletes its pages.
-    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
-    auto* panel = new EditorPanel(_notebook, settings, loadTheme(settings));
+    const SettingsModel settings = AppSettings::load();
+    auto* panel = new EditorPanel(_notebook, settings, AppSettings::loadTheme(settings));
     _notebook->AddPage(panel, panel->getDisplayName(), true);
-    _updateTabBarHeight();
-    _onActivePanelChanged();
+    _onTabsChanged();
     return panel;
 }
 
@@ -1252,18 +427,6 @@ EditorPanel* EditorFrame::_addPanel()
 EditorPanel* EditorFrame::_getActivePanel() const
 {
     return dynamic_cast<EditorPanel*>(_notebook->GetCurrentPage());
-}
-
-EditorPanel* EditorFrame::_findPanel(const wxObject* editor) const
-{
-    for(EditorPanel* panel : listPanels())
-    {
-        if(panel->getEditor() == editor)
-        {
-            return panel;
-        }
-    }
-    return nullptr;
 }
 
 EditorPanel* EditorFrame::_findUnsavedPanel() const
@@ -1331,14 +494,11 @@ void EditorFrame::_closePanel(EditorPanel* panel)
     if(_notebook->GetPageCount() == 1)
     {
         Destroy();
+        _sendAppEvent(EVT_SAVE_SESSION);
+        return;
     }
-    else
-    {
-        _notebook->DeletePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
-        _updateTabBarHeight();
-        _onActivePanelChanged();
-    }
-    _sendAppEvent(EVT_SAVE_SESSION);
+    _notebook->DeletePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
+    _onTabsChanged();
 }
 
 // Closes the tab without asking, for a tab whose editor ran out of memory partway through taking text, which can
@@ -1350,9 +510,7 @@ void EditorFrame::_discardPanel(EditorPanel* panel)
         _addPanel();
     }
     _notebook->DeletePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
-    _updateTabBarHeight();
-    _onActivePanelChanged();
-    _sendAppEvent(EVT_SAVE_SESSION);
+    _onTabsChanged();
 }
 
 // Swaps a tab damaged by running out of memory for a new one in its place, holding the unsaved text it had as changes
@@ -1361,29 +519,25 @@ void EditorFrame::_discardPanel(EditorPanel* panel)
 bool EditorFrame::_restoreDamagedPanel(EditorPanel* panel, const SessionTabModel& tab,
                                        const std::optional<std::string>& unsavedText)
 {
-    const SettingsModel settings = SettingsManager::load(*wxConfig::Get());
+    const SettingsModel settings = AppSettings::load();
 
-    // The notebook deletes its pages.
-    auto* restored = new EditorPanel(_notebook, settings, loadTheme(settings), tab.tabID);
+    auto* restored = new EditorPanel(_notebook, settings, AppSettings::loadTheme(settings), tab.tabID);
     _notebook->InsertPage(static_cast<size_t>(_notebook->GetPageIndex(panel)), restored, restored->getDisplayName(),
                           true);
     _notebook->DeletePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
 
-    DocumentLoadResult saved;
+    DocumentLoad::Loaded saved;
     saved.document.path = tab.path;
     try
     {
-        restored->restoreTab(tab, saved, unsavedText, settings);
+        restored->restoreTab(tab, saved, unsavedText);
     }
     catch(const std::bad_alloc&)
     {
         _discardPanel(restored);
         return false;
     }
-    _updateTabLabel(restored);
-    _updateTabBarHeight();
-    _onActivePanelChanged();
-    _sendAppEvent(EVT_SAVE_SESSION);
+    _onTabsChanged();
     return true;
 }
 
@@ -1412,9 +566,41 @@ bool EditorFrame::_confirmClosePanels()
 // A tab bar height of 0 hides it, and -1 sizes it to the tabs.
 void EditorFrame::_updateTabBarHeight()
 {
-    const bool showTabBar =
-        _notebook->GetPageCount() > 1 || SettingsManager::load(*wxConfig::Get()).showTabBarWithOneTab;
+    const bool showTabBar = _notebook->GetPageCount() > 1 || AppSettings::load().showTabBarWithOneTab;
     _notebook->SetTabCtrlHeight(showTabBar ? -1 : 0);
+}
+
+// After a tab is added, closed or moved. The session takes it at once, so text in a closed tab doesn't come back.
+void EditorFrame::_onTabsChanged()
+{
+    _updateTabBarHeight();
+    _onActivePanelChanged();
+    _sendAppEvent(EVT_SAVE_SESSION);
+}
+
+// Scintilla reports leaving the save point in the middle of an insert or a delete, before it has finished the change,
+// so everything here waits until it's done. On GTK a new tab label draws the whole window at once, and an editor drawn
+// mid-change can put the error squiggle on a run of width 0, which wxWidgets asserts on. By then the tab may have
+// closed, or moved to another window, which shows it from then on.
+void EditorFrame::_onDocumentChanged(const wxCommandEvent& event)
+{
+    const wxWeakRef<EditorPanel> panel = dynamic_cast<EditorPanel*>(event.GetEventObject());
+    const auto write = static_cast<SessionWrite>(event.GetInt());
+    CallAfter(
+        [this, panel, write]
+        {
+            if(!panel || _notebook->GetPageIndex(panel) == wxNOT_FOUND)
+            {
+                return;
+            }
+            _updateTabLabel(panel);
+            if(panel == _getActivePanel())
+            {
+                _updateTitle();
+                _updateDocumentStatus();
+            }
+            _sendAppEvent(write == SessionWrite::NOW ? EVT_SAVE_SESSION : EVT_SAVE_SESSION_SOON);
+        });
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -1457,7 +643,7 @@ void EditorFrame::_onTabDragDone()
         return;
     }
 
-    EditorFrame* destination = _findFrameAt(wxGetMousePosition(), this);
+    EditorFrame* destination = WindowRegistry::findFrameAt(wxGetMousePosition(), this);
     if(destination == nullptr)
     {
         // A window's only tab stays: dragging it out would only make the same window again.
@@ -1479,29 +665,6 @@ void EditorFrame::_onTabDragDone()
     }
 }
 
-// The window at a point on the screen, among padish's windows. A point the preferred window covers is in it; otherwise
-// the window active most recently wins where they overlap, since wxFindWindowAtPoint() goes by the order they were made
-// in on macOS and GTK.
-EditorFrame* EditorFrame::_findFrameAt(const wxPoint& point, EditorFrame* preferred)
-{
-    const auto isAt = [&point](const EditorFrame* frame)
-    {
-        return frame->IsShown() && !frame->IsIconized() && frame->GetScreenRect().Contains(point);
-    };
-    if(preferred != nullptr && isAt(preferred))
-    {
-        return preferred;
-    }
-    for(EditorFrame* frame : listFramesByActivation())
-    {
-        if(isAt(frame))
-        {
-            return frame;
-        }
-    }
-    return nullptr;
-}
-
 void EditorFrame::_closeTabGhost()
 {
     if(_tabGhost == nullptr)
@@ -1518,7 +681,6 @@ void EditorFrame::_moveToNewWindow(EditorPanel* panel)
     _notebook->RemovePage(static_cast<size_t>(_notebook->GetPageIndex(panel)));
     _onPanelMovedOut();
 
-    // Top-level windows have no parent to delete them; wxWidgets deletes them itself after they close.
     auto* frame = new EditorFrame(panel);
     frame->SetSize(GetSize());
     frame->Move(wxGetMousePosition() - FromDIP(wxPoint(80, 40)));
@@ -1538,8 +700,7 @@ void EditorFrame::_addMovedPanel(EditorPanel* panel)
 void EditorFrame::_onPanelMovedIn(EditorPanel* panel)
 {
     _updateTabLabel(panel);
-    _updateTabBarHeight();
-    _onActivePanelChanged();
+    _onTabsChanged();
 }
 
 // Closes the window when the tab that moved out was its last.
@@ -1550,8 +711,7 @@ void EditorFrame::_onPanelMovedOut()
         Destroy();
         return;
     }
-    _updateTabBarHeight();
-    _onActivePanelChanged();
+    _onTabsChanged();
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -1565,16 +725,22 @@ bool EditorFrame::openFile(const wxString& path)
     wxFileName file(path);
     file.MakeAbsolute();
 
-    const EditorPanel* shown = _showOpenDocument(file.GetFullPath());
-    if(shown != nullptr)
+    // A file is never open twice: the tab that holds it, in whichever window has it, comes to the front instead.
+    for(EditorFrame* frame : WindowRegistry::listFrames())
     {
-        _addRecentFile(shown->getDocument().path);
-        return true;
+        const EditorPanel* shown = frame->showFile(file.GetFullPath());
+        if(shown != nullptr)
+        {
+            AppSettings::addRecentFile(shown->getDocument().path);
+            return true;
+        }
     }
 
-    const DocumentLoadResult loaded = DocumentManager::load(file.GetFullPath());
-    if(_showLoadProblem(file.GetFullPath(), loaded))
+    const DocumentLoadResult result = DocumentManager::load(file.GetFullPath());
+    const auto* loaded = std::get_if<DocumentLoad::Loaded>(&result);
+    if(loaded == nullptr)
     {
+        _showLoadProblem(file.GetFullPath(), result);
         return false;
     }
 
@@ -1585,89 +751,62 @@ bool EditorFrame::openFile(const wxString& path)
     }
     try
     {
-        panel->showDocument(loaded);
+        panel->showDocument(*loaded);
     }
     catch(const std::bad_alloc&)
     {
         _discardPanel(panel);
         DialogUtil::showError(this, wxString::Format(L"Couldn’t open “%s”.", file.GetFullName()),
-                              OUT_OF_MEMORY_DETAILS);
+                              DocumentMessages::OUT_OF_MEMORY_DETAILS);
         return false;
     }
-    _updateTabLabel(panel);
-    _onActivePanelChanged();
     Show();
     Raise();
-    _addRecentFile(loaded.document.path);
+    AppSettings::addRecentFile(loaded->document.path);
     return true;
 }
 
-// Shows the tab that already holds the file, in whichever window has it, so a file isn't open twice. Returns null
-// when no tab holds it.
-EditorPanel* EditorFrame::_showOpenDocument(const wxString& path)
+EditorPanel* EditorFrame::showFile(const wxString& path)
 {
-    for(wxWindow* window : wxTopLevelWindows)
+    for(EditorPanel* panel : listPanels())
     {
-        auto* frame = dynamic_cast<EditorFrame*>(window);
-        if(frame == nullptr || wxTheApp->IsScheduledForDestruction(frame))
+        const wxString& openPath = panel->getDocument().path;
+        if(!openPath.empty() && DocumentManager::isSameFile(openPath, path))
         {
-            continue;
-        }
-        for(EditorPanel* panel : frame->listPanels())
-        {
-            const wxString& openPath = panel->getDocument().path;
-            if(!openPath.empty() && DocumentManager::isSameFile(openPath, path))
-            {
-                frame->_showPanel(panel);
-                frame->Show();
-                frame->Raise();
-                return panel;
-            }
+            _showPanel(panel);
+            Show();
+            Raise();
+            return panel;
         }
     }
     return nullptr;
 }
 
-// Returns true when the file couldn't be loaded, after saying why.
-bool EditorFrame::_showLoadProblem(const wxString& path, const DocumentLoadResult& loaded)
+void EditorFrame::_showLoadProblem(const wxString& path, const DocumentLoadResult& result)
 {
     const wxString name = wxFileName(path).GetFullName();
-    if(loaded.systemErrorCode)
-    {
-        DialogUtil::showError(this, wxString::Format(L"Couldn’t open “%s”.", name),
-                              wxSysErrorMsgStr(*loaded.systemErrorCode));
-        return true;
-    }
-    if(loaded.tooLarge)
-    {
-        DialogUtil::showError(this, wxString::Format(L"“%s” is too large to open.", name),
-                              "Padish can open files with up to 2 GB of text.");
-        return true;
-    }
-    if(loaded.outOfMemory)
-    {
-        DialogUtil::showError(this, wxString::Format(L"Couldn’t open “%s”.", name), OUT_OF_MEMORY_DETAILS);
-        return true;
-    }
-    return false;
+    const wxString message = std::holds_alternative<DocumentLoad::TooLarge>(result)
+                                 ? wxString::Format(L"“%s” is too large to open.", name)
+                                 : wxString::Format(L"Couldn’t open “%s”.", name);
+    DialogUtil::showError(this, message, DocumentMessages::describeLoadFailure(result));
 }
 
 void EditorFrame::print(wxPageSetupDialogData& pageSetup)
 {
     EditorPanel* panel = _getActivePanel();
     const wxStyledTextCtrl* editor = panel->getEditor();
-    wxPrintDialogData printDialogData = buildPrintDialogData(pageSetup);
+    wxPrintDialogData printDialogData = PrintUtil::buildPrintDialogData(pageSetup);
     printDialogData.EnableSelection(editor->GetSelectionStart() < editor->GetSelectionEnd());
     wxPrinter printer(&printDialogData);
-    EditorPrintout printout(*panel, loadPaperTheme(), pageSetup,
+    EditorPrintout printout(*panel, AppSettings::loadPaperTheme(), pageSetup,
                             [&printer] { return printer.GetPrintDialogData().GetSelection(); });
-    printPages(this, printer, printout, pageSetup, panel->getDisplayName(), true);
+    PrintUtil::print(this, printer, printout, pageSetup, panel->getDisplayName(), true);
 }
 
 void EditorFrame::showPrintPreview(wxPageSetupDialogData& pageSetup)
 {
     EditorPanel* panel = _getActivePanel();
-    const ThemeModel theme = loadPaperTheme();
+    const ThemeModel theme = AppSettings::loadPaperTheme();
 
     // The whole tab, also when printed from the preview, whose printer's dialog the printout can't ask about the
     // selection.
@@ -1675,7 +814,8 @@ void EditorFrame::showPrintPreview(wxPageSetupDialogData& pageSetup)
     {
         return false;
     };
-    wxPrintDialogData printDialogData = buildPrintDialogData(pageSetup);
+    wxPrintDialogData printDialogData = PrintUtil::buildPrintDialogData(pageSetup);
+
     // The preview deletes both printouts.
     auto previewPrintout = std::make_unique<EditorPrintout>(*panel, theme, pageSetup, wholeTab);
     auto printPrintout = std::make_unique<EditorPrintout>(*panel, theme, pageSetup, wholeTab);
@@ -1697,9 +837,11 @@ void EditorFrame::showPrintPreview(wxPageSetupDialogData& pageSetup)
 // There's no question first: Undo brings the changes back.
 void EditorFrame::_reloadFromDisk(EditorPanel* panel, std::optional<Encoding> encoding)
 {
-    DocumentLoadResult loaded = DocumentManager::load(panel->getDocument().path, encoding);
-    if(_showLoadProblem(panel->getDocument().path, loaded))
+    DocumentLoadResult result = DocumentManager::load(panel->getDocument().path, encoding);
+    auto* loaded = std::get_if<DocumentLoad::Loaded>(&result);
+    if(loaded == nullptr)
     {
+        _showLoadProblem(panel->getDocument().path, result);
         return;
     }
 
@@ -1717,18 +859,19 @@ void EditorFrame::_reloadFromDisk(EditorPanel* panel, std::optional<Encoding> en
     }
     catch(const std::bad_alloc&)
     {
-        DialogUtil::showError(this, wxString::Format(L"Couldn’t reload “%s”.", name), OUT_OF_MEMORY_DETAILS);
+        DialogUtil::showError(this, wxString::Format(L"Couldn’t reload “%s”.", name),
+                              DocumentMessages::OUT_OF_MEMORY_DETAILS);
         return;
     }
 
     try
     {
-        panel->reloadDocument(loaded);
+        panel->reloadDocument(*loaded);
     }
     catch(const std::bad_alloc&)
     {
         // The new text goes first, to leave room for the unsaved changes.
-        loaded = DocumentLoadResult{};
+        *loaded = DocumentLoad::Loaded{};
         bool isRestored = false;
         if(unsavedText)
         {
@@ -1738,21 +881,15 @@ void EditorFrame::_reloadFromDisk(EditorPanel* panel, std::optional<Encoding> en
         {
             _discardPanel(panel);
         }
-        DialogUtil::showError(this, wxString::Format(L"Couldn’t reload “%s”.", name),
-                              isRestored ? L"There isn’t enough memory to hold it. Its tab shows your unsaved changes."
-                                         : L"There isn’t enough memory to hold it, so its tab has closed.");
+        DialogUtil::showError(
+            this, wxString::Format(L"Couldn’t reload “%s”.", name),
+            DocumentMessages::OUT_OF_MEMORY_DETAILS +
+                wxString(isRestored ? L" Its tab shows your unsaved changes." : L" Its tab has closed."));
         return;
     }
-    _updateTabLabel(panel);
-    _updateTitle();
-    _updateDocumentStatus();
-
-    // The session keeps the encoding a file was read in, which may have changed without the text.
-    _sendAppEvent(EVT_SAVE_SESSION_SOON);
-
-    if(loaded.unreadable)
+    if(loaded->unreadable)
     {
-        panel->showUnreadableBytes(*loaded.unreadable);
+        panel->showUnreadableBytes(*loaded->unreadable);
     }
 }
 
@@ -1782,14 +919,13 @@ void EditorFrame::_checkDisk(EditorPanel* panel)
 
     // Taken before any question, so a check while it's open finds nothing new.
     panel->setStamp(checked.stamp);
-    _sendAppEvent(EVT_SAVE_SESSION_SOON);
 
     if(checked.status == DiskStatus::MISSING)
     {
         panel->showMissingFile();
         return;
     }
-    if(!panel->getEditor()->GetModify() || panel->confirmReload())
+    if(!panel->isModified() || panel->confirmReload())
     {
         _reloadFromDisk(panel);
     }
@@ -1816,17 +952,11 @@ void EditorFrame::_onClose(wxCloseEvent& event)
 
     // Closing the last window quits padish, so it keeps the session as Exit does: with Restore Session on, the window
     // and its unsaved changes come back at the next launch instead of being asked about now.
-    const std::vector<EditorFrame*> frames = listFramesByActivation();
-    if(frames.size() == 1 && frames.front() == this)
+    const std::vector<EditorFrame*> frames = WindowRegistry::listFrames();
+    if(frames.size() == 1 && frames.front() == this && wxGetApp().saveSessionForQuit())
     {
-        wxCommandEvent quit(EVT_SAVE_SESSION_FOR_QUIT);
-        quit.SetEventObject(this);
-        ProcessWindowEvent(quit);
-        if(quit.GetInt() != 0)
-        {
-            Destroy();
-            return;
-        }
+        Destroy();
+        return;
     }
 
     if(_confirmClosePanels())
@@ -1843,59 +973,6 @@ void EditorFrame::_onClose(wxCloseEvent& event)
 }
 
 //----------------------------------------------------------------------------------------------------------------------
-// Recent files
-//----------------------------------------------------------------------------------------------------------------------
-
-// A file that's gone stays in the list until it's chosen and padish has said it couldn't open it.
-void EditorFrame::_openRecentFile(const wxString& path)
-{
-    if(!openFile(path) && !DocumentManager::fileExists(path))
-    {
-        SettingsManager::removeRecentFile(getSettingsConfig(), path);
-        _updateAllRecentFilesMenus();
-    }
-}
-
-// The files, then Clear Menu, as macOS apps show them.
-void EditorFrame::_updateRecentFilesMenu()
-{
-    while(_recentFilesMenu->GetMenuItemCount() > 0)
-    {
-        _recentFilesMenu->Destroy(_recentFilesMenu->FindItemByPosition(0));
-    }
-
-    const std::vector<wxString> labels = formatRecentFileLabels(SettingsManager::loadRecentFiles(*wxConfig::Get()));
-    for(std::size_t index = 0; index < labels.size(); ++index)
-    {
-        _recentFilesMenu->Append(RECENT_FILE + static_cast<int>(index), labels[index]);
-    }
-    if(!labels.empty())
-    {
-        _recentFilesMenu->AppendSeparator();
-    }
-    _recentFilesMenu->Append(CLEAR_RECENT_FILES, "Clear Menu")->Enable(!labels.empty());
-}
-
-void EditorFrame::_addRecentFile(const wxString& path)
-{
-    SettingsManager::addRecentFile(getSettingsConfig(), path);
-    _updateAllRecentFilesMenus();
-}
-
-// Every window's File menu shows the same list.
-void EditorFrame::_updateAllRecentFilesMenus()
-{
-    for(wxWindow* window : wxTopLevelWindows)
-    {
-        auto* frame = dynamic_cast<EditorFrame*>(window);
-        if(frame != nullptr && frame->_recentFilesMenu != nullptr)
-        {
-            frame->_updateRecentFilesMenu();
-        }
-    }
-}
-
-//----------------------------------------------------------------------------------------------------------------------
 // Finding
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -1903,7 +980,6 @@ void EditorFrame::_openFindDialog(bool showReplace)
 {
     if(_findDialog == nullptr)
     {
-        // The frame deletes the dialog along with its other child windows.
         _findDialog = new FindDialog(this, [this](FindAction action) { _onFindAction(action); });
     }
     _findDialog->open(showReplace);
@@ -1925,7 +1001,16 @@ void EditorFrame::_onFindAction(FindAction action)
             _showSearchProblem(options, panel->replace(options));
             return;
         case FindAction::REPLACE_ALL:
-            _showSearchProblem(options, panel->replaceAll(options));
+            std::visit(
+                Overloaded{
+                    [this, &options](const SearchResult& result) { _showSearchProblem(options, result); },
+                    [this](const ReplaceAllOutOfMemory&)
+                    {
+                        _showFindProblem(L"There isn’t enough memory to replace every match.",
+                                         L"Undo takes back any replacements already made.", wxICON_WARNING);
+                    },
+                },
+                panel->replaceAll(options));
             return;
     }
 }
@@ -1944,38 +1029,34 @@ void EditorFrame::_findAgain(FindDirection direction)
 
 void EditorFrame::_showSearchProblem(const FindOptions& options, const SearchResult& result)
 {
-    wxString message;
-    wxString detail;
     switch(result.status)
     {
         case SearchStatus::FOUND:
             return;
         case SearchStatus::NOT_FOUND:
-            message = wxString::Format(L"Can’t find “%s”.", options.text);
-            break;
+            _showFindProblem(wxString::Format(L"Can’t find “%s”.", options.text), wxEmptyString, wxICON_INFORMATION);
+            return;
         case SearchStatus::INVALID_PATTERN:
-            message = L"That regular expression isn’t valid.";
-            detail = formatPatternError(result.patternError);
-            break;
+            _showFindProblem(L"That regular expression isn’t valid.", formatPatternError(result.patternError),
+                             wxICON_WARNING);
+            return;
         case SearchStatus::TOO_COMPLEX:
-            message = "The regular expression needs too much work to search this document.";
-            detail = "Nested repeats, such as (a+)+, are a common cause.";
-            break;
-        case SearchStatus::OUT_OF_MEMORY:
-            message = L"There isn’t enough memory to replace every match.";
-            detail = L"Undo takes back any replacements already made.";
-            break;
+            _showFindProblem("The regular expression needs too much work to search this document.",
+                             "Nested repeats, such as (a+)+, are a common cause.", wxICON_WARNING);
+            return;
     }
+}
 
-    // Shown over the find dialog when it's open, so it doesn't come up behind it.
+// Shown over the find dialog when it's open, so it doesn't come up behind it.
+void EditorFrame::_showFindProblem(const wxString& message, const wxString& details, long icon)
+{
     wxWindow* parent = this;
     if(_findDialog != nullptr && _findDialog->IsShown())
     {
         parent = _findDialog;
     }
-    const long icon = result.status == SearchStatus::NOT_FOUND ? wxICON_INFORMATION : wxICON_WARNING;
-    wxMessageDialog dialog(parent, message, "Padish", wxOK | icon);
-    dialog.SetExtendedMessage(detail);
+    wxMessageDialog dialog(parent, message, wxTheApp->GetAppDisplayName(), wxOK | icon);
+    dialog.SetExtendedMessage(details);
     dialog.ShowModal();
 }
 
@@ -1997,75 +1078,13 @@ void EditorFrame::_goToLine()
 // Settings
 //----------------------------------------------------------------------------------------------------------------------
 
-// Picked by how dark the window background is rather than by the system's setting: on Windows, an app stays light until
-// it asks for dark mode.
-ThemeModel EditorFrame::loadTheme(const SettingsModel& settings)
-{
-    const bool hasDarkBackground = wxSystemSettings::GetAppearance().IsUsingDarkBackground();
-    return ThemeManager::loadTheme(ThemeManager::getThemesFolder(AppUtil::getDataFolder()),
-                                   hasDarkBackground ? settings.darkTheme : settings.lightTheme, hasDarkBackground);
-}
-
-void EditorFrame::changeSettings(wxWindow* parent, const std::function<void(SettingsModel&)>& change)
-{
-    SettingsResourceAccess& config = getSettingsConfig();
-    const AppAppearance appearance = SettingsManager::load(config).appearance;
-
-    // The config keeps the change even when its file can't be written, so the windows still take it.
-    if(!SettingsManager::change(config, change))
-    {
-        DialogUtil::showError(parent, L"Couldn’t save your settings.",
-                              "Padish will start with its earlier settings next time.");
-    }
-
-    for(wxWindow* window : wxTopLevelWindows)
-    {
-        wxCommandEvent event(EVT_SETTINGS_CHANGED);
-        event.SetEventObject(window);
-        window->ProcessWindowEventLocally(event);
-    }
-
-    // The windows take their new colours from the system's colour change event, once the settings are saved.
-    const AppAppearance changed = SettingsManager::load(config).appearance;
-    if(changed != appearance)
-    {
-        AppUtil::applyAppearance(*wxTheApp, changed);
-    }
-}
-
-void EditorFrame::chooseFont(wxWindow* parent)
-{
-    const SettingsModel saved = SettingsManager::load(*wxConfig::Get());
-    const std::optional<FontModel> font = askForFont(parent, FontModel{ saved.fontFace, saved.fontSize });
-    if(!font)
-    {
-        return;
-    }
-    changeSettings(parent,
-                   [&font](SettingsModel& settings)
-                   {
-                       settings.fontFace = font->face;
-                       settings.fontSize = font->size;
-                   });
-}
-
-std::optional<FontModel> EditorFrame::askForFont(wxWindow* parent, const FontModel& font)
-{
-    FontDialog dialog(parent, FontUtil::buildEditorFont(font.face, font.size).GetFaceName(), font.size);
-    if(dialog.ShowModal() != wxID_OK)
-    {
-        return std::nullopt;
-    }
-    return FontModel{ dialog.getFaceName(), dialog.getSize() };
-}
-
 void EditorFrame::_applySettings(const SettingsModel& settings)
 {
     _updateStatusBar(settings);
     _updateTabBarHeight();
 
     // Applying a theme wraps the whole document again, so a tab whose theme is the same keeps its styles.
-    const ThemeModel theme = loadTheme(settings);
+    const ThemeModel theme = AppSettings::loadTheme(settings);
     for(EditorPanel* panel : listPanels())
     {
         if(panel->getTheme() != theme)
@@ -2086,77 +1105,27 @@ void EditorFrame::_updateStatusBar(const SettingsModel& settings)
     }
 }
 
-bool EditorFrame::isInFront() const
-{
-    for(wxWindow* window : wxTopLevelWindows)
-    {
-        auto* topLevel = dynamic_cast<wxTopLevelWindow*>(window);
-        if(topLevel != nullptr && topLevel->IsActive())
-        {
-            wxWindow* parent = topLevel->GetParent();
-            return topLevel == this || (parent != nullptr && wxGetTopLevelParent(parent) == this);
-        }
-    }
-    return false;
-}
-
-std::vector<EditorFrame*> EditorFrame::listFramesByActivation()
-{
-    std::vector<EditorFrame*> frames;
-    for(const wxWeakRef<EditorFrame>& frame : activationOrder)
-    {
-        if(frame.get() != nullptr && !wxTheApp->IsScheduledForDestruction(frame.get()))
-        {
-            frames.push_back(frame.get());
-        }
-    }
-    for(wxWindow* window : wxTopLevelWindows)
-    {
-        auto* frame = dynamic_cast<EditorFrame*>(window);
-        if(frame != nullptr && !wxTheApp->IsScheduledForDestruction(frame) &&
-           std::find(frames.begin(), frames.end(), frame) == frames.end())
-        {
-            frames.push_back(frame);
-        }
-    }
-    return frames;
-}
-
 // The active top-level window when it's neither this window nor one of its own, such as its find dialog. Null when
 // padish isn't the active app.
 wxWindow* EditorFrame::_findWindowInFront() const
 {
-    for(wxWindow* window : wxTopLevelWindows)
-    {
-        auto* topLevel = dynamic_cast<wxTopLevelWindow*>(window);
-        if(topLevel == nullptr || !topLevel->IsActive())
-        {
-            continue;
-        }
-
-        wxWindow* parent = topLevel->GetParent();
-        if(topLevel == this || (parent != nullptr && wxGetTopLevelParent(parent) == this))
-        {
-            return nullptr;
-        }
-        return topLevel;
-    }
-    return nullptr;
+    wxTopLevelWindow* active = WindowRegistry::findActiveWindow();
+    return active != nullptr && WindowRegistry::findOwner(active) != this ? active : nullptr;
 }
 
 // The window in front, when it isn't this one or one of its own: another window's dialog, or, with no padish window
 // active, the key window, such as the About panel on macOS. False when nothing was closed.
 bool EditorFrame::_closeWindowInFront()
 {
-    wxWindow* front = _findWindowInFront();
-    if(front != nullptr)
-    {
-        front->Close();
-        return true;
-    }
-    if(!isInFront())
+    wxTopLevelWindow* active = WindowRegistry::findActiveWindow();
+    if(active == nullptr)
     {
         AppUtil::closeKeyWindow();
+        return true;
+    }
+    if(WindowRegistry::findOwner(active) != this)
+    {
+        active->Close();
         return true;
     }
     return false;
@@ -2192,29 +1161,30 @@ void EditorFrame::showUpdateStatus(const UpdateStatusModel& status)
         }
     }
 
-    if(const auto* ready = std::get_if<UpdateStatus::Ready>(&status))
-    {
-        _updateBar->ShowMessage(
-            wxString::Format("Padish %s is ready. Restart to update.", wxString::FromUTF8(ready->version)),
-            wxICON_INFORMATION);
-    }
-    else if(const auto* downloading = std::get_if<UpdateStatus::Downloading>(&status))
-    {
-        _updateBar->ShowMessage(wxString::Format(L"Downloading an update… %d%%", downloading->percent),
-                                wxICON_INFORMATION);
-    }
-    else if(std::holds_alternative<UpdateStatus::Failed>(status))
-    {
-        _updateBar->ShowMessage(L"Couldn’t check for updates.", wxICON_WARNING);
-    }
-    else if(std::holds_alternative<UpdateStatus::UpToDate>(status))
-    {
-        _updateBar->ShowMessage("Padish is up to date.", wxICON_INFORMATION);
-    }
-    else if(std::holds_alternative<UpdateStatus::Checking>(status))
-    {
-        _updateBar->ShowMessage(L"Checking for updates…", wxICON_INFORMATION);
-    }
+    std::visit(
+        Overloaded{
+            // No check has run, so there's nothing to say.
+            [](const UpdateStatus::Idle&) { },
+
+            [this](const UpdateStatus::Checking&)
+            { _updateBar->ShowMessage(L"Checking for updates…", wxICON_INFORMATION); },
+            [this](const UpdateStatus::Downloading& downloading)
+            {
+                _updateBar->ShowMessage(wxString::Format(L"Downloading an update… %d%%", downloading.percent),
+                                        wxICON_INFORMATION);
+            },
+            [this](const UpdateStatus::UpToDate&)
+            { _updateBar->ShowMessage("Padish is up to date.", wxICON_INFORMATION); },
+            [this](const UpdateStatus::Ready& ready)
+            {
+                _updateBar->ShowMessage(
+                    wxString::Format("Padish %s is ready. Restart to update.", wxString::FromUTF8(ready.version)),
+                    wxICON_INFORMATION);
+            },
+            [this](const UpdateStatus::Failed&)
+            { _updateBar->ShowMessage(L"Couldn’t check for updates.", wxICON_WARNING); },
+        },
+        status);
 }
 
 void EditorFrame::refreshUpdateStatus(const UpdateStatusModel& status)
@@ -2256,7 +1226,7 @@ void EditorFrame::_updateTitle()
     // to the Mac's dot in the close button.
     SetTitle(formatTabName(*panel));
     SetRepresentedFilename(panel->getDocument().path);
-    OSXSetModified(panel->getEditor()->GetModify());
+    OSXSetModified(panel->isModified());
 }
 
 void EditorFrame::_updateTabLabel(EditorPanel* panel)
@@ -2266,9 +1236,17 @@ void EditorFrame::_updateTabLabel(EditorPanel* panel)
     {
         return;
     }
+    // Changing a label lays out the tab bar again, and on GTK draws the whole window.
     const auto page = static_cast<size_t>(index);
-    _notebook->SetPageText(page, formatTabName(*panel));
-    _notebook->SetPageToolTip(page, panel->getDocument().path);
+    const wxString label = formatTabName(*panel);
+    if(_notebook->GetPageText(page) != label)
+    {
+        _notebook->SetPageText(page, label);
+    }
+    if(_notebook->GetPageToolTip(page) != panel->getDocument().path)
+    {
+        _notebook->SetPageToolTip(page, panel->getDocument().path);
+    }
 }
 
 void EditorFrame::_updatePosition()
@@ -2293,9 +1271,9 @@ void EditorFrame::_updateDocumentStatus()
         return;
     }
     SetStatusText(formatIndentation(panel->getEditorSettings()), INDENTATION_FIELD);
-    SetStatusText(EditorPanel::formatEncoding(panel->getDocument().encoding), ENCODING_FIELD);
-    SetStatusText(formatLineEnding(panel->getDocument().lineEnding), LINE_ENDING_FIELD);
-    SetStatusText(SyntaxStyler::getDisplayName(panel->getLanguage()), LANGUAGE_FIELD);
+    SetStatusText(DocumentLabels::formatEncoding(panel->getDocument().encoding), ENCODING_FIELD);
+    SetStatusText(DocumentLabels::formatLineEnding(panel->getDocument().lineEnding), LINE_ENDING_FIELD);
+    SetStatusText(DocumentLabels::formatLanguage(panel->getLanguage()), LANGUAGE_FIELD);
 }
 
 void EditorFrame::_onActivePanelChanged()

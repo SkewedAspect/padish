@@ -9,7 +9,11 @@
 
 // Clients
 #include "clients/editorPrintout.h"
+#include "clients/editorView.h"
 #include "clients/syntax.h"
+
+// Models
+#include "models/editorSettings.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -52,7 +56,8 @@ EditorPrintout::EditorPrintout(EditorPanel& panel, const ThemeModel& theme, cons
     }
 
     // The theme copies the default style's font to the others. The tab's zoom isn't part of it.
-    _view->StyleSetFont(wxSTC_STYLE_DEFAULT, editor->StyleGetFont(wxSTC_STYLE_DEFAULT));
+    const EditorSettingsModel settings = panel.getEditorSettings();
+    _view->StyleSetFont(wxSTC_STYLE_DEFAULT, EditorView::buildFont(settings.font));
     SyntaxStyler::applyTheme(_view, panel.getLanguage(), paperTheme);
 
     // The squiggles are in the document, but the tab puts them only on the text it has shown.
@@ -62,8 +67,8 @@ EditorPrintout::EditorPrintout(EditorPanel& panel, const ThemeModel& theme, cons
     }
 
     // Scintilla prints only a line number margin, sized for printing itself, so the margin only needs a width.
-    _view->SetMarginWidth(0, editor->GetMarginWidth(0) > 0 ? 1 : 0);
-    _view->SetTabWidth(editor->GetTabWidth());
+    _view->SetMarginWidth(EditorView::LINE_NUMBER_MARGIN, settings.showLineNumbers ? 1 : 0);
+    _view->SetTabWidth(settings.tabWidth);
     _view->SetPrintColourMode(wxSTC_PRINT_COLOURONWHITE);
     _view->SetPrintWrapMode(wxSTC_WRAP_WORD);
     _view->SetPrintMagnification(0);

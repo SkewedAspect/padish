@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <wx/anybutton.h>
 #include <wx/display.h>
 #include <wx/settings.h>
@@ -14,6 +15,7 @@
 // Utils
 #include "utils/colour.h"
 #include "utils/icon.h"
+#include "utils/print.h"
 
 // Generated
 #include "builtInIcons.h"
@@ -43,6 +45,28 @@ constexpr std::array BUTTON_ICONS{
 // picture.
 constexpr int ICON_SIZE = 16;
 constexpr double ICON_SHARE = 13.0 / ICON_SIZE;
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+
+EditorPrintPreview::EditorPrintPreview(wxPrintout* previewPrintout, wxPrintout* printPrintout,
+                                       wxPrintDialogData* printDialogData, wxPageSetupDialogData& pageSetup,
+                                       wxString name)
+    : wxPrintPreview(previewPrintout, printPrintout, printDialogData),
+      _pageSetup(pageSetup),
+      _name(std::move(name))
+{
+}
+
+bool EditorPrintPreview::Print(bool interactive)
+{
+    wxPrintout* printout = GetPrintoutForPrinting();
+    if(printout == nullptr)
+    {
+        return false;
+    }
+    wxPrinter printer(&GetPrintDialogData());
+    return PrintUtil::print(GetFrame(), printer, *printout, _pageSetup, _name, interactive);
 }
 
 //----------------------------------------------------------------------------------------------------------------------

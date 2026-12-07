@@ -3,8 +3,7 @@
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <algorithm>
-#include <cerrno>
-#include <climits>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -13,21 +12,27 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 #include <wx/arrstr.h>
-#include <wx/log.h>
 
 // Managers
+#include "managers/document.h"
 #include "managers/session.h"
+
+// Models
+#include "models/document.h"
 
 // Engines
 #include "engines/language.h"
 
 // Resource Access
+#include "resource-access/editorSettings.h"
 #include "resource-access/file.h"
 
 // Utils
 #include "utils/config.h"
+#include "utils/overloaded.h"
 
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -39,9 +44,6 @@ constexpr const char* GEOMETRY_GROUP = "geometry";
 constexpr const char* TABS_GROUP = "tabs";
 constexpr const char* UNSAVED_GROUP = "unsaved";
 
-// A tab's text is UTF-8 as Scintilla holds it, which addresses text with int positions.
-constexpr std::uint64_t MAX_TEXT_SIZE = INT_MAX;
-
 constexpr const char* SHOW_STATUS_BAR_KEY = "showStatusBar";
 constexpr const char* ACTIVE_TAB_KEY = "activeTab";
 constexpr const char* TAB_ID_KEY = "id";
@@ -51,6 +53,7 @@ constexpr const char* CARET_KEY = "caret";
 constexpr const char* FIRST_VISIBLE_LINE_KEY = "firstVisibleLine";
 constexpr const char* ZOOM_KEY = "zoom";
 constexpr const char* LANGUAGE_KEY = "language";
+// A tab's fileEncoding, and in its unsaved group the encoding saving writes.
 constexpr const char* ENCODING_KEY = "encoding";
 constexpr const char* LINE_ENDING_KEY = "lineEnding";
 
@@ -59,6 +62,11 @@ constexpr const char* TEXT_STAMP_KEY = "textStamp";
 
 // The tab's FileStamp, its numbers joined by colons.
 constexpr const char* FILE_STAMP_KEY = "fileStamp";
+
+// A text larger than this waits between writes, about a second per megabyte, and at most MAX_WRITE_WAIT.
+constexpr std::size_t LARGE_TEXT_SIZE = 32UL * 1024 * 1024;
+constexpr std::size_t BYTES_PER_MILLISECOND = 1000;
+constexpr std::chrono::milliseconds MAX_WRITE_WAIT{ 300000 };
 
 wxString getWindowGroup(std::size_t index)
 {
@@ -107,8 +115,7 @@ const char* formatEncoding(Encoding encoding)
 std::optional<Encoding> readEncoding(const wxConfigBase& config, const wxString& key)
 {
     const wxString value = config.Read(key, wxEmptyString);
-    for(const Encoding encoding :
-        { Encoding::UTF8, Encoding::UTF8_BOM, Encoding::UTF16LE_BOM, Encoding::UTF16BE_BOM, Encoding::WINDOWS_1252 })
+    for(const Encoding encoding : ENCODINGS)
     {
         if(value == formatEncoding(encoding))
         {
@@ -139,8 +146,7 @@ const char* formatLineEnding(LineEnding lineEnding)
 LineEnding readLineEnding(const wxConfigBase& config, const wxString& key)
 {
     const wxString value = config.Read(key, wxEmptyString);
-    for(const LineEnding lineEnding :
-        { LineEnding::LF, LineEnding::CRLF, LineEnding::CR, LineEnding::MIXED, LineEnding::NONE })
+    for(const LineEnding lineEnding : LINE_ENDINGS)
     {
         if(value == formatLineEnding(lineEnding))
         {
@@ -220,12 +226,12 @@ SessionTabModel readTab(const wxConfigBase& config, const wxString& group)
     tab.caret = readSize(config, group + "/" + CARET_KEY);
     tab.firstVisibleLine = readSize(config, group + "/" + FIRST_VISIBLE_LINE_KEY);
     tab.zoom = static_cast<int>(config.ReadLong(group + "/" + ZOOM_KEY, 0));
-    tab.overrides = ConfigUtil::readEditorOverrides(config, group);
+    tab.overrides = EditorSettingsResourceAccess::readOverrides(config, group);
     tab.language = readLanguage(config, group + "/" + LANGUAGE_KEY);
     tab.stamp = readFileStamp(config, group + "/" + FILE_STAMP_KEY);
     if(!tab.path.empty())
     {
-        tab.encoding = readEncoding(config, group + "/" + ENCODING_KEY);
+        tab.fileEncoding = readEncoding(config, group + "/" + ENCODING_KEY);
     }
 
     const wxString unsavedGroup = group + "/" + UNSAVED_GROUP;
@@ -291,7 +297,7 @@ void writeTab(wxConfigBase& config, const wxString& group, const SessionTabModel
     config.Write(group + "/" + CARET_KEY, static_cast<long>(tab.caret));
     config.Write(group + "/" + FIRST_VISIBLE_LINE_KEY, static_cast<long>(tab.firstVisibleLine));
     config.Write(group + "/" + ZOOM_KEY, tab.zoom);
-    ConfigUtil::writeEditorOverrides(config, group, tab.overrides);
+    EditorSettingsResourceAccess::writeOverrides(config, group, tab.overrides);
     if(tab.language)
     {
         config.Write(group + "/" + LANGUAGE_KEY, formatLanguage(*tab.language));
@@ -300,9 +306,9 @@ void writeTab(wxConfigBase& config, const wxString& group, const SessionTabModel
     {
         config.Write(group + "/" + FILE_STAMP_KEY, formatFileStamp(*tab.stamp));
     }
-    if(tab.encoding)
+    if(tab.fileEncoding)
     {
-        config.Write(group + "/" + ENCODING_KEY, formatEncoding(*tab.encoding));
+        config.Write(group + "/" + ENCODING_KEY, formatEncoding(*tab.fileEncoding));
     }
 
     if(tab.unsaved)
@@ -387,21 +393,57 @@ SessionModel SessionManager::load(const wxConfigBase& config, RestoreSession cho
 SessionTextLoadResult SessionManager::loadText(const wxString& textFolder, int tabID)
 {
     FileLoadResult file = FileResourceAccess::load(getTextPath(textFolder, tabID), MAX_TEXT_SIZE);
+    return std::visit(
+        Overloaded{
+            [](FileLoad::Loaded& loaded) -> SessionTextLoadResult
+            { return SessionTextLoad::Loaded{ std::move(loaded.bytes) }; },
+            [](const FileLoad::Missing&) -> SessionTextLoadResult { return SessionTextLoad::Missing{}; },
+            [](const FileLoad::Failed& failed) -> SessionTextLoadResult
+            { return SessionTextLoad::Failed{ failed.systemErrorCode }; },
+            [](const FileLoad::TooLarge&) -> SessionTextLoadResult { return SessionTextLoad::TooLarge{}; },
+        },
+        file);
+}
 
-    // ENOENT is POSIX; Windows reports a missing file differently.
-    if(file.systemErrorCode && *file.systemErrorCode == ENOENT)
+SessionTabDocuments SessionManager::loadTabDocuments(const wxString& textFolder, const SessionTabModel& tab)
+{
+    SessionTabDocuments documents;
+    if(tab.unsaved)
     {
-        return { {}, true, std::nullopt };
+        documents.unsavedText = loadText(textFolder, tab.tabID);
     }
-    if(file.systemErrorCode)
+    if(!tab.path.empty())
     {
-        return { {}, false, file.systemErrorCode };
+        DocumentModel file;
+        file.path = tab.path;
+        file.stamp = tab.stamp;
+        const bool isUnchanged = tab.stamp && DocumentManager::checkDisk(file).status == DiskStatus::UNCHANGED;
+        documents.file = DocumentManager::load(tab.path, isUnchanged ? tab.fileEncoding : std::nullopt);
     }
-    if(file.tooLarge)
+    return documents;
+}
+
+bool SessionManager::hasDocument(const SessionTabDocuments& documents)
+{
+    const bool isFileLoaded = documents.file && std::holds_alternative<DocumentLoad::Loaded>(*documents.file);
+    const bool isTextLoaded =
+        documents.unsavedText && std::holds_alternative<SessionTextLoad::Loaded>(*documents.unsavedText);
+    const bool wasEmpty = !documents.file && !documents.unsavedText;
+    return isFileLoaded || isTextLoaded || wasEmpty;
+}
+
+std::optional<std::chrono::steady_clock::time_point>
+SessionManager::findTextDue(const WrittenSessionText& written, std::uint64_t revision, std::size_t size)
+{
+    if(written.revision == revision)
     {
-        return { {}, false, std::nullopt, true };
+        return std::nullopt;
     }
-    return { std::move(file.bytes), false, std::nullopt };
+    if(size <= LARGE_TEXT_SIZE)
+    {
+        return written.time;
+    }
+    return written.time + std::min(std::chrono::milliseconds(size / BYTES_PER_MILLISECOND), MAX_WRITE_WAIT);
 }
 
 int SessionManager::findHighestTabID(const wxConfigBase& config, const wxString& textFolder)
@@ -434,9 +476,6 @@ int SessionManager::findHighestTabID(const wxConfigBase& config, const wxString&
 bool SessionManager::save(wxConfigBase& config, const wxString& textFolder, const SessionModel& session,
                           const std::map<int, std::string_view>& texts, const std::set<int>& unchangedTabIDs)
 {
-    // wxFileConfig reports write errors to its log, which a GUI app shows in a dialog of its own.
-    const wxLogNull noLog;
-
     const std::map<int, wxString> writtenStamps = readTextStamps(config);
     std::map<int, wxString> stamps;
     std::set<wxString> textNames;

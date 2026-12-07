@@ -50,9 +50,9 @@ struct SessionTabModel
     // closed shows up at the first check.
     std::optional<FileStamp> stamp;
 
-    // The encoding the tab last read or wrote its file in. While the file keeps its stamp it's read in this again, so a
-    // file reopened in another encoding stays that way. Empty for an Untitled tab.
-    std::optional<Encoding> encoding;
+    // The encoding the tab last read or wrote its file in, as DocumentModel's. While the file keeps its stamp it's read
+    // in this again, so a file reopened in another encoding stays that way. Empty for an Untitled tab.
+    std::optional<Encoding> fileEncoding;
 };
 
 struct SessionWindowModel
