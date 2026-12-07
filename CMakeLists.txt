@@ -14,6 +14,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(PADISH_BUILD_TESTS "Build the unit tests" ON)
 option(PADISH_SANITIZE "Build padish's own targets with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
+# Off in release builds, where anything that can set the user's environment could choose where updates come from.
+option(PADISH_UPDATE_FEED_OVERRIDE "Let PADISH_UPDATE_FEED replace the GitHub releases as the update feed" OFF)
+
 #-----------------------------------------------------------------------------------------------------------------------
 # Compiler cache
 #-----------------------------------------------------------------------------------------------------------------------
@@ -83,6 +86,9 @@ target_compile_definitions(padishCore PRIVATE PCRE2_CODE_UNIT_WIDTH=8)
 if(PADISH_UPDATER)
     target_link_libraries(padishCore PRIVATE velopack)
     target_compile_definitions(padishCore PRIVATE PADISH_UPDATER)
+endif()
+if(PADISH_UPDATE_FEED_OVERRIDE)
+    target_compile_definitions(padishCore PRIVATE PADISH_UPDATE_FEED_OVERRIDE)
 endif()
 padish_configure_target(padishCore)
 

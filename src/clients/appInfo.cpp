@@ -44,6 +44,15 @@ wxString AppInfo::getDataFolder()
 #endif
 }
 
+wxString AppInfo::getSessionFolder()
+{
+#ifdef __WXMSW__
+    return wxStandardPaths::Get().GetUserLocalDataDir();
+#else
+    return getDataFolder();
+#endif
+}
+
 wxString AppInfo::getVersion()
 {
     return wxString::FromUTF8(PADISH_VERSION);

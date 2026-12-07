@@ -101,6 +101,10 @@ SettingsResourceAccess::SettingsResourceAccess(const wxString& path)
     // wxConfig replaces $NAME and ${NAME} in the values it reads with environment variables, which would change a
     // recent file's path with a $ in it.
     SetExpandEnvVars(false);
+
+    // The recent files are the user's business, so a new file is created for this user alone, as a umask of 077 leaves
+    // it. On Windows the folder's ACL decides.
+    SetUmask(0077);
 }
 
 void SettingsResourceAccess::refresh()

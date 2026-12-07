@@ -119,6 +119,8 @@ TabDocuments describeTabDocuments(SessionTabDocuments loaded, const wxString& pa
                 { documents.textProblem = wxSysErrorMsgStr(failed.systemErrorCode); },
                 [&documents](const SessionTextLoad::TooLarge&)
                 { documents.textProblem = L"They’re larger than a tab can hold."; },
+                [&documents](const SessionTextLoad::NotAFile&)
+                { documents.textProblem = L"Padish’s copy of them is a device or a pipe rather than a file."; },
             },
             *loaded.unsavedText);
     }
@@ -209,8 +211,10 @@ SessionKeeper::SessionKeeper(const wxString& folder)
     _config = std::make_unique<wxFileConfig>(wxEmptyString, wxEmptyString, folder + "/session.ini", wxEmptyString,
                                              wxCONFIG_USE_LOCAL_FILE);
 
-    // As with the settings, a path holding $NAME mustn't have it replaced with an environment variable.
+    // As with the settings, a path holding $NAME mustn't have it replaced with an environment variable, and the file
+    // is this user's alone.
     _config->SetExpandEnvVars(false);
+    _config->SetUmask(0077);
 
     _timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { save(); });
     _state = State::RESTORING;

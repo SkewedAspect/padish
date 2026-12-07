@@ -37,8 +37,10 @@ build it in by turning on `PADISH_UPDATER`; other builds leave it out unless con
 Windows build with it needs `velopack_libc.dll`, which the build puts beside `padish.exe`.
 
 A copy Velopack didn't install, such as any development build, never looks for updates. An installed copy reads them
-from padish's GitHub releases, or from `PADISH_UPDATE_FEED` when that is set: a folder or an HTTP address holding the
-output of `vpk pack`, for trying an update without publishing it.
+from padish's GitHub releases. To try an update without publishing it, configure with
+`-DPADISH_UPDATE_FEED_OVERRIDE=ON`, and the copy reads them from `PADISH_UPDATE_FEED` when that is set: a folder or an
+HTTP address holding the output of `vpk pack`. Release builds leave the override out, since anything that can set the
+user's environment could otherwise send every update from its own feed.
 
 An installed copy applies a downloaded update as it quits, and never while another copy of padish is running: on
 Windows, Velopack's updater stops every running copy to replace its files, which would lose that copy's unsaved text.

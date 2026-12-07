@@ -159,6 +159,19 @@ TEST_CASE("load reports a missing file, also when its folder is missing")
     }
 }
 
+TEST_CASE("load refuses a FIFO without waiting for a writer, and a device, and fails on a folder")
+{
+    const TemporaryFolder folder;
+    const wxString fifo = folder.getPath("fifo");
+    REQUIRE(mkfifo(fifo.fn_str(), 0600) == 0);
+
+    CHECK(std::holds_alternative<FileLoad::NotAFile>(FileResourceAccess::load(fifo, ANY_SIZE)));
+    CHECK(std::holds_alternative<FileLoad::NotAFile>(FileResourceAccess::load("/dev/zero", ANY_SIZE)));
+    CHECK(
+        requireAlternative<FileLoad::Failed>(FileResourceAccess::load(folder.getPath(""), ANY_SIZE)).systemErrorCode ==
+        EISDIR);
+}
+
 TEST_CASE("load reports a file the user may not read")
 {
     const TemporaryFolder folder;
@@ -178,7 +191,7 @@ TEST_CASE("save creates a new file that load reads back")
     const TemporaryFolder folder;
     const wxString path = folder.getPath(wxString::FromUTF8("caf\xC3\xA9.txt"));
 
-    const FileSaveResult saved = FileResourceAccess::save(path, buildAllBytes());
+    const FileSaveResult saved = FileResourceAccess::save(path, buildAllBytes(), FileAccess::USUAL);
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(readFile(path) == buildAllBytes());
 }
@@ -190,11 +203,78 @@ TEST_CASE("save replaces a file and keeps its permission bits")
     createFile(path, "old");
     chmod(path.fn_str(), 0640);
 
-    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(readFile(path) == "new");
     CHECK(getPermissions(path) == 0640U);
 }
+
+TEST_CASE("save with FileAccess::OWNER_ONLY leaves a new file and a replaced one to this user alone")
+{
+    const TemporaryFolder folder;
+    const wxString created = folder.getPath("created.txt");
+    const wxString replaced = folder.getPath("replaced.txt");
+    createFile(replaced, "old");
+    chmod(replaced.fn_str(), 0644);
+    const mode_t mask = umask(022);
+
+    const FileSaveResult first = FileResourceAccess::save(created, "new", FileAccess::OWNER_ONLY);
+    const FileSaveResult second = FileResourceAccess::save(replaced, "new", FileAccess::OWNER_ONLY);
+    umask(mask);
+    CHECK_FALSE(first.systemErrorCode.has_value());
+    CHECK_FALSE(second.systemErrorCode.has_value());
+    CHECK(getPermissions(created) == 0600U);
+    CHECK(getPermissions(replaced) == 0600U);
+    CHECK(readFile(replaced) == "new");
+}
+
+TEST_CASE("save replaces a file in another of the user's groups, and keeps the group")
+{
+    // A group the user is in besides their own, which they may give their files to without being root.
+    const int groupCount = getgroups(0, nullptr);
+    std::vector<gid_t> groups(static_cast<std::size_t>(std::max(groupCount, 0)));
+    groups.resize(static_cast<std::size_t>(std::max(getgroups(groupCount, groups.data()), 0)));
+    const auto other = std::find_if(groups.begin(), groups.end(), [](gid_t group) { return group != getegid(); });
+    if(other == groups.end())
+    {
+        return;
+    }
+
+    const TemporaryFolder folder;
+    const wxString path = folder.getPath("shared.txt");
+    createFile(path, "old");
+    REQUIRE(chown(path.fn_str(), static_cast<uid_t>(-1), *other) == 0);
+    struct stat before{};
+    stat(path.fn_str(), &before);
+
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
+    struct stat after{};
+    stat(path.fn_str(), &after);
+    CHECK_FALSE(saved.systemErrorCode.has_value());
+    CHECK_FALSE(saved.writtenInPlace);
+    CHECK(after.st_ino != before.st_ino);
+    CHECK(after.st_gid == *other);
+}
+
+#ifdef __APPLE__
+TEST_CASE("save replaces a file whose group comes from its folder, as /tmp's wheel does on macOS")
+{
+    // macOS gives a new file its folder's group, so the user's own file in /tmp is in wheel, which the user isn't.
+    const wxString path = wxString::Format("/tmp/padish-test-%d.txt", static_cast<int>(getpid()));
+    createFile(path, "old");
+    struct stat before{};
+    stat(path.fn_str(), &before);
+
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
+    struct stat after{};
+    stat(path.fn_str(), &after);
+    wxRemoveFile(path);
+    CHECK_FALSE(saved.systemErrorCode.has_value());
+    CHECK_FALSE(saved.writtenInPlace);
+    CHECK(after.st_ino != before.st_ino);
+    CHECK(after.st_gid == before.st_gid);
+}
+#endif
 
 TEST_CASE("save refuses a read-only file and leaves it as it was")
 {
@@ -203,7 +283,7 @@ TEST_CASE("save refuses a read-only file and leaves it as it was")
     createFile(path, "old");
     chmod(path.fn_str(), 0444);
 
-    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
     CHECK(saved.systemErrorCode == EACCES);
     CHECK(readFile(path) == "old");
     CHECK(getPermissions(path) == 0444U);
@@ -218,7 +298,7 @@ TEST_CASE("save writes in place in a folder the user can't create files in")
     // A writable file in a folder the user can't write: the temporary file can't be created next to it.
     chmod(folder.getRootPath().fn_str(), 0555);
 
-    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(saved.writtenInPlace);
     CHECK(readFile(path) == "new");
@@ -235,7 +315,7 @@ TEST_CASE("save writes a file with hard links in place, so every name sees the n
     createFile(path, "old");
     REQUIRE(link(path.fn_str(), other.fn_str()) == 0);
 
-    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(saved.writtenInPlace);
     CHECK(readFile(other) == "new");
@@ -246,7 +326,7 @@ TEST_CASE("a failed save creates nothing")
     const TemporaryFolder folder;
     const wxString path = folder.getPath("missing/notes.txt");
 
-    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
     CHECK(saved.systemErrorCode == ENOENT);
     CHECK_FALSE(saved.writtenInPlace);
 
@@ -260,7 +340,7 @@ TEST_CASE("save gives a new file the mode the umask allows")
     const wxString path = folder.getPath("new.txt");
     const mode_t mask = umask(022);
 
-    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
     umask(mask);
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(getPermissions(path) == 0644U);
@@ -278,7 +358,7 @@ TEST_CASE("save keeps a file's extended attributes")
         return;
     }
 
-    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK_FALSE(saved.writtenInPlace);
     CHECK(readFile(path) == "new");
@@ -294,7 +374,7 @@ TEST_CASE("save keeps a file's creation date")
     createFile(path, "old");
     const timespec created = getCreationDate(path);
 
-    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
     CHECK_FALSE(saved.systemErrorCode.has_value());
     const timespec kept = getCreationDate(path);
     CHECK(kept.tv_sec == created.tv_sec);
@@ -311,7 +391,7 @@ TEST_CASE("a save that can't replace a file guarded against deletion leaves no t
     REQUIRE(acl_set_file(path.fn_str(), ACL_TYPE_EXTENDED, guard) == 0);
     acl_free(guard);
 
-    const FileSaveResult saved = FileResourceAccess::save(path, "new");
+    const FileSaveResult saved = FileResourceAccess::save(path, "new", FileAccess::USUAL);
     const std::vector<wxString> files = FileResourceAccess::listFiles(folder.getRootPath());
 
     // Without the ACL, so the folder can be deleted.
@@ -339,7 +419,7 @@ TEST_CASE("save writes through a chain of symlinks and keeps the links")
     REQUIRE(symlink("target.txt", folder.getPath("first.txt").fn_str()) == 0);
     REQUIRE(symlink("first.txt", folder.getPath("second.txt").fn_str()) == 0);
 
-    const FileSaveResult saved = FileResourceAccess::save(folder.getPath("second.txt"), "new");
+    const FileSaveResult saved = FileResourceAccess::save(folder.getPath("second.txt"), "new", FileAccess::USUAL);
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("first.txt")));
     CHECK(isSymlink(folder.getPath("second.txt")));
@@ -358,8 +438,10 @@ TEST_CASE("save writes through symlinks whose targets have non-ASCII names")
     createFile(otherFolder + "/cible.txt", "old");
     REQUIRE(symlink("dossier-\xC3\xA9/cible.txt", folder.getPath("second.txt").fn_str()) == 0);
 
-    CHECK_FALSE(FileResourceAccess::save(folder.getPath("first.txt"), "new").systemErrorCode.has_value());
-    CHECK_FALSE(FileResourceAccess::save(folder.getPath("second.txt"), "new").systemErrorCode.has_value());
+    CHECK_FALSE(
+        FileResourceAccess::save(folder.getPath("first.txt"), "new", FileAccess::USUAL).systemErrorCode.has_value());
+    CHECK_FALSE(
+        FileResourceAccess::save(folder.getPath("second.txt"), "new", FileAccess::USUAL).systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("first.txt")));
     CHECK(isSymlink(folder.getPath("second.txt")));
     CHECK(readFile(sameFolderTarget) == "new");
@@ -374,7 +456,7 @@ TEST_CASE("save through a symlink to a missing file creates the file and keeps t
     const TemporaryFolder folder;
     REQUIRE(symlink("missing.txt", folder.getPath("link.txt").fn_str()) == 0);
 
-    const FileSaveResult saved = FileResourceAccess::save(folder.getPath("link.txt"), "new");
+    const FileSaveResult saved = FileResourceAccess::save(folder.getPath("link.txt"), "new", FileAccess::USUAL);
     CHECK_FALSE(saved.systemErrorCode.has_value());
     CHECK(isSymlink(folder.getPath("link.txt")));
     CHECK(readFile(folder.getPath("missing.txt")) == "new");
@@ -386,7 +468,7 @@ TEST_CASE("save refuses a symlink loop and leaves the links as they were")
     REQUIRE(symlink("second.txt", folder.getPath("first.txt").fn_str()) == 0);
     REQUIRE(symlink("first.txt", folder.getPath("second.txt").fn_str()) == 0);
 
-    const FileSaveResult saved = FileResourceAccess::save(folder.getPath("first.txt"), "new");
+    const FileSaveResult saved = FileResourceAccess::save(folder.getPath("first.txt"), "new", FileAccess::USUAL);
     CHECK(saved.systemErrorCode == ELOOP);
     CHECK(isSymlink(folder.getPath("first.txt")));
     CHECK(isSymlink(folder.getPath("second.txt")));
@@ -458,6 +540,21 @@ TEST_CASE("createFolder creates the folders above it, and accepts a folder that 
     CHECK(FileResourceAccess::createFolder(path));
     CHECK(wxDir::Exists(path));
     CHECK(FileResourceAccess::createFolder(path));
+}
+
+TEST_CASE("createFolder and lockFile create what they make for this user alone")
+{
+    const TemporaryFolder folder;
+    const mode_t mask = umask(022);
+    const bool isCreated = FileResourceAccess::createFolder(folder.getPath("one/two"));
+    const std::unique_ptr<wxFile> lock = FileResourceAccess::lockFile(folder.getPath("one/lock"));
+    umask(mask);
+
+    CHECK(isCreated);
+    CHECK(lock != nullptr);
+    CHECK(getPermissions(folder.getPath("one")) == 0700U);
+    CHECK(getPermissions(folder.getPath("one/two")) == 0700U);
+    CHECK(getPermissions(folder.getPath("one/lock")) == 0600U);
 }
 
 TEST_CASE("listFiles names the files in a folder, hidden ones included, but not its folders")

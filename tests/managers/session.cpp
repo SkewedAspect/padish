@@ -416,6 +416,27 @@ TEST_CASE("save deletes the files in the text folder that the session doesn't na
     CHECK(names == std::vector<wxString>{ "5.txt", "8.txt" });
 }
 
+TEST_CASE("save keeps the unsaved texts and their folder to this user alone")
+{
+    const TemporaryFolder folder;
+    const wxString textFolder = folder.getPath("session");
+    const mode_t mask = umask(022);
+    bool isSaved = false;
+    {
+        SessionConfig session(folder.getRootPath());
+        isSaved = SessionManager::save(session.config, textFolder, buildSession(), buildTexts(), {});
+    }
+    umask(mask);
+    CHECK(isSaved);
+
+    // The low nine bits of the mode are the permission bits. `struct` is needed because stat is also a function.
+    struct stat info{};
+    REQUIRE(stat(textFolder.fn_str(), &info) == 0);
+    CHECK((static_cast<unsigned int>(info.st_mode) & 0777U) == 0700U);
+    REQUIRE(stat((textFolder + "/5.txt").fn_str(), &info) == 0);
+    CHECK((static_cast<unsigned int>(info.st_mode) & 0777U) == 0600U);
+}
+
 TEST_CASE("save deletes no text files when the session can't be written")
 {
     const TemporaryFolder folder;

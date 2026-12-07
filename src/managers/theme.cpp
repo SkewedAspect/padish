@@ -50,8 +50,12 @@ std::optional<ThemeModel> loadThemeFile(const wxString& path)
     {
         return std::nullopt;
     }
-    const DecodeResult decoded = EncodingEngine::toUTF8(std::move(loaded->bytes));
-    return ThemeEngine::parse(wxFileName(path).GetName(), wxString::FromUTF8(decoded.text));
+    const std::optional<DecodeResult> decoded = EncodingEngine::toUTF8(std::move(loaded->bytes));
+    if(!decoded)
+    {
+        return std::nullopt;
+    }
+    return ThemeEngine::parse(wxFileName(path).GetName(), wxString::FromUTF8(decoded->text));
 }
 
 bool isThemeFile(const wxString& fileName)

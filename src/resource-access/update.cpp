@@ -27,11 +27,13 @@ namespace
 // Velopack's calls throw when this copy isn't one it installed, and when a check, download or update fails.
 std::unique_ptr<Velopack::UpdateManager> openUpdateManager()
 {
+#ifdef PADISH_UPDATE_FEED_OVERRIDE
     wxString feed;
     if(wxGetEnv("PADISH_UPDATE_FEED", &feed) && !feed.empty())
     {
         return std::make_unique<Velopack::UpdateManager>(feed.utf8_string());
     }
+#endif
     return std::make_unique<Velopack::UpdateManager>(std::make_unique<Velopack::GithubSource>(PADISH_HOMEPAGE));
 }
 

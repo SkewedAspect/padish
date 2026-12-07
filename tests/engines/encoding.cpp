@@ -2,7 +2,9 @@
 // Encoding Engine Tests
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <cstddef>
 #include <doctest/doctest.h>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -27,9 +29,17 @@ struct FileCase
     Encoding encoding;
 };
 
+// What toUTF8() gives with its usual limit, which these bytes never reach.
+DecodeResult decode(const std::string& bytes, std::optional<Encoding> encoding = std::nullopt)
+{
+    std::optional<DecodeResult> decoded = EncodingEngine::toUTF8(bytes, encoding);
+    REQUIRE(decoded.has_value());
+    return std::move(*decoded);
+}
+
 std::string roundTrip(const std::string& bytes)
 {
-    DecodeResult decoded = EncodingEngine::toUTF8(bytes);
+    DecodeResult decoded = decode(bytes);
     return EncodingEngine::fromUTF8(std::move(decoded.text), decoded.encoding).bytes;
 }
 
@@ -38,7 +48,7 @@ void checkRoundTrips(const std::vector<FileCase>& files)
     for(const FileCase& file : files)
     {
         INFO(file.name);
-        CHECK(EncodingEngine::toUTF8(file.bytes).encoding == file.encoding);
+        CHECK(decode(file.bytes).encoding == file.encoding);
         CHECK(roundTrip(file.bytes) == file.bytes);
     }
 }
@@ -102,7 +112,7 @@ TEST_CASE("toUTF8 detects each encoding and converts it to UTF-8, and fromUTF8 c
     for(const Case& testCase : cases)
     {
         INFO(testCase.name);
-        const DecodeResult decoded = EncodingEngine::toUTF8(testCase.bytes);
+        const DecodeResult decoded = decode(testCase.bytes);
         CHECK(decoded.encoding == testCase.encoding);
         CHECK(decoded.text == testCase.text);
         CHECK(roundTrip(testCase.bytes) == testCase.bytes);
@@ -140,7 +150,7 @@ TEST_CASE("every encoding round-trips with every kind of line ending")
         for(const FileCase& file : files)
         {
             INFO(file.name, " with ", lineEndingCase.name, " line endings");
-            const DecodeResult decoded = EncodingEngine::toUTF8(file.bytes);
+            const DecodeResult decoded = decode(file.bytes);
             CHECK(decoded.encoding == file.encoding);
             CHECK(decoded.text == utf8);
             CHECK(LineEndingEngine::detect(decoded.text) == lineEndingCase.lineEnding);
@@ -151,7 +161,7 @@ TEST_CASE("every encoding round-trips with every kind of line ending")
 
 TEST_CASE("an empty file is UTF-8 and round-trips")
 {
-    const DecodeResult decoded = EncodingEngine::toUTF8("");
+    const DecodeResult decoded = decode("");
     CHECK(decoded.encoding == Encoding::UTF8);
     CHECK(decoded.text.empty());
     CHECK(roundTrip("").empty());
@@ -169,7 +179,7 @@ TEST_CASE("a file holding only a BOM keeps its encoding and round-trips")
     for(const FileCase& file : files)
     {
         INFO(file.name);
-        CHECK(EncodingEngine::toUTF8(file.bytes).text.empty());
+        CHECK(decode(file.bytes).text.empty());
     }
 }
 
@@ -195,8 +205,8 @@ TEST_CASE("UTF-16 without a BOM is read as UTF-8 when it can be, and round-trips
 
 TEST_CASE("NUL bytes survive the conversion")
 {
-    CHECK(EncodingEngine::toUTF8("one\0two"s).text == "one\0two"s);
-    CHECK(EncodingEngine::toUTF8("\xFF\xFE" "a\0\0\0b\0"s).text == "a\0b"s);
+    CHECK(decode("one\0two"s).text == "one\0two"s);
+    CHECK(decode("\xFF\xFE" "a\0\0\0b\0"s).text == "a\0b"s);
     checkRoundTrips({
         { "UTF-8", "one\0two"s, Encoding::UTF8 },
         { "UTF-16 LE", "\xFF\xFE" "a\0\0\0b\0"s, Encoding::UTF16LE_BOM },
@@ -221,7 +231,7 @@ TEST_CASE("invalid UTF-8 falls back to Windows-1252 and round-trips")
     });
 
     // The BOM's three bytes stay in the text as the Windows-1252 characters they are.
-    CHECK(EncodingEngine::toUTF8("\xEF\xBB\xBF" "\xC0\xAF"s).text == "\xC3\xAF\xC2\xBB\xC2\xBF\xC3\x80\xC2\xAF"s);
+    CHECK(decode("\xEF\xBB\xBF" "\xC0\xAF"s).text == "\xC3\xAF\xC2\xBB\xC2\xBF\xC3\x80\xC2\xAF"s);
 }
 
 TEST_CASE("malformed UTF-16 falls back to Windows-1252 and round-trips")
@@ -242,7 +252,7 @@ TEST_CASE("every byte converts through Windows-1252 and back")
     {
         allBytes += static_cast<char>(value);
     }
-    CHECK(EncodingEngine::toUTF8(allBytes).encoding == Encoding::WINDOWS_1252);
+    CHECK(decode(allBytes).encoding == Encoding::WINDOWS_1252);
     CHECK(roundTrip(allBytes) == allBytes);
 
     struct ByteCase
@@ -261,7 +271,7 @@ TEST_CASE("every byte converts through Windows-1252 and back")
     for(const ByteCase& testCase : cases)
     {
         INFO(testCase.text);
-        CHECK(EncodingEngine::toUTF8(testCase.byte).text == testCase.text);
+        CHECK(decode(testCase.byte).text == testCase.text);
     }
 }
 
@@ -354,7 +364,7 @@ TEST_CASE("toUTF8 with an encoding reads well-formed bytes in the chosen encodin
     {
         INFO(static_cast<int>(encoding));
         const std::string bytes = EncodingEngine::fromUTF8(text, encoding).bytes;
-        const DecodeResult decoded = EncodingEngine::toUTF8(bytes, encoding);
+        const DecodeResult decoded = decode(bytes, encoding);
         CHECK(decoded.text == text);
         CHECK_FALSE(decoded.unreadable);
         CHECK(EncodingEngine::fromUTF8(decoded.text, encoding).bytes == bytes);
@@ -372,7 +382,7 @@ TEST_CASE("toUTF8 with an encoding reads nothing as nothing in every encoding")
         })
     {
         INFO(static_cast<int>(encoding));
-        const DecodeResult decoded = EncodingEngine::toUTF8("", encoding);
+        const DecodeResult decoded = decode("", encoding);
         CHECK(decoded.text.empty());
         CHECK_FALSE(decoded.unreadable);
     }
@@ -380,16 +390,16 @@ TEST_CASE("toUTF8 with an encoding reads nothing as nothing in every encoding")
 
 TEST_CASE("toUTF8 with an encoding drops the chosen encoding's BOM, and reads the bytes without one")
 {
-    CHECK(EncodingEngine::toUTF8("\xEF\xBB\xBF" "abc", Encoding::UTF8).text == "abc");
-    CHECK(EncodingEngine::toUTF8("\xEF\xBB\xBF" "abc", Encoding::UTF8_BOM).text == "abc");
-    CHECK(EncodingEngine::toUTF8("abc", Encoding::UTF8_BOM).text == "abc");
-    CHECK(EncodingEngine::toUTF8("\xFF\xFE" "a\0b\0"s, Encoding::UTF16LE_BOM).text == "ab");
-    CHECK(EncodingEngine::toUTF8("a\0b\0"s, Encoding::UTF16LE_BOM).text == "ab");
-    CHECK(EncodingEngine::toUTF8("\xFE\xFF" "\0a\0b"s, Encoding::UTF16BE_BOM).text == "ab");
-    CHECK(EncodingEngine::toUTF8("\0a\0b"s, Encoding::UTF16BE_BOM).text == "ab");
+    CHECK(decode("\xEF\xBB\xBF" "abc", Encoding::UTF8).text == "abc");
+    CHECK(decode("\xEF\xBB\xBF" "abc", Encoding::UTF8_BOM).text == "abc");
+    CHECK(decode("abc", Encoding::UTF8_BOM).text == "abc");
+    CHECK(decode("\xFF\xFE" "a\0b\0"s, Encoding::UTF16LE_BOM).text == "ab");
+    CHECK(decode("a\0b\0"s, Encoding::UTF16LE_BOM).text == "ab");
+    CHECK(decode("\xFE\xFF" "\0a\0b"s, Encoding::UTF16BE_BOM).text == "ab");
+    CHECK(decode("\0a\0b"s, Encoding::UTF16BE_BOM).text == "ab");
 
     // Another encoding's BOM is text: FF FE read big-endian is U+FFFE, which UTF-8 can hold.
-    CHECK(EncodingEngine::toUTF8("\xFF\xFE" "\0a"s, Encoding::UTF16BE_BOM).text == "\xEF\xBF\xBE" "a");
+    CHECK(decode("\xFF\xFE" "\0a"s, Encoding::UTF16BE_BOM).text == "\xEF\xBF\xBE" "a");
 }
 
 TEST_CASE("toUTF8 with an encoding reads either UTF-8 the same, and says whether the bytes had UTF-8's BOM")
@@ -397,10 +407,10 @@ TEST_CASE("toUTF8 with an encoding reads either UTF-8 the same, and says whether
     for(const Encoding encoding : { Encoding::UTF8, Encoding::UTF8_BOM })
     {
         INFO(static_cast<int>(encoding));
-        CHECK(EncodingEngine::toUTF8("\xEF\xBB\xBF" "abc", encoding).encoding == Encoding::UTF8_BOM);
-        CHECK(EncodingEngine::toUTF8("abc", encoding).encoding == Encoding::UTF8);
-        CHECK(EncodingEngine::toUTF8("\xEF\xBB\xBF" "a\x80", encoding).encoding == Encoding::UTF8_BOM);
-        CHECK(EncodingEngine::toUTF8("", encoding).encoding == Encoding::UTF8);
+        CHECK(decode("\xEF\xBB\xBF" "abc", encoding).encoding == Encoding::UTF8_BOM);
+        CHECK(decode("abc", encoding).encoding == Encoding::UTF8);
+        CHECK(decode("\xEF\xBB\xBF" "a\x80", encoding).encoding == Encoding::UTF8_BOM);
+        CHECK(decode("", encoding).encoding == Encoding::UTF8);
     }
 }
 
@@ -413,14 +423,14 @@ TEST_CASE("toUTF8 with an encoding gives UTF-16 and Windows-1252 as they were ch
         })
     {
         INFO(static_cast<int>(encoding));
-        CHECK(EncodingEngine::toUTF8("ab", encoding).encoding == encoding);
-        CHECK(EncodingEngine::toUTF8("\xEF\xBB\xBF" "ab", encoding).encoding == encoding);
+        CHECK(decode("ab", encoding).encoding == encoding);
+        CHECK(decode("\xEF\xBB\xBF" "ab", encoding).encoding == encoding);
     }
 }
 
 TEST_CASE("toUTF8 with an encoding reads every byte as Windows-1252, even UTF-8 and a BOM")
 {
-    const DecodeResult decoded = EncodingEngine::toUTF8("\xEF\xBB\xBF" "caf\xC3\xA9 \x80", Encoding::WINDOWS_1252);
+    const DecodeResult decoded = decode("\xEF\xBB\xBF" "caf\xC3\xA9 \x80", Encoding::WINDOWS_1252);
     CHECK(decoded.text == "\xC3\xAF\xC2\xBB\xC2\xBF" "caf\xC3\x83\xC2\xA9 \xE2\x82\xAC");
     CHECK_FALSE(decoded.unreadable);
 
@@ -429,7 +439,7 @@ TEST_CASE("toUTF8 with an encoding reads every byte as Windows-1252, even UTF-8 
     {
         everyByte += static_cast<char>(value);
     }
-    const DecodeResult all = EncodingEngine::toUTF8(everyByte, Encoding::WINDOWS_1252);
+    const DecodeResult all = decode(everyByte, Encoding::WINDOWS_1252);
     CHECK_FALSE(all.unreadable);
     CHECK(EncodingEngine::fromUTF8(all.text, Encoding::WINDOWS_1252).bytes == everyByte);
 }
@@ -439,7 +449,7 @@ TEST_CASE("toUTF8 with an encoding replaces a stray byte in UTF-8 and says where
     for(const Encoding encoding : { Encoding::UTF8, Encoding::UTF8_BOM })
     {
         INFO(static_cast<int>(encoding));
-        const DecodeResult decoded = EncodingEngine::toUTF8("caf\xE9 au lait \xC3\xA9", encoding);
+        const DecodeResult decoded = decode("caf\xE9 au lait \xC3\xA9", encoding);
         CHECK(decoded.text == "caf\xEF\xBF\xBD au lait \xC3\xA9");
         REQUIRE(decoded.unreadable);
         CHECK(decoded.unreadable->count == 1);
@@ -453,7 +463,7 @@ TEST_CASE("toUTF8 with an encoding replaces each of Unicode's maximal subparts o
     // two. ED A0 80 is a surrogate, which ED's second byte can't reach: three. F4 90 is past U+10FFFF: two. A
     // sequence cut short by the end: one.
     const DecodeResult decoded =
-        EncodingEngine::toUTF8("a\xE2\x82z\xC0\xAF" "b\xED\xA0\x80" "c\xF4\x90" "d\xF0\x9F\x98", Encoding::UTF8);
+        decode("a\xE2\x82z\xC0\xAF" "b\xED\xA0\x80" "c\xF4\x90" "d\xF0\x9F\x98", Encoding::UTF8);
     CHECK(decoded.text == withReplacements("a?z??b???c??d?"));
     REQUIRE(decoded.unreadable);
     CHECK(decoded.unreadable->count == 9);
@@ -464,14 +474,14 @@ TEST_CASE("toUTF8 with an encoding replaces a lone surrogate and an odd last byt
 {
     // A high surrogate followed by a letter, a low surrogate alone, then a pair that makes U+1F600.
     const DecodeResult little =
-        EncodingEngine::toUTF8("\xFF\xFE" "a\0\x3D\xD8" "b\0\x00\xDE" "c\0\x3D\xD8\x00\xDE"s, Encoding::UTF16LE_BOM);
+        decode("\xFF\xFE" "a\0\x3D\xD8" "b\0\x00\xDE" "c\0\x3D\xD8\x00\xDE"s, Encoding::UTF16LE_BOM);
     CHECK(little.text == withReplacements("a?b?c\xF0\x9F\x98\x80"));
     REQUIRE(little.unreadable);
     CHECK(little.unreadable->count == 2);
     CHECK(little.unreadable->firstOffset == 1);
 
     // A high surrogate at the very end, then a byte left over.
-    const DecodeResult big = EncodingEngine::toUTF8("\xFE\xFF" "\0a\xD8\x3D" "b"s, Encoding::UTF16BE_BOM);
+    const DecodeResult big = decode("\xFE\xFF" "\0a\xD8\x3D" "b"s, Encoding::UTF16BE_BOM);
     CHECK(big.text == withReplacements("a??"));
     REQUIRE(big.unreadable);
     CHECK(big.unreadable->count == 2);
@@ -481,9 +491,42 @@ TEST_CASE("toUTF8 with an encoding replaces a lone surrogate and an odd last byt
 TEST_CASE("toUTF8 with an encoding gives the first replacement's place in the UTF-8 text, not in the file's bytes")
 {
     // é is 2 bytes of UTF-16 and 2 of UTF-8; the euro sign 2 and 3.
-    const DecodeResult decoded = EncodingEngine::toUTF8("\xFF\xFE" "\xE9\0\xAC\x20\x00\xDC"s, Encoding::UTF16LE_BOM);
+    const DecodeResult decoded = decode("\xFF\xFE" "\xE9\0\xAC\x20\x00\xDC"s, Encoding::UTF16LE_BOM);
     REQUIRE(decoded.unreadable);
     CHECK(decoded.unreadable->firstOffset == 5);
+}
+
+TEST_CASE("toUTF8 gives nothing for text longer than its limit, however much the bytes grow")
+{
+    struct Case
+    {
+        std::string name;
+        std::string bytes;
+        std::optional<Encoding> encoding;
+
+        // The text's length, and so the smallest limit it fits.
+        std::size_t length;
+    };
+    const std::vector<Case> cases = {
+        { "UTF-8", "abc", std::nullopt, 3 },
+        { "UTF-8 with a BOM", "\xEF\xBB\xBF" "abc", std::nullopt, 3 },
+        { "detected Windows-1252, three bytes for each", std::string(10, '\x80'), std::nullopt, 30 },
+        { "chosen Windows-1252", std::string(10, '\x80'), Encoding::WINDOWS_1252, 30 },
+        { "UTF-16's euro signs, three bytes for two", "\xFF\xFE" "\xAC\x20\xAC\x20\xAC\x20"s, std::nullopt, 9 },
+        { "chosen UTF-16", "\xAC\x20\xAC\x20\xAC\x20"s, Encoding::UTF16LE_BOM, 9 },
+        { "bad UTF-8 before good", "\x80" "abcd", Encoding::UTF8, 7 },
+        { "good UTF-8 before bad", "abcd" "\x80", Encoding::UTF8, 7 },
+        { "only bad UTF-8", std::string(10, '\x80'), Encoding::UTF8, 30 },
+    };
+    for(const Case& testCase : cases)
+    {
+        INFO(testCase.name);
+        CHECK_FALSE(EncodingEngine::toUTF8(testCase.bytes, testCase.encoding, testCase.length - 1).has_value());
+        const std::optional<DecodeResult> decoded =
+            EncodingEngine::toUTF8(testCase.bytes, testCase.encoding, testCase.length);
+        REQUIRE(decoded.has_value());
+        CHECK(decoded->text.size() == testCase.length);
+    }
 }
 
 //----------------------------------------------------------------------------------------------------------------------

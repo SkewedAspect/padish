@@ -14,8 +14,8 @@
 
 namespace LanguageEngine
 {
-// Tries the whole file name, then its extension, then the interpreter a shebang on the text's first line names.
-// fileName is UTF-8, without the folder.
+// Tries the whole file name, then its extension, then the interpreter a shebang in the first EXCERPT_LINE_LENGTH bytes
+// of the text's first line names. fileName is UTF-8, without the folder.
 Language detect(std::string_view fileName, std::string_view text);
 
 // The name the session and settings files store a language by.

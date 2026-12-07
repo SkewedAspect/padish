@@ -323,27 +323,48 @@ TEST_CASE("an excerpt reads only the first and last lines")
     CHECK(readLines == std::set<std::size_t>{ 0, 1, 2, 3, 4, 9996, 9997, 9998, 9999, 10000, 10001 });
 }
 
-TEST_CASE("an excerpt cuts each line at EXCERPT_LINE_LENGTH bytes")
+TEST_CASE("parse and an excerpt both stop reading a line at EXCERPT_LINE_LENGTH bytes")
 {
-    const std::string longLine(ModelineEngine::EXCERPT_LINE_LENGTH, ' ');
+    const std::string longLine(EXCERPT_LINE_LENGTH, ' ');
     const std::string text = "# " + longLine + "vim: ts=3\n" + buildLines(20);
-    CHECK(ModelineEngine::parse(text).overrides.tabWidth == 3);
+    CHECK_FALSE(ModelineEngine::parse(text).overrides.tabWidth);
     const std::string excerpt = buildExcerpt(text);
-    CHECK(excerpt.find('\n') == ModelineEngine::EXCERPT_LINE_LENGTH);
+    CHECK(excerpt.find('\n') == EXCERPT_LINE_LENGTH);
     CHECK_FALSE(ModelineEngine::parse(excerpt).overrides.tabWidth);
+
+    // A modeline that ends at the limit counts, in the first lines and the last.
+    const std::string edge = std::string(EXCERPT_LINE_LENGTH - 10, ' ') + " vim: ts=3";
+    for(const std::string& atEdge : { edge + "\n" + buildLines(20), buildLines(20) + edge + "\n" })
+    {
+        CHECK(ModelineEngine::parse(atEdge).overrides.tabWidth == 3);
+        CHECK(ModelineEngine::parse(buildExcerpt(atEdge)).overrides.tabWidth == 3);
+    }
+
+    // One byte further, in the last lines too, and neither reads it.
+    const std::string past = buildLines(20) + " " + edge + "\n";
+    CHECK_FALSE(ModelineEngine::parse(past).overrides.tabWidth);
+    CHECK_FALSE(ModelineEngine::parse(buildExcerpt(past)).overrides.tabWidth);
 }
 
-TEST_CASE("an excerpt leaves out an Emacs line after more than 1,000 blank lines")
+TEST_CASE("an Emacs line past the first EXCERPT_LINE_LENGTH bytes of its line isn't read")
+{
+    const std::string text = std::string(EXCERPT_LINE_LENGTH, ' ') + "-*- ruby -*-\n" + buildLines(20);
+    CHECK_FALSE(ModelineEngine::parse(text).languageName);
+    CHECK_FALSE(ModelineEngine::parse(buildExcerpt(text)).languageName);
+}
+
+TEST_CASE("parse and an excerpt both leave out an Emacs line after more than 1,000 blank lines")
 {
     std::set<std::size_t> readLines;
     const std::string text = std::string(1500, '\n') + "# -*- ruby -*-\n" + buildLines(20);
-    CHECK(ModelineEngine::parse(text).languageName == "ruby");
+    CHECK_FALSE(ModelineEngine::parse(text).languageName);
     const std::string excerpt = buildExcerpt(text, &readLines);
     CHECK_FALSE(ModelineEngine::parse(excerpt).languageName);
     CHECK(readLines.size() < 1010);
 
     // At 1,000 it's still found.
     const std::string closer = std::string(1000, '\n') + "# -*- ruby -*-\n" + buildLines(20);
+    CHECK(ModelineEngine::parse(closer).languageName == "ruby");
     CHECK(ModelineEngine::parse(buildExcerpt(closer)).languageName == "ruby");
 }
 

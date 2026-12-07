@@ -341,7 +341,8 @@ void writeWindow(wxConfigBase& config, const wxString& group, const SessionWindo
 
 bool saveTextFile(const wxString& textFolder, const wxString& path, std::string_view text)
 {
-    return FileResourceAccess::createFolder(textFolder) && !FileResourceAccess::save(path, text).systemErrorCode;
+    return FileResourceAccess::createFolder(textFolder) &&
+           !FileResourceAccess::save(path, text, FileAccess::OWNER_ONLY).systemErrorCode;
 }
 }
 
@@ -401,6 +402,7 @@ SessionTextLoadResult SessionManager::loadText(const wxString& textFolder, int t
             [](const FileLoad::Failed& failed) -> SessionTextLoadResult
             { return SessionTextLoad::Failed{ failed.systemErrorCode }; },
             [](const FileLoad::TooLarge&) -> SessionTextLoadResult { return SessionTextLoad::TooLarge{}; },
+            [](const FileLoad::NotAFile&) -> SessionTextLoadResult { return SessionTextLoad::NotAFile{}; },
         },
         file);
 }

@@ -44,7 +44,11 @@ namespace EncodingEngine
 // Either UTF-8 reads the bytes the same way, and the result is UTF-8 with BOM exactly when they start with one, so
 // saving writes what the file has. Bytes the encoding can't read become U+FFFD: each of Unicode's maximal subparts of
 // ill-formed UTF-8, a UTF-16 surrogate without its pair, and UTF-16's odd last byte. Windows-1252 reads every byte.
-DecodeResult toUTF8(std::string bytes, std::optional<Encoding> encoding = std::nullopt);
+//
+// Nothing comes back when the text would be longer than maxSize. Windows-1252 and ill-formed UTF-8 can take three times
+// their bytes as UTF-8, so decoding stops as the text passes maxSize, and a file too large to hold costs no more.
+std::optional<DecodeResult> toUTF8(std::string bytes, std::optional<Encoding> encoding = std::nullopt,
+                                   std::size_t maxSize = MAX_TEXT_SIZE);
 
 // Converts UTF-8 text to the encoding. The UTF-8 encodings pass the bytes through unchanged. UTF-16 and Windows-1252
 // fail on text that isn't valid UTF-8, and Windows-1252 also fails on a character it has no byte for. Taken by value

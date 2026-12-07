@@ -141,7 +141,7 @@ bool PadishApp::OnInit()
         wxID_PREVIEW);
 
     // The editor windows send these up as their documents change.
-    _sessionKeeper = std::make_unique<SessionKeeper>(dataFolder);
+    _sessionKeeper = std::make_unique<SessionKeeper>(AppInfo::getSessionFolder());
     Bind(EVT_SAVE_SESSION, [this](wxCommandEvent&) { _sessionKeeper->save(); });
     Bind(EVT_SAVE_SESSION_SOON, [this](wxCommandEvent&) { _sessionKeeper->saveSoon(); });
 
@@ -313,11 +313,12 @@ void PadishApp::_showAbout() const
 wxIMPLEMENT_APP_NO_MAIN(PadishApp);
 
 // What wxIMPLEMENT_APP would define, with Velopack's hooks first: its installer and updater start padish to run them,
-// before any window or lock exists.
+// before any window or lock exists. On Windows, the DLL search is limited before either.
 #ifdef __WXMSW__
 extern "C" int WINAPI WinMain(HINSTANCE instance, HINSTANCE previousInstance, wxCmdLineArgType commandLine,
                               int showCommand)
 {
+    AppUtil::limitLibrarySearch();
     UpdateManager::runStartupHooks();
     wxDISABLE_DEBUG_SUPPORT();
     return wxEntry(instance, previousInstance, commandLine, showCommand);

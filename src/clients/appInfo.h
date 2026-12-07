@@ -11,8 +11,12 @@
 // Facts about padish itself: where it keeps its files, and what its About box and Help menu show.
 namespace AppInfo
 {
-// Where padish keeps its settings, session and themes: ~/Library/Application Support/padish on macOS.
+// Where padish keeps its settings and themes: ~/Library/Application Support/padish on macOS.
 wxString getDataFolder();
+
+// Where padish keeps the session, which holds the unsaved text of open documents. On Windows that's the local AppData
+// folder, which a roaming profile doesn't copy to a server. Elsewhere it's the data folder.
+wxString getSessionFolder();
 
 // The project's version, such as 0.0.0.
 wxString getVersion();

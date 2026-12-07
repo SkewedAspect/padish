@@ -125,6 +125,17 @@ std::size_t skipLineBreak(std::string_view text, std::size_t position)
     return position + 1;
 }
 
+// The line that starts at start, as far as an excerpt reads it.
+std::string_view readCheckedLine(std::string_view text, std::size_t start)
+{
+    return text.substr(start, std::min(findLineEnd(text, start) - start, EXCERPT_LINE_LENGTH));
+}
+
+bool isBlank(std::string_view text)
+{
+    return text.find_first_not_of(BLANK_CHARACTERS) == std::string_view::npos;
+}
+
 // Takes a final line break off the text, which ends the last line rather than starting another.
 std::string_view dropFinalLineBreak(std::string_view text)
 {
@@ -151,8 +162,8 @@ std::vector<std::string_view> listCheckedLines(std::string_view text)
     std::size_t start = 0;
     while(lines.size() < CHECKED_LINES && start < text.size())
     {
+        lines.push_back(readCheckedLine(text, start));
         const std::size_t end = findLineEnd(text, start);
-        lines.push_back(text.substr(start, end - start));
         start = end < text.size() ? skipLineBreak(text, end) : end;
     }
     if(start >= text.size())
@@ -167,10 +178,10 @@ std::vector<std::string_view> listCheckedLines(std::string_view text)
         const std::size_t lineBreak = rest.find_last_of("\r\n");
         if(lineBreak == std::string_view::npos)
         {
-            lastLines.push_back(rest);
+            lastLines.push_back(rest.substr(0, EXCERPT_LINE_LENGTH));
             break;
         }
-        lastLines.push_back(rest.substr(lineBreak + 1));
+        lastLines.push_back(rest.substr(lineBreak + 1, EXCERPT_LINE_LENGTH));
         const bool isCRLF = rest[lineBreak] == '\n' && lineBreak > 0 && rest[lineBreak - 1] == '\r';
         rest = rest.substr(0, isCRLF ? lineBreak - 1 : lineBreak);
     }
@@ -408,16 +419,30 @@ void applyVimOptions(std::string_view options, ModelineModel& modeline)
 // Emacs
 //----------------------------------------------------------------------------------------------------------------------
 
-// The text between the -*- markers, trimmed, as set-auto-mode-1 finds it.
+// The text between the -*- markers, trimmed, as set-auto-mode-1 finds it. Lines are read as an excerpt reads them, and
+// one after more than MAX_BLANK_LINES blank lines isn't read at all.
 std::optional<std::string_view> findEmacsVariables(std::string_view text)
 {
-    const std::size_t start = std::min(text.find_first_not_of(BLANK_CHARACTERS), text.size());
-    const std::string_view firstLine = text.substr(start, findLineEnd(text, start) - start);
-    std::vector<std::string_view> lines = { firstLine };
-    if(canPrecedeEmacsLine(firstLine) && start + firstLine.size() < text.size())
+    std::size_t start = 0;
+    for(std::size_t line = 0; isBlank(readCheckedLine(text, start)); ++line)
     {
-        const std::size_t secondStart = skipLineBreak(text, start + firstLine.size());
-        lines.push_back(text.substr(secondStart, findLineEnd(text, secondStart) - secondStart));
+        const std::size_t end = findLineEnd(text, start);
+        if(line == MAX_BLANK_LINES || end >= text.size())
+        {
+            return std::nullopt;
+        }
+        start = skipLineBreak(text, end);
+    }
+
+    // Emacs skips the spaces that start the line.
+    const std::string_view checkedLine = readCheckedLine(text, start);
+    const std::string_view firstLine =
+        checkedLine.substr(std::min(checkedLine.find_first_not_of(BLANK_CHARACTERS), checkedLine.size()));
+    std::vector<std::string_view> lines = { firstLine };
+    const std::size_t end = findLineEnd(text, start);
+    if(canPrecedeEmacsLine(firstLine) && end < text.size())
+    {
+        lines.push_back(readCheckedLine(text, skipLineBreak(text, end)));
     }
 
     for(const std::string_view line : lines)
@@ -513,11 +538,6 @@ std::string ModelineEngine::buildExcerpt(std::size_t lineCount, const LineReader
         }
         return found->second;
     };
-    const auto isBlank = [](std::string_view text)
-    {
-        return text.find_first_not_of(BLANK_CHARACTERS) == std::string_view::npos;
-    };
-
     std::set<std::size_t> lines;
     for(std::size_t line = 0; line < std::min(lineCount, CHECKED_LINES); ++line)
     {

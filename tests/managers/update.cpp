@@ -2,7 +2,8 @@
 // Update Manager Tests
 //
 // The test binary is never a copy Velopack installed, so only that case is tested here. Checking, downloading and
-// applying are tried on installed copies, with `vpk pack` and PADISH_UPDATE_FEED.
+// applying are tried on installed copies, with `vpk pack` and PADISH_UPDATE_FEED, in a build configured with
+// PADISH_UPDATE_FEED_OVERRIDE.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <doctest/doctest.h>

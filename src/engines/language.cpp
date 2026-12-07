@@ -2,12 +2,16 @@
 // Language Engine
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <string>
 
 // Engines
 #include "engines/language.h"
+
+// Models
+#include "models/modeline.h"
 
 // Utils
 #include "utils/text.h"
@@ -220,7 +224,7 @@ std::optional<Language> detectShebang(std::string_view text)
         return std::nullopt;
     }
 
-    std::string_view rest = text.substr(0, text.find('\n')).substr(2);
+    std::string_view rest = text.substr(0, std::min(text.find('\n'), EXCERPT_LINE_LENGTH)).substr(2);
     std::string_view interpreter = stripFolders(takeWord(rest));
     if(interpreter == "env")
     {

@@ -49,22 +49,22 @@ bool isSameStamp(const std::optional<FileStamp>& first, const std::optional<File
 DocumentLoadResult decodeFile(const wxString& path, std::string bytes, std::optional<Encoding> encoding,
                               const std::optional<FileStamp>& stamp)
 {
-    // Windows-1252 text can grow to three times its size as UTF-8, so the limit applies after converting.
-    DecodeResult decoded = EncodingEngine::toUTF8(std::move(bytes), encoding);
-    if(decoded.text.size() > MAX_TEXT_SIZE)
+    // Windows-1252 text can grow to three times its size as UTF-8, so the limit applies to the text.
+    std::optional<DecodeResult> decoded = EncodingEngine::toUTF8(std::move(bytes), encoding);
+    if(!decoded)
     {
         return DocumentLoad::TooLarge{};
     }
 
     DocumentLoad::Loaded loaded;
-    loaded.unreadable = decoded.unreadable;
+    loaded.unreadable = decoded->unreadable;
     loaded.document.path = path;
-    loaded.document.encoding = decoded.encoding;
-    loaded.document.fileEncoding = decoded.encoding;
-    loaded.document.lineEnding = LineEndingEngine::detect(decoded.text);
-    DocumentManager::detectModelineAndLanguage(loaded.document, decoded.text);
+    loaded.document.encoding = decoded->encoding;
+    loaded.document.fileEncoding = decoded->encoding;
+    loaded.document.lineEnding = LineEndingEngine::detect(decoded->text);
+    DocumentManager::detectModelineAndLanguage(loaded.document, decoded->text);
     loaded.document.stamp = stamp;
-    loaded.text = std::move(decoded.text);
+    loaded.text = std::move(decoded->text);
     return loaded;
 }
 
@@ -83,6 +83,7 @@ DocumentLoadResult loadFile(const wxString& path, std::optional<Encoding> encodi
             [](const FileLoad::Failed& failed) -> DocumentLoadResult
             { return DocumentLoad::Failed{ failed.systemErrorCode }; },
             [](const FileLoad::TooLarge&) -> DocumentLoadResult { return DocumentLoad::TooLarge{}; },
+            [](const FileLoad::NotAFile&) -> DocumentLoadResult { return DocumentLoad::NotAFile{}; },
         },
         file);
 }
@@ -122,7 +123,7 @@ DocumentSaveResult DocumentManager::save(const DocumentModel& document, std::str
         return DocumentSave::Unencodable{ *encoded->unencodable };
     }
 
-    const FileSaveResult file = FileResourceAccess::save(document.path, encoded->bytes);
+    const FileSaveResult file = FileResourceAccess::save(document.path, encoded->bytes, FileAccess::USUAL);
     if(file.systemErrorCode)
     {
         return DocumentSave::Failed{ *file.systemErrorCode, file.writtenInPlace };

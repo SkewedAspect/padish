@@ -15,8 +15,9 @@
 // What a check and its download ended with. Velopack's log says why one failed.
 using UpdateDownloadResult = std::variant<UpdateStatus::UpToDate, UpdateStatus::Ready, UpdateStatus::Failed>;
 
-// Velopack's installs and updates. Updates come from padish's GitHub releases, or from PADISH_UPDATE_FEED when it is
-// set: a local folder or an HTTP address holding what `vpk pack` made, for trying an update without publishing one.
+// Velopack's installs and updates. Updates come from padish's GitHub releases. A build configured with
+// PADISH_UPDATE_FEED_OVERRIDE takes them from PADISH_UPDATE_FEED instead when it's set: a local folder or an HTTP
+// address holding what `vpk pack` made, for trying an update without publishing one.
 namespace UpdateResourceAccess
 {
 // Lets Velopack act on the arguments its installer and updater start padish with, which can end the process. Runs

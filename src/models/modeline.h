@@ -14,6 +14,10 @@
 
 //----------------------------------------------------------------------------------------------------------------------
 
+// How much of a line modeline and language detection read. An excerpt of the text holds no more of any line, so they
+// find in it what they find in the whole text.
+inline constexpr std::size_t EXCERPT_LINE_LENGTH = 4096;
+
 // One line of a text as an editor holds it, counted from 0: at most maxLength bytes of its text, then its line break,
 // which the last line doesn't have.
 using LineReader = std::function<std::string(std::size_t line, std::size_t maxLength)>;

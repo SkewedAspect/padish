@@ -14,6 +14,10 @@
 
 namespace AppUtil
 {
+// Stops Windows from loading a DLL by name from the current folder, which is a document's folder when the document was
+// opened from Explorer. Called first, before anything can load one. Does nothing off Windows.
+void limitLibrarySearch();
+
 // Turns off macOS's own window tabs, and with them Show Tab Bar and Show All Tabs in the View menu. Called before the
 // first window is made.
 void disableWindowTabbing(wxApp& app);

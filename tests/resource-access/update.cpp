@@ -2,7 +2,8 @@
 // Update Resource Access Tests
 //
 // The test binary is never a copy Velopack installed, and Velopack finds an install from the running executable's
-// path, so only that case is tested here. Installed copies are tried by hand with `vpk pack` and PADISH_UPDATE_FEED.
+// path, so only that case is tested here. Installed copies are tried by hand with `vpk pack` and PADISH_UPDATE_FEED, in
+// a build configured with PADISH_UPDATE_FEED_OVERRIDE.
 //----------------------------------------------------------------------------------------------------------------------
 
 #include <doctest/doctest.h>

@@ -47,10 +47,15 @@ struct TooLarge
 struct OutOfMemory
 {
 };
+
+// The path leads to a device or a pipe, which padish doesn't read.
+struct NotAFile
+{
+};
 }
 
-using DocumentLoadResult =
-    std::variant<DocumentLoad::Loaded, DocumentLoad::Failed, DocumentLoad::TooLarge, DocumentLoad::OutOfMemory>;
+using DocumentLoadResult = std::variant<DocumentLoad::Loaded, DocumentLoad::Failed, DocumentLoad::TooLarge,
+                                        DocumentLoad::OutOfMemory, DocumentLoad::NotAFile>;
 
 // What saving a document did.
 namespace DocumentSave

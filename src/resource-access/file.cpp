@@ -19,8 +19,12 @@
 #ifdef _WIN32
 #include <io.h>
 #include <wx/msw/wrapwin.h>
+
+// After windows.h, which it needs.
+#include <aclapi.h>
 #else
 #include <cstdio>
+#include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -48,6 +52,18 @@ constexpr std::size_t CHUNK_SIZE = 65536;
 
 // Linux's limit on symlinks in one path; macOS stops at 32. checkWritable() has already failed on a longer chain.
 constexpr int MAX_SYMLINK_DEPTH = 40;
+
+// What padish creates for itself is this user's alone, whatever the umask: its folders hold copies of what the user
+// typed. These are POSIX modes, of which Windows takes only whether a file can be written.
+constexpr int PRIVATE_FOLDER_PERMISSIONS = 0700;
+constexpr int PRIVATE_FILE_PERMISSIONS = 0600;
+
+// The error a save gives when a symlink on its path changed after the save checked it.
+#ifdef _WIN32
+constexpr unsigned long PATH_CHANGED_ERROR = ERROR_RETRY;
+#else
+constexpr unsigned long PATH_CHANGED_ERROR = EAGAIN;
+#endif
 
 // The error the system gives for a path that leads nowhere: the file isn't there, or a folder on the way to it isn't.
 bool isMissingError(unsigned long error)
@@ -169,6 +185,18 @@ std::optional<FileDetails> readFileDetails(const wxString& path)
 }
 #endif
 
+// Whether both paths lead to one file, or both to nothing.
+bool leadToSameFile(const wxString& first, const wxString& second)
+{
+    const std::optional<FileDetails> firstDetails = readFileDetails(first);
+    const std::optional<FileDetails> secondDetails = readFileDetails(second);
+    if(!firstDetails || !secondDetails)
+    {
+        return !firstDetails && !secondDetails;
+    }
+    return firstDetails->volume == secondDetails->volume && firstDetails->index == secondDetails->index;
+}
+
 //----------------------------------------------------------------------------------------------------------------------
 // Loading
 //----------------------------------------------------------------------------------------------------------------------
@@ -220,6 +248,53 @@ FileLoadResult readToEnd(wxFile& file, std::uint64_t maxBytes)
             return FileLoad::TooLarge{};
         }
     }
+}
+
+// Opening a FIFO for reading waits until something opens it for writing, so on macOS and Linux nothing waits.
+// O_NONBLOCK makes no difference to reading a regular file, which is all that's read from what this opens. O_NOCTTY
+// keeps a terminal from becoming padish's controlling terminal, which Linux would otherwise allow.
+bool openForReading(wxFile& file, const wxString& path)
+{
+#ifdef _WIN32
+    return file.Open(path, wxFile::read);
+#else
+    const int descriptor = open(path.fn_str(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    if(descriptor == -1)
+    {
+        return false;
+    }
+    file.Attach(descriptor);
+    return true;
+#endif
+}
+
+// Only a regular file is read: a device or a pipe could wait for a writer, or never end, as /dev/zero never does. A
+// folder fails as reading it would. Nothing comes back for a regular file.
+std::optional<FileLoadResult> refuseIfNotAFile(const wxFile& file)
+{
+#ifdef _WIN32
+    // Windows won't open a folder as a file.
+    if(GetFileType(getHandle(file)) != FILE_TYPE_DISK)
+    {
+        return FileLoad::NotAFile{};
+    }
+#else
+    // `struct` is needed because stat is also a function.
+    struct stat info{};
+    if(fstat(file.fd(), &info) != 0)
+    {
+        return FileLoad::Failed{ wxSysErrorCode() };
+    }
+    if(S_ISDIR(info.st_mode))
+    {
+        return FileLoad::Failed{ EISDIR };
+    }
+    if(!S_ISREG(info.st_mode))
+    {
+        return FileLoad::NotAFile{};
+    }
+#endif
+    return std::nullopt;
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -275,14 +350,49 @@ FileSaveResult writeInPlace(const wxString& path, std::string_view bytes)
 }
 
 #ifdef _WIN32
-// ReplaceFileW() gives the new file the original's ACL, attributes, creation date and alternate streams. A new file, or
-// a file system that can't replace one, gets a plain rename.
+// Gives the copy the original's own ACL entries, and whether it inherits its folder's, as a file renamed into the
+// folder would otherwise take the folder's alone. Both files are in one folder, so the inherited entries match. Best
+// effort, as the rest of the metadata is: a file saved without its ACL beats a save that fails.
+void copyACL(const wxString& original, const wxString& copy)
+{
+    PACL acl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if(GetNamedSecurityInfoW(original.wc_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &acl,
+                             nullptr, &descriptor) != ERROR_SUCCESS)
+    {
+        return;
+    }
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    const bool isProtected =
+        GetSecurityDescriptorControl(descriptor, &control, &revision) != 0 && (control & SE_DACL_PROTECTED) != 0;
+    const auto inheritance = static_cast<SECURITY_INFORMATION>(isProtected ? PROTECTED_DACL_SECURITY_INFORMATION
+                                                                           : UNPROTECTED_DACL_SECURITY_INFORMATION);
+
+    // SetNamedSecurityInfoW() takes the path as writable, though it doesn't write it.
+    std::wstring copyPath = copy.ToStdWstring();
+    SetNamedSecurityInfoW(copyPath.data(), SE_FILE_OBJECT,
+                          static_cast<SECURITY_INFORMATION>(DACL_SECURITY_INFORMATION) | inheritance, nullptr, nullptr,
+                          acl, nullptr);
+    LocalFree(descriptor);
+}
+
+// ReplaceFileW() gives the new file the original's ACL, attributes, creation date and alternate streams. A new file
+// gets a plain rename. So does a file ReplaceFileW() can't replace, as on some network shares, which keeps the save
+// atomic; copyACL() gives it the original's ACL first when the original is still there.
 std::optional<unsigned long> replaceFile(const wxString& target, const wxString& replacement, bool exists)
 {
-    if(exists && ReplaceFileW(target.wc_str(), replacement.wc_str(), nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr,
-                              nullptr) != 0)
+    if(exists)
     {
-        return std::nullopt;
+        if(ReplaceFileW(target.wc_str(), replacement.wc_str(), nullptr, REPLACEFILE_IGNORE_MERGE_ERRORS, nullptr,
+                        nullptr) != 0)
+        {
+            return std::nullopt;
+        }
+        if(FileResourceAccess::exists(target))
+        {
+            copyACL(target, replacement);
+        }
     }
     if(MoveFileExW(replacement.wc_str(), target.wc_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0)
     {
@@ -376,8 +486,28 @@ void copyExtendedAttributes(const wxString& from, const wxFile& to)
 }
 #endif
 
-// Gives the temporary file the original's owner, mode, ACL, extended attributes (where macOS keeps Finder tags) and
-// creation date. Each is best effort: a file saved without one beats a save that fails. A new file gets the mode its
+// Gives the temporary file the original's owner and group, unless it has them already: a new file takes its folder's
+// group on macOS, and the user's own on Linux. Only root can give a file to another user, or to a group the user isn't
+// in, so false means renaming would take the file from its owner or its group. Changing them clears the set-user-ID bit
+// a mode may hold, so this comes before copyMetadata().
+bool takeOwner(const wxString& original, const wxFile& temporary)
+{
+    // `struct` is needed because stat is also a function.
+    struct stat originalInfo{};
+    struct stat temporaryInfo{};
+    if(stat(original.fn_str(), &originalInfo) != 0 || fstat(temporary.fd(), &temporaryInfo) != 0)
+    {
+        return true;
+    }
+    if(originalInfo.st_uid == temporaryInfo.st_uid && originalInfo.st_gid == temporaryInfo.st_gid)
+    {
+        return true;
+    }
+    return fchown(temporary.fd(), originalInfo.st_uid, originalInfo.st_gid) == 0;
+}
+
+// Gives the temporary file the original's mode, ACL, extended attributes (where macOS keeps Finder tags) and creation
+// date. Each is best effort: a file saved without one beats a save that fails. A new file gets the mode its
 // folder's umask allows, as one made by open() would, rather than the temporary file's 0600.
 void copyMetadata(const wxString& original, bool exists, [[maybe_unused]] const wxString& temporaryPath,
                   const wxFile& temporary)
@@ -399,10 +529,7 @@ void copyMetadata(const wxString& original, bool exists, [[maybe_unused]] const 
         return;
     }
 
-    // Only root can give a file to another user, so anyone else's save keeps the file as theirs. The owner goes first,
-    // because changing it clears the set-user-ID bit the mode may hold. The mask keeps the permission bits, since
-    // st_mode also holds the file's type.
-    [[maybe_unused]] const int owned = fchown(temporary.fd(), info.st_uid, info.st_gid);
+    // The mask keeps the permission bits, since st_mode also holds the file's type.
     fchmod(temporary.fd(), info.st_mode & static_cast<mode_t>(07777));
 #ifdef __APPLE__
     copyfile(original.fn_str(), temporaryPath.fn_str(), nullptr, COPYFILE_ACL | COPYFILE_XATTR);
@@ -465,7 +592,7 @@ void releaseLock(const wxFile& file)
 FileLoadResult FileResourceAccess::load(const wxString& path, std::uint64_t maxBytes)
 {
     wxFile file;
-    if(!file.Open(path, wxFile::read))
+    if(!openForReading(file, path))
     {
         const unsigned long error = wxSysErrorCode();
         if(isMissingError(error))
@@ -473,6 +600,10 @@ FileLoadResult FileResourceAccess::load(const wxString& path, std::uint64_t maxB
             return FileLoad::Missing{ error };
         }
         return FileLoad::Failed{ error };
+    }
+    if(std::optional<FileLoadResult> refusal = refuseIfNotAFile(file))
+    {
+        return std::move(*refusal);
     }
 
     // A 32-bit build can't make a string as long as some files are.
@@ -491,7 +622,7 @@ FileLoadResult FileResourceAccess::load(const wxString& path, std::uint64_t maxB
     return readKnownSize(file, static_cast<std::size_t>(length));
 }
 
-FileSaveResult FileResourceAccess::save(const wxString& path, std::string_view bytes)
+FileSaveResult FileResourceAccess::save(const wxString& path, std::string_view bytes, FileAccess access)
 {
     const std::optional<unsigned long> writeError = checkWritable(path);
     if(writeError)
@@ -499,9 +630,18 @@ FileSaveResult FileResourceAccess::save(const wxString& path, std::string_view b
         return { writeError };
     }
 
+    // checkWritable() let the system follow the links, which on Linux refuses another user's link in a shared folder
+    // such as /tmp, but resolveSymlinks() reads them itself. A link swapped in between could send the save to a file
+    // the system wouldn't have opened, so both must reach the same one.
     const wxString target = resolveSymlinks(path);
+    if(target != path && !leadToSameFile(path, target))
+    {
+        return { PATH_CHANGED_ERROR };
+    }
+
+    // padish's own copies are always replaced, which makes them this user's alone.
     const std::optional<FileDetails> details = readFileDetails(target);
-    if(details && details->links > 1)
+    if(details && access == FileAccess::USUAL && details->links > 1)
     {
         return writeInPlace(target, bytes);
     }
@@ -520,9 +660,19 @@ FileSaveResult FileResourceAccess::save(const wxString& path, std::string_view b
         return { error };
     }
 
+#ifndef _WIN32
+    if(details && access == FileAccess::USUAL && !takeOwner(target, temporary))
+    {
+        temporary.Close();
+        wxRemoveFile(temporaryPath);
+        return writeInPlace(target, bytes);
+    }
+#endif
+
+    // padish's own copies keep the temporary file's permissions, which are this user's alone.
     std::optional<unsigned long> error = writeAll(temporary, bytes);
 #ifndef _WIN32
-    if(!error)
+    if(!error && access == FileAccess::USUAL)
     {
         copyMetadata(target, details.has_value(), temporaryPath, temporary);
     }
@@ -582,7 +732,7 @@ std::optional<FileStamp> FileResourceAccess::getStamp(const wxString& path)
 
 bool FileResourceAccess::createFolder(const wxString& path)
 {
-    return wxFileName::Mkdir(path, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+    return wxFileName::Mkdir(path, PRIVATE_FOLDER_PERMISSIONS, wxPATH_MKDIR_FULL);
 }
 
 std::vector<wxString> FileResourceAccess::listFiles(const wxString& folder)
@@ -611,7 +761,7 @@ bool FileResourceAccess::deleteFile(const wxString& path)
 std::unique_ptr<wxFile> FileResourceAccess::lockFile(const wxString& path)
 {
     auto file = std::make_unique<wxFile>();
-    if(!file->Open(path, wxFile::write_append) || !takeExclusiveLock(*file))
+    if(!file->Open(path, wxFile::write_append, PRIVATE_FILE_PERMISSIONS) || !takeExclusiveLock(*file))
     {
         return nullptr;
     }
@@ -621,7 +771,7 @@ std::unique_ptr<wxFile> FileResourceAccess::lockFile(const wxString& path)
 std::unique_ptr<wxFile> FileResourceAccess::shareFile(const wxString& path)
 {
     auto file = std::make_unique<wxFile>();
-    if(!file->Open(path, wxFile::write_append) || !takeSharedLock(*file))
+    if(!file->Open(path, wxFile::write_append, PRIVATE_FILE_PERMISSIONS) || !takeSharedLock(*file))
     {
         return nullptr;
     }

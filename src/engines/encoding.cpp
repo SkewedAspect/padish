@@ -2,6 +2,7 @@
 // Encoding Engine
 //----------------------------------------------------------------------------------------------------------------------
 
+#include <algorithm>
 #include <array>
 #include <string_view>
 #include <utility>
@@ -21,6 +22,9 @@ constexpr std::string_view UTF16LE_BOM_BYTES = "\xFF\xFE";
 constexpr std::string_view UTF16BE_BOM_BYTES = "\xFE\xFF";
 
 constexpr char32_t REPLACEMENT_CHARACTER = 0xFFFD;
+
+// U+FFFD's length in UTF-8.
+constexpr std::size_t REPLACEMENT_LENGTH = 3;
 
 // Windows-1252 matches Latin-1, and so Unicode, everywhere except bytes 0x80 to 0x9F. The five bytes it leaves
 // undefined (0x81, 0x8D, 0x8F, 0x90, 0x9D) map to the C1 control of the same value, so every byte has a character
@@ -206,19 +210,24 @@ void appendReplacement(DecodeResult& result)
     appendUTF8(result.text, REPLACEMENT_CHARACTER);
 }
 
-DecodeResult decodeUTF8(std::string bytes, std::size_t start)
+std::optional<DecodeResult> decodeUTF8(std::string bytes, std::size_t start, std::size_t maxSize)
 {
     const Encoding encoding = start == 0 ? Encoding::UTF8 : Encoding::UTF8_BOM;
     if(isUTF8(bytes, start))
     {
+        if(bytes.size() - start > maxSize)
+        {
+            return std::nullopt;
+        }
         bytes.erase(0, start);
-        return { encoding, std::move(bytes), std::nullopt };
+        return DecodeResult{ encoding, std::move(bytes), std::nullopt };
     }
 
-    // Well-formed runs are copied whole.
+    // Well-formed runs are copied whole. A replacement can be longer than the bytes it replaces, so each step checks
+    // the length it would reach before it's taken.
     DecodeResult result;
     result.encoding = encoding;
-    result.text.reserve(bytes.size());
+    result.text.reserve(std::min(bytes.size(), maxSize));
     std::size_t runStart = start;
     std::size_t offset = start;
     while(offset < bytes.size())
@@ -229,10 +238,18 @@ DecodeResult decodeUTF8(std::string bytes, std::size_t start)
             offset += sequence.length;
             continue;
         }
+        if(result.text.size() + (offset - runStart) + REPLACEMENT_LENGTH > maxSize)
+        {
+            return std::nullopt;
+        }
         result.text.append(bytes, runStart, offset - runStart);
         appendReplacement(result);
         offset += measureIllFormedUTF8(bytes, offset);
         runStart = offset;
+    }
+    if(result.text.size() + (offset - runStart) > maxSize)
+    {
+        return std::nullopt;
     }
     result.text.append(bytes, runStart, offset - runStart);
     return result;
@@ -290,14 +307,21 @@ bool isLowSurrogate(char32_t unit)
 }
 
 // Converts the UTF-16 from start to UTF-8, replacing a surrogate without its pair, and an odd last byte, with U+FFFD.
-DecodeResult decodeUTF16(const std::string& bytes, std::size_t start, bool bigEndian)
+// Stops as soon as the text is longer than maxSize, which each character overshoots by at most four bytes.
+std::optional<DecodeResult> decodeUTF16(const std::string& bytes, std::size_t start, bool bigEndian,
+                                        std::size_t maxSize)
 {
     DecodeResult result;
     result.encoding = bigEndian ? Encoding::UTF16BE_BOM : Encoding::UTF16LE_BOM;
-    result.text.reserve(bytes.size());
+    result.text.reserve(std::min(bytes.size(), maxSize));
     std::size_t offset = start;
     while(offset + 1 < bytes.size())
     {
+        if(result.text.size() > maxSize)
+        {
+            return std::nullopt;
+        }
+
         const char32_t unit = readUTF16Unit(bytes, offset, bigEndian);
         offset += 2;
 
@@ -327,6 +351,10 @@ DecodeResult decodeUTF16(const std::string& bytes, std::size_t start, bool bigEn
     if(offset < bytes.size())
     {
         appendReplacement(result);
+    }
+    if(result.text.size() > maxSize)
+    {
+        return std::nullopt;
     }
     return result;
 }
@@ -366,15 +394,20 @@ EncodeResult writeUTF16(const std::string& text, Encoding encoding)
 // Windows-1252
 //----------------------------------------------------------------------------------------------------------------------
 
-std::string readWindows1252(const std::string& bytes)
+// Stops as soon as the text is longer than maxSize, which each character overshoots by at most two bytes.
+std::optional<std::string> readWindows1252(const std::string& bytes, std::size_t maxSize)
 {
     std::string text;
-    text.reserve(bytes.size());
+    text.reserve(std::min(bytes.size(), maxSize));
     for(const char byte : bytes)
     {
         const auto value = static_cast<unsigned char>(byte);
         const bool isTableByte = value >= 0x80 && value <= 0x9F;
         appendUTF8(text, isTableByte ? WINDOWS_1252_80_TO_9F[value - 0x80U] : value);
+        if(text.size() > maxSize)
+        {
+            return std::nullopt;
+        }
     }
     return text;
 }
@@ -422,19 +455,34 @@ EncodeResult writeWindows1252(const std::string& text)
     return result;
 }
 
-DecodeResult detectAndDecode(std::string bytes)
+std::optional<DecodeResult> readAsWindows1252(const std::string& bytes, std::size_t maxSize)
+{
+    std::optional<std::string> text = readWindows1252(bytes, maxSize);
+    if(!text)
+    {
+        return std::nullopt;
+    }
+    return DecodeResult{ Encoding::WINDOWS_1252, std::move(*text), std::nullopt };
+}
+
+std::optional<DecodeResult> detectAndDecode(std::string bytes, std::size_t maxSize)
 {
     if(hasPrefix(bytes, UTF8_BOM_BYTES) && isUTF8(bytes, UTF8_BOM_BYTES.size()))
     {
+        if(bytes.size() - UTF8_BOM_BYTES.size() > maxSize)
+        {
+            return std::nullopt;
+        }
         bytes.erase(0, UTF8_BOM_BYTES.size());
-        return { Encoding::UTF8_BOM, std::move(bytes), std::nullopt };
+        return DecodeResult{ Encoding::UTF8_BOM, std::move(bytes), std::nullopt };
     }
 
-    // UTF-16 only when it's well-formed after its BOM.
+    // UTF-16 only when it's well-formed after its BOM. One too long to hold stops being read, and is too long whatever
+    // the rest of it holds.
     if(hasPrefix(bytes, UTF16LE_BOM_BYTES))
     {
-        DecodeResult decoded = decodeUTF16(bytes, UTF16LE_BOM_BYTES.size(), false);
-        if(!decoded.unreadable)
+        std::optional<DecodeResult> decoded = decodeUTF16(bytes, UTF16LE_BOM_BYTES.size(), false, maxSize);
+        if(!decoded || !decoded->unreadable)
         {
             return decoded;
         }
@@ -442,22 +490,26 @@ DecodeResult detectAndDecode(std::string bytes)
 
     if(hasPrefix(bytes, UTF16BE_BOM_BYTES))
     {
-        DecodeResult decoded = decodeUTF16(bytes, UTF16BE_BOM_BYTES.size(), true);
-        if(!decoded.unreadable)
+        std::optional<DecodeResult> decoded = decodeUTF16(bytes, UTF16BE_BOM_BYTES.size(), true, maxSize);
+        if(!decoded || !decoded->unreadable)
         {
             return decoded;
         }
     }
 
+    // Neither UTF-8 without a BOM nor Windows-1252 is shorter as text than as bytes.
+    if(bytes.size() > maxSize)
+    {
+        return std::nullopt;
+    }
     if(isUTF8(bytes, 0))
     {
-        return { Encoding::UTF8, std::move(bytes), std::nullopt };
+        return DecodeResult{ Encoding::UTF8, std::move(bytes), std::nullopt };
     }
-
-    return { Encoding::WINDOWS_1252, readWindows1252(bytes), std::nullopt };
+    return readAsWindows1252(bytes, maxSize);
 }
 
-DecodeResult decodeAs(std::string bytes, Encoding encoding)
+std::optional<DecodeResult> decodeAs(std::string bytes, Encoding encoding, std::size_t maxSize)
 {
     switch(encoding)
     {
@@ -465,16 +517,18 @@ DecodeResult decodeAs(std::string bytes, Encoding encoding)
         case Encoding::UTF8_BOM:
         {
             const std::size_t start = hasPrefix(bytes, UTF8_BOM_BYTES) ? UTF8_BOM_BYTES.size() : 0;
-            return decodeUTF8(std::move(bytes), start);
+            return decodeUTF8(std::move(bytes), start, maxSize);
         }
         case Encoding::UTF16LE_BOM:
-            return decodeUTF16(bytes, hasPrefix(bytes, UTF16LE_BOM_BYTES) ? UTF16LE_BOM_BYTES.size() : 0, false);
+            return decodeUTF16(bytes, hasPrefix(bytes, UTF16LE_BOM_BYTES) ? UTF16LE_BOM_BYTES.size() : 0, false,
+                               maxSize);
         case Encoding::UTF16BE_BOM:
-            return decodeUTF16(bytes, hasPrefix(bytes, UTF16BE_BOM_BYTES) ? UTF16BE_BOM_BYTES.size() : 0, true);
+            return decodeUTF16(bytes, hasPrefix(bytes, UTF16BE_BOM_BYTES) ? UTF16BE_BOM_BYTES.size() : 0, true,
+                               maxSize);
         case Encoding::WINDOWS_1252:
             break;
     }
-    return { Encoding::WINDOWS_1252, readWindows1252(bytes), std::nullopt };
+    return readAsWindows1252(bytes, maxSize);
 }
 }
 
@@ -482,13 +536,14 @@ DecodeResult decodeAs(std::string bytes, Encoding encoding)
 // Public API
 //----------------------------------------------------------------------------------------------------------------------
 
-DecodeResult EncodingEngine::toUTF8(std::string bytes, std::optional<Encoding> encoding)
+std::optional<DecodeResult> EncodingEngine::toUTF8(std::string bytes, std::optional<Encoding> encoding,
+                                                   std::size_t maxSize)
 {
     if(encoding)
     {
-        return decodeAs(std::move(bytes), *encoding);
+        return decodeAs(std::move(bytes), *encoding, maxSize);
     }
-    return detectAndDecode(std::move(bytes));
+    return detectAndDecode(std::move(bytes), maxSize);
 }
 
 std::optional<UnencodableCharacter> EncodingEngine::findUnencodable(std::string_view text, Encoding encoding)

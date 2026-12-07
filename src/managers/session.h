@@ -51,10 +51,15 @@ struct Failed
 struct TooLarge
 {
 };
+
+// A device or a pipe stands where the file should be, which padish never puts there.
+struct NotAFile
+{
+};
 }
 
-using SessionTextLoadResult =
-    std::variant<SessionTextLoad::Loaded, SessionTextLoad::Missing, SessionTextLoad::Failed, SessionTextLoad::TooLarge>;
+using SessionTextLoadResult = std::variant<SessionTextLoad::Loaded, SessionTextLoad::Missing, SessionTextLoad::Failed,
+                                           SessionTextLoad::TooLarge, SessionTextLoad::NotAFile>;
 
 // What a tab from the session opens with.
 struct SessionTabDocuments

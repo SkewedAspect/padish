@@ -124,6 +124,25 @@ bool AppUtil::applyAppearance([[maybe_unused]] wxApp& app, [[maybe_unused]] AppA
 #endif
 }
 
+// Windows looks for a DLL loaded by name in its own folders first, then in the current folder. wxWidgets loads
+// shcore.dll by name, which Windows 7 and XP don't have, so a shcore.dll beside the document would run as padish.
+// SetDllDirectoryW(L"") takes only the current folder out of the search, so DLLs that other software loads into padish,
+// such as shell extensions in the file dialogs, still find theirs. XP before SP1 doesn't have it, so it's looked up.
+void AppUtil::limitLibrarySearch()
+{
+#ifdef __WXMSW__
+    const HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    const FARPROC address = kernel == nullptr ? nullptr : GetProcAddress(kernel, "SetDllDirectoryW");
+    if(address != nullptr)
+    {
+        // GetProcAddress() returns every function as the same type, so it's cast to its own. Going through void (*)()
+        // tells the compiler the cast between function types is meant.
+        using SetDllDirectory = BOOL(WINAPI*)(LPCWSTR);
+        reinterpret_cast<SetDllDirectory>(reinterpret_cast<void (*)()>(address))(L"");
+    }
+#endif
+}
+
 wxString AppUtil::readPrivateUseKeyText()
 {
 #ifdef __WXOSX__
