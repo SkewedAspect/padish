@@ -25,6 +25,10 @@ env:
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   CCACHE_DIR: ${{ github.workspace }}/.ccache
 
+  # The compiler is /usr/bin/c++, a shim that each macOS update replaces while Xcode stays the same. ccache's default
+  # check hashes the shim's timestamp, so a runner on another macOS release missed the whole cache.
+  CCACHE_COMPILERCHECK: '%compiler% -v'
+
   # Otherwise each image build attaches its build record to the run, among padish's own downloads.
   DOCKER_BUILD_RECORD_UPLOAD: false
 
