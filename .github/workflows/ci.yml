@@ -1,9 +1,24 @@
+#-----------------------------------------------------------------------------------------------------------------------
+# CI
+#
+# Every push to main and every pull request: format and lint, the sanitized tests on macOS and Linux, and a build of
+# every download padish ships, uploaded as artifacts. The Linux and Windows jobs run in the images from scripts/linux
+# and scripts/cross, as the release scripts do.
+#-----------------------------------------------------------------------------------------------------------------------
+
 name: CI
 
 on:
   push:
     branches: [ main ]
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
@@ -16,6 +31,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install tools
         run: brew install ninja llvm@23
@@ -32,13 +49,16 @@ jobs:
       - name: Lint
         run: |
           LLVM="$(brew --prefix llvm@23)/bin"
-          "$LLVM/run-clang-tidy" -quiet -p build/debug-sanitized -clang-tidy-binary "$LLVM/clang-tidy" "$PWD/(src|tests)/"
+          "$LLVM/run-clang-tidy" -quiet -p build/debug-sanitized -clang-tidy-binary "$LLVM/clang-tidy" \
+              "$PWD/(src|tests)/"
 
-  test:
-    name: Sanitized tests
+  macos-test:
+    name: macOS tests
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install tools
         run: brew install ninja ccache
@@ -52,11 +72,13 @@ jobs:
       - name: Build and test
         run: cmake --workflow --preset debug-sanitized
 
-  build:
-    name: Release build
+  macos-build:
+    name: macOS build
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install tools
         run: brew install ninja ccache
@@ -78,3 +100,145 @@ jobs:
         with:
           name: padish-macos-universal
           path: padish-macos-universal.zip
+
+  # The binary is built on Ubuntu 22.04, so it runs on any distribution with glibc 2.35 or newer.
+  linux:
+    name: Linux ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: tests
+            preset: debug-sanitized
+          - name: build
+            preset: linux-release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: scripts/linux
+          tags: padish-linux
+          load: true
+          cache-from: type=gha,scope=linux
+          cache-to: type=gha,scope=linux,mode=max
+
+      # Saved once per set of dependencies and image: wxWidgets is most of the build, and padish's own files are quick.
+      - uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.preset }}-linux-${{ hashFiles('cmake/dependencies.cmake', 'scripts/linux/**') }}
+
+      # The container shares the runner's kernel, whose 32 bits of mmap randomisation leave GCC 11's AddressSanitizer
+      # no room for its shadow memory.
+      - name: Make room for AddressSanitizer
+        if: matrix.preset == 'debug-sanitized'
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Build
+        env:
+          PRESET: ${{ matrix.preset }}
+        run: >-
+          docker run --rm -v "$PWD:/work/src" -w /work/src -e CCACHE_DIR=/work/src/.ccache
+          padish-linux cmake --workflow --preset "$PRESET"
+
+      # The tarball unpacks to one padish folder, with the fonts beside the binary where padish looks for them.
+      - name: Package
+        if: matrix.preset == 'linux-release'
+        run: |
+          mkdir -p stage/padish
+          strip -o stage/padish/padish build/linux-release/padish
+          cp -R build/linux-release/fonts stage/padish/
+          cp LICENSE THIRD_PARTY_NOTICES.md stage/padish/
+          tar --owner=0 --group=0 --numeric-owner -czf padish-linux-x64.tar.gz -C stage padish
+
+      - uses: actions/upload-artifact@v7
+        if: matrix.preset == 'linux-release'
+        with:
+          name: padish-linux-x64
+          path: padish-linux-x64.tar.gz
+
+  # Each target matches its download in scripts/release/windows.ts, and builds the tests as well, so they're known to
+  # compile for Windows. The image has no ccache, so the build folder itself is cached.
+  windows:
+    name: Windows ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 10 and 11 x64
+            toolchain: x64
+            cmake-args: -DPADISH_UPDATER=ON
+            artifact: padish-windows-x64
+          - name: 11 ARM64
+            toolchain: arm64
+            cmake-args: -DPADISH_UPDATER=ON
+            artifact: padish-windows-arm64
+          - name: 7
+            toolchain: win7
+            cmake-args: ''
+            artifact: padish-windows7-x64
+          - name: XP
+            toolchain: xp
+            cmake-args: -DPADISH_WX_3_2=ON
+            artifact: padish-windowsxp-x86
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: scripts/cross
+          tags: padish-cross
+          load: true
+          cache-from: type=gha,scope=cross
+          cache-to: type=gha,scope=cross,mode=max
+
+      # Saved once per set of dependencies and image, as the Linux ccache is. A checkout gives padish's sources newer
+      # times than the cached objects, so only they rebuild.
+      - uses: actions/cache@v6
+        with:
+          path: build/${{ matrix.toolchain }}
+          key: cross-${{ matrix.toolchain }}-${{ hashFiles('cmake/dependencies.cmake', 'scripts/cross/**') }}
+
+      # The strip that reads the exe is the toolchain's own, so packaging happens in the container too.
+      - name: Build
+        env:
+          TOOLCHAIN: ${{ matrix.toolchain }}
+          CMAKE_ARGS: ${{ matrix.cmake-args }}
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e TOOLCHAIN -e CMAKE_ARGS \
+              padish-cross bash -ec '
+            build=build/$TOOLCHAIN
+            cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_TOOLCHAIN_FILE="/opt/toolchains/$TOOLCHAIN.cmake" $CMAKE_ARGS
+            cmake --build "$build"
+
+            mkdir -p stage/padish
+            strip="$(sed -n "s/^CMAKE_STRIP:FILEPATH=//p" "$build/CMakeCache.txt")"
+            "$strip" -o stage/padish/padish.exe "$build/padish.exe"
+            cp -R "$build/fonts" stage/padish/
+            if [ -f "$build/velopack_libc.dll" ]
+            then
+                cp "$build/velopack_libc.dll" stage/padish/
+            fi
+            cp LICENSE THIRD_PARTY_NOTICES.md stage/padish/
+          '
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: stage/padish
+
+#-----------------------------------------------------------------------------------------------------------------------
