@@ -141,12 +141,14 @@ jobs:
         if: matrix.preset == 'debug-sanitized'
         run: sudo sysctl -w vm.mmap_rnd_bits=28
 
+      # As the runner's user, not root, since root reads and writes past the permissions the tests take away. That
+      # user has no home folder in the image.
       - name: Build
         env:
           PRESET: ${{ matrix.preset }}
         run: >-
-          docker run --rm -v "$PWD:/work/src" -w /work/src -e CCACHE_DIR=/work/src/.ccache
-          padish-linux cmake --workflow --preset "$PRESET"
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/work/src" -w /work/src -e HOME=/tmp
+          -e CCACHE_DIR=/work/src/.ccache padish-linux cmake --workflow --preset "$PRESET"
 
       # The tarball unpacks to one padish folder, with the fonts beside the binary where padish looks for them.
       - name: Package
@@ -164,8 +166,8 @@ jobs:
           name: padish-linux-x64
           path: padish-linux-x64.tar.gz
 
-  # Each target matches its download in scripts/release/windows.ts, and builds the tests as well, so they're known to
-  # compile for Windows. The image has no ccache, so the build folder itself is cached.
+  # Each target matches its download in scripts/release/windows.ts. The tests call POSIX functions, so they don't build
+  # for Windows. The image has no ccache, so the build folder itself is cached.
   windows:
     name: Windows ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -221,7 +223,7 @@ jobs:
           docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/work" -w /work -e TOOLCHAIN -e CMAKE_ARGS \
               padish-cross bash -ec '
             build=build/$TOOLCHAIN
-            cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DPADISH_BUILD_TESTS=OFF \
                 -DCMAKE_TOOLCHAIN_FILE="/opt/toolchains/$TOOLCHAIN.cmake" $CMAKE_ARGS
             cmake --build "$build"
 
