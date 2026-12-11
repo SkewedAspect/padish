@@ -65,6 +65,17 @@ cmake --preset debug-sanitized
 
 The format command only sees files git knows about, so `git add` a new file before formatting it.
 
+## CI
+
+[`ci.yml`](../.github/workflows/ci.yml) runs on every push to `main` and every pull request. It checks formatting and
+lint, runs the sanitized tests on macOS and on Linux, and builds every download: the universal macOS app, Linux x64,
+Windows 10 and 11 on x64 and ARM64, Windows 7, and XP. The Linux jobs run in the Ubuntu 22.04 image from
+`scripts/linux`. The Windows builds are cross-compiled in the image from `scripts/cross`, without the tests, which call
+POSIX functions.
+
+Each run keeps its builds as artifacts, on the run's page under Actions, for trying a change on a machine that can't
+build padish.
+
 ## Icons
 
 The app's icon is [resources/padish.svg](../resources/padish.svg). Builds compile it in for other systems' window icons.

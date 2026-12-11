@@ -25,6 +25,9 @@ env:
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   CCACHE_DIR: ${{ github.workspace }}/.ccache
 
+  # Otherwise each image build attaches its build record to the run, among padish's own downloads.
+  DOCKER_BUILD_RECORD_UPLOAD: false
+
 jobs:
   check:
     name: Format and lint
